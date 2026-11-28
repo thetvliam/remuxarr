@@ -396,11 +396,7 @@ def _recover_from_swap_record(job_id: int, file_id: int, record_json: str) -> bo
                 logger.warning("Job %d: could not remove the original %s: %s",
                                job_id, original, exc)
         if revert:
-            with SessionLocal() as db:
-                recorded = (db.query(RevertPoint.id)
-                              .filter(RevertPoint.sidecar_path == revert.get("sidecar_path"))
-                              .first())
-            if not recorded:
+            if not _revert_point_recorded(file_id, revert, main_entry):
                 try:
                     _record_revert_point(file_id, CapturedRevertPoint(**revert), main,
                                          record.get("created_files") or [])
@@ -2359,7 +2355,10 @@ def _record_revert_point(
         # sidecar, and deleting it would leave a revert point whose stored
         # tracks are gone — along with the earlier jobs', since the sidecar
         # it replaced was the only other copy. So the database decides.
-        if _sidecar_is_recorded(captured.sidecar_path):
+        # A point that stores no tracks has no sidecar to keep or discard.
+        if captured.sidecar_path is None:
+            logger.exception("Could not record revert point for file %d", file_id)
+        elif _sidecar_is_recorded(captured.sidecar_path):
             logger.exception(
                 "Recording the revert point for file %d raised, but it was "
                 "recorded; keeping its sidecar", file_id,
@@ -2370,6 +2369,34 @@ def _record_revert_point(
                 "sidecar", file_id,
             )
             delete_sidecar(captured.sidecar_path)
+
+
+def _revert_point_recorded(file_id: int, revert: dict, main_entry: dict) -> bool:
+    """
+    Whether the revert point in a swap record was recorded before the crash
+    (_recover_from_swap_record), so that it is not recorded twice.
+
+    A point with a sidecar is found by it: sidecar_path_for names one per
+    job. A point that stores no tracks has none, and matching on its NULL
+    would find any other file's such point, so a crashed job's point would
+    never be recorded. It is found instead by what _record_revert_point writes: this
+    file's point, fingerprinted as the main output the swap put in place.
+    A point this job only meant to extend still carries the fingerprint of
+    the file the job replaced.
+    """
+    with SessionLocal() as db:
+        if revert.get("sidecar_path"):
+            query = db.query(RevertPoint.id).filter(
+                RevertPoint.sidecar_path == revert["sidecar_path"])
+        else:
+            size, mtime = main_entry.get("size"), main_entry.get("mtime")
+            if size is None or mtime is None:
+                return False
+            query = db.query(RevertPoint.id).filter(
+                RevertPoint.file_id == file_id,
+                RevertPoint.processed_size == size,
+                RevertPoint.processed_mtime.between(mtime - 0.001, mtime + 0.001))
+        return query.first() is not None
 
 
 def _sidecar_is_recorded(sidecar_path: str) -> bool:

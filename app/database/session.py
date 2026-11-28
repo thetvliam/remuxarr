@@ -338,6 +338,7 @@ def init_db() -> None:
     apply_pending_import()
     Base.metadata.create_all(bind=engine)
     _relax_revert_point_file_id()
+    _relax_revert_point_sidecar_path()
     # Runs BEFORE _migrate_schema, like the rebuild above: a rebuilt table
     # already has every current column, so the ADD COLUMN pass then finds
     # nothing to do rather than failing on a column it just created.
@@ -781,6 +782,32 @@ def _relax_revert_point_file_id() -> None:
         return
 
     logger.info("Migrating database: making revert_points.file_id nullable")
+
+    from app.database.models import RevertPoint
+
+    _rebuild_table(RevertPoint.__table__, set(columns))
+
+
+def _relax_revert_point_sidecar_path() -> None:
+    """
+    Drop the NOT NULL constraint on revert_points.sidecar_path, so a point
+    can store no tracks (models.RevertPoint.sidecar_path says when).
+
+    The same rebuild as _relax_revert_point_file_id, run after it: a
+    database that needed that one was rebuilt from the current model, which
+    already has this column nullable, so this finds nothing to do. No-op on
+    a database already relaxed and on a fresh install.
+    """
+    inspector = inspect(engine)
+    if "revert_points" not in set(inspector.get_table_names()):
+        return
+
+    columns = {c["name"]: c for c in inspector.get_columns("revert_points")}
+    sidecar_path = columns.get("sidecar_path")
+    if sidecar_path is None or sidecar_path.get("nullable", True):
+        return
+
+    logger.info("Migrating database: making revert_points.sidecar_path nullable")
 
     from app.database.models import RevertPoint
 

@@ -120,6 +120,14 @@ the four that use the helper:
   • the engine not handed over      → killed on 3.13, through pytest.ini's
                                       unclosed-database line; 3.12 has no
                                       warning to see, and it survives there
+
+One for revert_points.sidecar_path becoming nullable, so a point can store
+no tracks, run against the full suite before its tests existed. It failed
+there only test_the_documented_test_counts_are_current, which failed with
+no mutant as well while test_revert_no_sidecar.py was new and the counts
+not yet updated, so it survived:
+
+  • the sidecar_path rebuild never run → killed
 """
 import importlib
 import json
@@ -367,6 +375,60 @@ def test_the_scratch_table_is_cleaned_up(upgraded):
         conn.close()
 
     assert "_revert_points_old" not in tables
+
+
+@pytest.fixture
+def without_empty_points(tmp_path, monkeypatch):
+    """
+    revert_points as every install has it before a point could store no
+    tracks: file_id nullable and detached_at present, sidecar_path still
+    NOT NULL. Not the legacy table above, which the file_id rebuild
+    recreates from the model and so relaxes sidecar_path along the way:
+    that would pass with the sidecar_path rebuild never run.
+    """
+    path = tmp_path / "before-empty-points.db"
+    conn = sqlite3.connect(path)
+    conn.execute(LEGACY_REVERT_POINTS.replace("file_id INTEGER NOT NULL", "file_id INTEGER"))
+    conn.execute("ALTER TABLE revert_points ADD COLUMN detached_at DATETIME")
+    conn.execute(
+        "INSERT INTO revert_points "
+        "(file_id, sidecar_path, sidecar_size, manifest, original_path) "
+        "VALUES (7, '/recycle/7_1.remuxarr_revert', 4096, '{\"version\": 2}', "
+        "'/m/Show.mkv')"
+    )
+    conn.commit()
+    conn.close()
+
+    session_mod = _point_the_engine_at(path, monkeypatch)
+    session_mod.init_db()
+
+    yield path, session_mod
+
+    _restore_the_engine(session_mod)
+
+
+def test_sidecar_path_becomes_nullable_and_the_points_stay(without_empty_points):
+    path, session_mod = without_empty_points
+    from app.database.models import RevertPoint
+
+    assert _columns(path)["sidecar_path"]["notnull"] == 0
+    with session_mod.SessionLocal() as db:
+        point = db.query(RevertPoint).one()
+        assert (point.file_id, point.sidecar_path, point.sidecar_size) == (
+            7, "/recycle/7_1.remuxarr_revert", 4096)
+
+
+def test_a_point_that_stores_no_tracks_can_be_recorded_after_migrating(without_empty_points):
+    """The behaviour, not the PRAGMA: a point with no sidecar is written and
+    read back."""
+    path, session_mod = without_empty_points
+    from app.database.models import RevertPoint
+
+    with session_mod.SessionLocal() as db:
+        db.add(RevertPoint(file_id=8, sidecar_path=None, manifest="{}",
+                           original_path="/m/Other.mkv"))
+        db.commit()
+        assert db.query(RevertPoint).filter(RevertPoint.sidecar_path.is_(None)).count() == 1
 
 
 def test_the_column_migration_stands_on_its_own(tmp_path, monkeypatch):

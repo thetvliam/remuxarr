@@ -76,8 +76,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class CapturedRevertPoint:
-    """A written sidecar, waiting for the job to succeed before it is recorded."""
-    sidecar_path: str
+    """A written sidecar, waiting for the job to succeed before it is recorded.
+    sidecar_path is None for a point that stores no tracks, which capture
+    does not make yet (models.RevertPoint.sidecar_path)."""
+    sidecar_path: str | None
     sidecar_size: int
     manifest_json: str
     original_path: str
@@ -104,7 +106,7 @@ class _ExistingPoint:
     two sidecars, and a revert that deleted both.
     """
     point_id: int
-    sidecar_path: str
+    sidecar_path: str | None    # None for a point that stores no tracks
     manifest: dict | None = None
 
     @property
@@ -301,7 +303,7 @@ def _located_in_inputs(manifest: dict) -> list[tuple[dict, tuple[int, int]]]:
 
 
 def _plan_sources(
-    lost: list[dict], *, has_previous_sidecar: bool,
+    lost: list[dict], *, has_previous_sidecar: bool, first_job: bool | None = None,
 ) -> list[tuple[dict, int, int]]:
     """
     Work out where each lost stream can be read from RIGHT NOW.
@@ -319,6 +321,12 @@ def _plan_sources(
     out of the pristine original, while the copy in input 0 has been
     through however many jobs since and may have been re-tagged or
     re-encoded on the way.
+
+    first_job says whether this is the point's first run, where a stream
+    not yet annotated is still at its original index. Taken from
+    has_previous_sidecar when not given, which was the same question until
+    a point could store no tracks: one being extended has no previous
+    sidecar, and its streams have been re-indexed all the same.
 
     Raises _Unavailable for a stream in neither. Refusing beats writing a
     sidecar that silently omits a track while the manifest claims it is
@@ -342,6 +350,8 @@ def _plan_sources(
     ordered = ([s for s in lost if s.get("type") != "attachment"]
                + [s for s in lost if s.get("type") == "attachment"])
 
+    if first_job is None:
+        first_job = not has_previous_sidecar
     sources: list[tuple[dict, int, int]] = []
     for stream in ordered:
         sidecar_index = stream.get("sidecar_index")
@@ -351,7 +361,7 @@ def _plan_sources(
             sources.append((stream, 1, sidecar_index))
         elif processed_index is not None:
             sources.append((stream, 0, processed_index))
-        elif not has_previous_sidecar:
+        elif first_job:
             # A file's first job: nothing has been re-indexed yet, so the
             # stream is still where the original said it was.
             sources.append((stream, 0, stream["index"]))
@@ -711,11 +721,15 @@ async def capture(
         # job destroyed are still in the file it was handed (input 0, at
         # the index the previous capture recorded). Streams an earlier job
         # destroyed exist only in the previous sidecar (input 1).
+        # A point being extended that stores no tracks has no sidecar, and
+        # nothing an earlier job destroyed to read from one.
+        previous = existing.sidecar_path if extend else None
         inputs = [input_path]
-        if extend:
-            inputs.append(existing.sidecar_path)
+        if previous is not None:
+            inputs.append(previous)
 
-        sources = _plan_sources(lost, has_previous_sidecar=extend)
+        sources = _plan_sources(lost, has_previous_sidecar=previous is not None,
+                                first_job=not extend)
 
         sidecar = sidecar_path_for(file_id, job_id, forge=forge)
         # Staged through a .part, like FFmpeg's outputs.

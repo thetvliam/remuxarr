@@ -336,8 +336,10 @@ def list_detached() -> list[dict]:
                 "detached_at": point.detached_at,
                 "created_at": point.created_at,
                 "sidecar_size": point.sidecar_size,
-                "sidecar_present": bool(point.sidecar_path
-                                        and os.path.exists(point.sidecar_path)),
+                # Whether what the point stores is still there: a point that
+                # stores no tracks has nothing to lose to retention.
+                "sidecar_present": (point.sidecar_path is None
+                                    or os.path.exists(point.sidecar_path)),
                 "duration": manifest.get("duration"),
                 "stored_tracks": [
                     {"type": s.get("type"), "codec": s.get("codec"),

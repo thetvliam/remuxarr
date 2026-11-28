@@ -790,8 +790,15 @@ class RevertPoint(Base):
     # and how long it has been that way.
     detached_at = Column(DateTime, index=True)
 
-    # Absolute path of the sidecar inside RECYCLE_DIR.
-    sidecar_path = Column(String, nullable=False)
+    # Absolute path of the sidecar inside RECYCLE_DIR, or NULL for a point
+    # that stores no tracks. Such a point can still give something back
+    # that the manifest describes, its record above all: a conversion to MP4
+    # that drops no track still loses the original's container, its chapter
+    # editions, its tags' levels and its tracks' regions. Capture does not
+    # make one yet; everything that reads a point already takes one.
+    #
+    # NULLABLE since it was relaxed (session._relax_revert_point_sidecar_path).
+    sidecar_path = Column(String, nullable=True)
     # Stored rather than stat()ed so the size-cap sweep can order and sum
     # candidates in one query instead of touching the filesystem per row.
     sidecar_size = Column(BigInteger, default=0)

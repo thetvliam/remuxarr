@@ -96,9 +96,10 @@ def revert_blocked_reason(point, path: str) -> str | None:
     through, and a version checking only the fingerprint reports those as
     restorable and is wrong in exactly the way this is meant to prevent.
 
-    Cheap enough to run per row: two stats, no probing.
+    Cheap enough to run per row: two stats, no probing. A point that stores
+    no tracks has no sidecar to miss (models.RevertPoint.sidecar_path).
     """
-    if not os.path.exists(point.sidecar_path or ""):
+    if point.sidecar_path is not None and not os.path.exists(point.sidecar_path):
         return ("The stored tracks for this revert point are missing from the "
                 "recycle volume.")
 
@@ -238,7 +239,7 @@ class _Plan:
     point_id: int
     file_id: int
     current_path: str
-    sidecar_path: str
+    sidecar_path: str | None    # None for a point that stores no tracks
     manifest: dict
     original_path: str
     destination: str
@@ -497,6 +498,8 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     if plan.manifest.get("start_time") is not None:
         stream_times = {}
         for number, path in enumerate((plan.current_path, plan.sidecar_path)):
+            if path is None:
+                continue
             found = await asyncio.get_running_loop().run_in_executor(
                 None, first_packet_times, path, app_settings.FFPROBE_PATH)
             stream_times.update(
@@ -504,7 +507,8 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
 
     rebuilt = rebuilt_track_indices(processed)
     try:
-        layout = restore_layout(plan.manifest, rebuilt)
+        layout = restore_layout(plan.manifest, rebuilt,
+                                has_sidecar=plan.sidecar_path is not None)
     except RestoreUnsupported as exc:
         return RestoreOutcome(success=False, error=str(exc))
 

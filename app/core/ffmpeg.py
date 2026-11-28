@@ -942,11 +942,14 @@ def is_matroska_cover(stream: dict) -> bool:
             and bool(tags.get("filename")) and bool(tags.get("mimetype")))
 
 
-def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = ()) -> RestoreLayout:
+def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = (),
+                   has_sidecar: bool = True) -> RestoreLayout:
     """
     Where each stream of a restore comes from, and which are mapped and
     which attached again (RestoreLayout). Raises RestoreUnsupported as
-    build_restore_command says.
+    build_restore_command says, and when has_sidecar is False, for a point
+    that stores no tracks, and the manifest still places a stream in a
+    sidecar: the restore would have nowhere to read it from.
 
     A Matroska original's covers are attached again. Mapped, FFmpeg wrote
     one back as a still-image video track (V_MJPEG, measured with 8.1.3),
@@ -991,6 +994,11 @@ def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = ()) -> Restor
         sidecar_index = stream.get("sidecar_index")
         processed_index = stream.get("processed_index")
         if sidecar_index is not None:
+            if not has_sidecar:
+                raise RestoreUnsupported(
+                    f"Stream {stream.get('index')} is recorded as stored, but this "
+                    f"revert point stores no tracks."
+                )
             located.append((1, sidecar_index))
         elif processed_index is not None:
             located.append((0, processed_index))
@@ -1033,7 +1041,7 @@ def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = ()) -> Restor
 
 def build_restore_command(
     processed_path: str,
-    sidecar_path: str,
+    sidecar_path: str | None,
     output_path: str,
     manifest: dict,
     rebuilt_tracks: Sequence[int] = (),
@@ -1063,7 +1071,10 @@ def build_restore_command(
     index) (probe.first_packet_times), which with the times the manifest
     recorded puts every stream back where it was (alignment_offsets).
 
-    Input 0 is the processed file, input 1 the sidecar. Every stream in
+    Input 0 is the processed file, input 1 the sidecar, which a point that
+    stores no tracks does not have (sidecar_path None): every stream then
+    comes from the processed file, and the command is a remux of it with
+    the original's container and metadata. Every stream in
     the manifest is mapped from whichever holds it, in the manifest's own
     order — which is the ORIGINAL order, not the processed one. Getting
     that wrong produces a file that plays but whose track order has
@@ -1083,7 +1094,7 @@ def build_restore_command(
     response: a restore built on guesses would write a plausible file with
     the wrong tracks in it.
     """
-    layout = restore_layout(manifest, rebuilt_tracks)
+    layout = restore_layout(manifest, rebuilt_tracks, has_sidecar=sidecar_path is not None)
     out_fmt = layout.out_fmt
     streams = [stream for stream, _ in layout.mapped]
     located = [where for _, where in layout.mapped]
@@ -1091,7 +1102,7 @@ def build_restore_command(
         raise RestoreUnsupported(
             f"{len(layout.covers)} cover(s) to attach again, {len(cover_paths)} copied out.")
 
-    paths = [processed_path, sidecar_path]
+    paths = [processed_path] if sidecar_path is None else [processed_path, sidecar_path]
     openings = _sparse_openings(
         paths, [(stream, n) for stream, (n, _i) in zip(streams, located)])
 
