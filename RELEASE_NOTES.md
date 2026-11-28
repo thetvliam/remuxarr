@@ -68,6 +68,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Fixed
 
+- A revert of an AVI that had been converted to MP4 gave its video back labelled mp4v instead of its own codec tag, such as XVID, which some players choose their decoder by. It now gets its own tag back; this needs a revert point made from this version on.
 - A revert gave a Matroska file back with one edition of chapters, flattened, with one name each and no language, without its tags above or below the film's own level, with a film-level TITLE tag made the file's title, and with new IDs for every track and attachment, which tags aimed at them point by. It now writes all of these back as they were, with MKVToolNix, from what the revert point recorded; this needs a revert point made from this version on.
 - A revert gave Matroska cover art back as a still-image video track, which a player could list as a second video, instead of the attachment it was. It now comes back as an attachment again, with the same name, type and image; a cover that came before another attachment comes back after it.
 - A Matroska series episode converted to MP4 had its season number written as the MP4's track number.

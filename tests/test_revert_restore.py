@@ -89,6 +89,15 @@ test_sparse_streams_are_read_through_their_own_opening_of_each_file: no
 second openings at all, the restore reading sparse streams from the main
 inputs, only subtitles treated as sparse, only attachments, and cover art
 not treated as sparse.
+
+Three for an AVI's video getting its codec tag back, each run first
+against the test files that reach revert code as they stood, and all three
+survived: the tag not recorded in the manifest (killed by the real round
+trip), -tag not written (the AVI test and the round trip), and a tag
+written whatever the original's container (the other-container test). A
+fourth, a tag written though it is not four letters or digits, was already
+killed by test_revert_timing's AVI round trip, whose restore FFmpeg then
+refuses, and is left to it.
 """
 import json
 import shutil
@@ -761,3 +770,81 @@ def test_real_round_trip_undoes_a_language_retag(tmp_path):
     assert tags.get("language") in (None, "", "und"), (
         f"the job's language tag survived the revert: {tags.get('language')!r}"
     )
+
+
+# ── An AVI's codec tag ───────────────────────────────────────────────────────
+
+def _tags_written(cmd):
+    return [(a, cmd[i + 1]) for i, a in enumerate(cmd) if a.startswith("-tag:")]
+
+
+def test_an_avi_originals_video_gets_its_codec_tag_back():
+    """Its FourCC, and nothing for the audio, whose tag is a number."""
+    cmd = _build(_manifest(
+        _entry(0, "video", "mpeg4", processed=0, codec_tag="XVID"),
+        _entry(1, "audio", "mp3", processed=1, codec_tag="U[0][0][0]"),
+        container="avi"))
+
+    assert _tags_written(cmd) == [("-tag:0", "XVID")]
+
+
+def test_no_codec_tag_is_written_into_another_container_or_from_an_older_point():
+    """An MP4 keeps its tags through a restore by itself, and a point from
+    before tags were recorded has none to give."""
+    mp4 = _build(_manifest(_entry(0, "video", "h264", processed=0, codec_tag="avc1"),
+                           container="mp4"))
+    older = _build(_manifest(_entry(0, "video", "mpeg4", processed=0), container="avi"))
+
+    assert _tags_written(mp4) == []
+    assert _tags_written(older) == []
+
+
+def _video_payload(path):
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v",
+                           "-c", "copy", "-f", "data", "-"],
+                          capture_output=True, check=True).stdout
+
+
+@ffmpeg_required
+def test_real_round_trip_gives_an_avis_video_its_codec_tag_back(tmp_path):
+    """
+    An Xvid AVI converted to MP4, dropping the stereo track: the MP4 calls
+    the video mp4v, and a copy back into an AVI kept that, the same packets
+    labelled for another decoder. The revert gives back XVID.
+    """
+    from app.core.ffmpeg import build_sidecar_command
+    from app.core.revert import build_manifest, match_streams
+
+    original = tmp_path / "original.avi"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+         "-i", "testsrc=size=160x120:rate=10:duration=1",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+         "-f", "lavfi", "-i", "sine=frequency=880:duration=1",
+         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-tag:v", "XVID",
+         "-c:a", "libmp3lame", "-ac:a:0", "1", "-ac:a:1", "2", str(original)], check=True)
+    processed = tmp_path / "processed.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(original), "-map", "0:0",
+                    "-map", "0:1", "-c", "copy", "-f", "mp4", str(processed)], check=True)
+    assert [s.get("codec_tag_string") for s in _ffprobe(processed)["streams"]][0] == "mp4v"
+
+    manifest = build_manifest(_ffprobe(original), original_path=str(original),
+                              original_container="avi")
+    matches = match_streams(manifest, _ffprobe(processed))
+    lost = [s for s, i in matches if i is None]
+    assert [s["index"] for s in lost] == [2], "fixture should lose the stereo track"
+    sidecar = tmp_path / "1.remuxarr_revert"
+    subprocess.run(build_sidecar_command([str(original)], str(sidecar),
+                                         [(s, 0, s["index"]) for s in lost]), check=True)
+    for stream, produced_index in matches:
+        stream["processed_index"] = produced_index
+        if stream in lost:
+            stream["sidecar_index"] = lost.index(stream)
+
+    restored = tmp_path / "restored.avi"
+    _run_restore(processed, sidecar, restored, manifest)
+
+    def tags(path):
+        return [(s["codec_type"], s.get("codec_tag_string")) for s in _ffprobe(path)["streams"]]
+    assert tags(restored) == tags(original)
+    assert _video_payload(restored) == _video_payload(original)

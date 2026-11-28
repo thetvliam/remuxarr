@@ -11,6 +11,7 @@ determine_output_path()       — decides where to write the output file
 import asyncio
 import logging
 import os
+import re
 import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -117,6 +118,10 @@ class ExtractionResult:
 
 
 # ── Command builder — main remux ────────────────────────────────────────────────
+
+
+# A codec tag a restore writes back into an AVI (build_restore_command).
+_FOURCC = re.compile(r"[0-9A-Za-z]{4}")
 
 
 # Normalised container name (probe._normalise_container) → FFmpeg muxer.
@@ -1227,6 +1232,19 @@ def build_restore_command(
                 cmd += [f"-tag:{out_index}", "hvc1"]
     elif out_fmt == "mp4" and any(dv.profile is not None for _, dv in dovi_streams):
         cmd += ["-strict", "unofficial"]
+    # An AVI's video by the codec tag its original had. Converted to MP4,
+    # Xvid's XVID became mp4v, which a copy back into an AVI kept: the same
+    # packets under another label, which some players pick their decoder by
+    # (measured with FFmpeg 8.1.3, test library file 18). Only a tag of four
+    # letters or digits, as a video FourCC is: an AVI's audio is tagged with
+    # a number, which ffprobe shows as U[0][0][0] for MP3, and the copy
+    # keeps it. A point recorded before tags were has none, and its video
+    # keeps what the copy gives it.
+    elif out_fmt == "avi":
+        for out_index, stream in enumerate(streams):
+            tag = stream.get("codec_tag") or ""
+            if _FOURCC.fullmatch(tag):
+                cmd += [f"-tag:{out_index}", tag]
     cmd += meta
     # Each cover again, with every tag the original's had: -metadata:s:t:N
     # counts attachments, and FFmpeg numbers an attached file after every
