@@ -614,6 +614,21 @@ class SidecarUnsupported(Exception):
     """Raised when the destroyed streams cannot be stored in a sidecar."""
 
 
+def sidecar_placeholder() -> dict:
+    """
+    A source for build_sidecar_command that is no stream of any file: a
+    track of a millisecond of silence, from FFmpeg's own anullsrc, for a
+    sidecar that would otherwise hold attachments alone, which Matroska
+    cannot (see build_sidecar_command). Put first, it is counted like any
+    track, so the sidecar's layout check and the indices recorded for the
+    attachments after it hold as for any sidecar. No manifest stream names
+    it, so no restore and no later sidecar maps it: a later job that loses
+    a track writes a sidecar without one. A sidecar of one font and the
+    placeholder came to about 2 KB, measured with FFmpeg 8.1.3.
+    """
+    return {"type": "audio", "placeholder": True}
+
+
 # Matroska cannot store MP4's mov_text. Copying one in fails at header
 # write with "Subtitle codec ... is not supported", so it is converted to
 # SubRip instead.
@@ -859,8 +874,9 @@ def build_sidecar_command(
     are still in the processed file and storing a second copy here would
     only invite the two disagreeing.
 
-    Raises SidecarUnsupported if the only losses are attachments. That
-    is not a fussy guard: Matroska has no concept of a file with zero
+    Raises SidecarUnsupported if the only losses are attachments and no
+    placeholder track (sidecar_placeholder) comes with them. That is not a
+    fussy guard: Matroska has no concept of a file with zero
     tracks, and FFmpeg writes one anyway and EXITS ZERO. The result is a
     file that looks written, has a plausible size, and cannot be opened —
     verified directly, ffmpeg rc=0 and ffprobe rc=1 on the same file. A
@@ -878,8 +894,8 @@ def build_sidecar_command(
     # A sidecar read from one file is read in that file's own order and
     # comes out in order. One read from two — a later job adding to a
     # revert point — is a mix, and gets the same treatment as a restore.
-    openings = (_sparse_openings(inputs, [(s, n) for s, n, _i in sources])
-                if len(inputs) > 1 else {})
+    files = [(s, n) for s, n, _i in sources if not s.get("placeholder")]
+    openings = _sparse_openings(inputs, files) if len(inputs) > 1 else {}
 
     cmd = [app_settings.FFMPEG_PATH]
     # offsets (alignment_offsets) only for a mix, like the start time: a
@@ -887,6 +903,10 @@ def build_sidecar_command(
     cmd += _input_args(inputs, openings,
                        first_input_start if len(inputs) > 1 else None,
                        offsets if len(inputs) > 1 else None)
+    # The placeholder's input, after every file and second opening.
+    placeholder_input = len(inputs) + len(openings)
+    if any(s.get("placeholder") for s, _n, _i in sources):
+        cmd += ["-f", "lavfi", "-t", "0.001", "-i", "anullsrc=r=8000:cl=mono"]
     cmd += ["-y", "-v", "error"]
 
     # Output-side subtitle ordinal, which is what -c:s:N addresses. It
@@ -896,6 +916,9 @@ def build_sidecar_command(
     overrides: list[str] = []
 
     for stream, input_number, stream_index in sources:
+        if stream.get("placeholder"):
+            cmd += ["-map", f"{placeholder_input}:0"]
+            continue
         read_from = (openings.get(input_number, input_number)
                      if _is_sparse(stream) else input_number)
         cmd += ["-map", f"{read_from}:{stream_index}"]

@@ -36,13 +36,13 @@ on those paths.
 
 Two kinds of "no revert point", deliberately treated differently
 ----------------------------------------------------------------
-IMPOSSIBLE — the job destroyed nothing a revert point can give back, or
-destroyed only attachments, which Matroska cannot store on their own.
+IMPOSSIBLE — the job destroyed nothing a revert point can give back.
 Nothing is wrong and nothing is failing; there is simply nothing to keep.
 A job that removed no track can still have changed something a restore
-puts back (restorable_changes); its point stores no tracks. These never block a job,
-whatever revert_require_point says, because failing a job over a file
-whose only loss was a font would be absurd.
+puts back (restorable_changes); its point stores no tracks. One that lost
+attachments alone, the fonts of a Matroska made an MP4, stores them behind
+a placeholder track (ffmpeg.sidecar_placeholder). These never block a job,
+whatever revert_require_point says.
 
 UNAVAILABLE — the volume is not mounted, the disk is full, FFmpeg failed.
 The user asked for a revert point and the system could not provide one.
@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from app.config import settings as app_settings
 from app.core.ffmpeg import (
     _CONTAINER_FORMAT, SidecarUnsupported, alignment_offsets, build_sidecar_command,
-    output_muxer,
+    output_muxer, sidecar_placeholder,
 )
 from app.core.mkvtoolnix import matroska_record
 from app.core.probe import (
@@ -821,6 +821,12 @@ async def capture(
 
         sources = _plan_sources(lost, has_previous_sidecar=previous is not None,
                                 first_job=not extend)
+        # Attachments alone, fonts an MP4 cannot hold, say: a placeholder
+        # track first, as Matroska holds no file without one
+        # (ffmpeg.sidecar_placeholder).
+        if not any(stream.get("type") in ("video", "audio", "subtitle")
+                   for stream, _input, _index in sources):
+            sources = [(sidecar_placeholder(), -1, 0), *sources]
 
         sidecar = sidecar_path_for(file_id, job_id, forge=forge)
         # Staged through a .part, like FFmpeg's outputs.

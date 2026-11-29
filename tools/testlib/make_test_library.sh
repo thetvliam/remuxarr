@@ -660,7 +660,14 @@ f43() {  # Matroska that converts to MP4 with nothing dropped: one en-GB AAC tra
     --language 1:en-GB "$A/f43.mkv"
 }
 
-for n in $(seq -w 1 43); do
+f44() {  # Matroska with a font and no subtitle, which converts to MP4: the MP4 cannot hold the font, and the job removes no track, so the font alone is stored, behind a placeholder track (ffmpeg.sidecar_placeholder). Check 9, and the revert gives the font back as it was (check 11).
+  local a=(); add a video_in "44 fonts only"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac -metadata:s:a:0 language=eng \
+    -attach "$FONT" -metadata:s:t:0 mimetype=application/x-truetype-font -metadata:s:t:0 filename="Only.$FONT_EXT" \
+    "${MKV[@]}" "$OUT/44 - fonts only.mkv"
+}
+
+for n in $(seq -w 1 44); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

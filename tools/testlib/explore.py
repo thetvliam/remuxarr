@@ -2210,7 +2210,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
     for e in files:
         processed = bool(e["jobs"]) and e["jobs"][-1] == "success"
         has = e["id"] in with_point
-        wanted = bool(e.get("lost_tracks") or e.get("restorable"))
+        wanted = bool(e.get("lost_tracks") or e.get("lost_attachments") or e.get("restorable"))
         if not enabled:
             if has:
                 find(9, e["file"], "a revert point was recorded with revert off")
@@ -2224,6 +2224,8 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             else:
                 find(9, e["file"],
                      "a track was lost but no revert point was recorded" if e["lost_tracks"] else
+                     "an attachment was lost but no revert point was recorded"
+                     if e.get("lost_attachments") else
                      f"{', '.join(e['restorable'])} changed but no revert point was recorded"
                      if wanted else
                      "a revert point was recorded though no track was lost and nothing a "
@@ -2579,17 +2581,17 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     if info_before is None:
         return
 
-    # For check 9: did the job lose a stream a revert point can hold? An
-    # attachment cannot be held on its own, and a data stream is an MP4's
-    # chapter track, which the muxer writes afresh.
+    # For check 9: did the job lose a stream a revert point holds? A track,
+    # or an attachment, which a point holds behind a placeholder track when
+    # it is all that was lost. A data stream is an MP4's chapter track,
+    # which the muxer writes afresh.
     held = ("video", "cover", "audio", "text-sub", "image-sub")
     was = Counter(kind(s) for s in info_before["streams"])
     now = Counter(kind(s) for s in info_after["streams"])
     entry["lost_tracks"] = any(was[k] > now[k] for k in held)
-    # And did it change something a revert puts back, losing no track? Only
-    # with no attachment lost either: one is a loss no sidecar can hold
-    # alone, so such a job gets no point (README, Limitations worth knowing).
-    entry["restorable"] = ([] if entry["lost_tracks"] or was["attachment"] > now["attachment"]
+    entry["lost_attachments"] = was["attachment"] > now["attachment"]
+    # And did it change something a revert puts back, losing nothing?
+    entry["restorable"] = ([] if entry["lost_tracks"] or entry["lost_attachments"]
                            else restorable_changes(info_before, info_after))
 
     # 28. Dolby Vision is converted to MP4 only when the user said so,

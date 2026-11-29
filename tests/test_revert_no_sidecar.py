@@ -21,7 +21,13 @@ mark a track default by itself), with capture and the record in the same
 window, as _run_job in test_revert_multiple_jobs does. The schema half is
 tested in test_schema_migration.py.
 
-Verified by mutation in two rounds, 21 applied, 21 killed, each against
+A job that loses attachments alone, the font of a Matroska made an MP4,
+loses something a point holds and gets one too, with a sidecar: the font
+behind a placeholder track of silence, as Matroska holds no file without a
+track (ffmpeg.sidecar_placeholder). Those tests are here, as the same jobs
+removed no track.
+
+Verified by mutation in three rounds, 26 applied, 26 killed, each against
 the test files that reach revert code (this one, test_schema_migration.py
 and the rest found by grep).
 
@@ -73,6 +79,14 @@ the others, the same files with its own test deselected). Killed:
   - the first job's manifest left without
     where each track went                    -> every test that reverts one
   - an extension's left where they were      -> the moved-tracks test
+
+When a loss of attachments alone came to be kept behind a placeholder
+track, three of five were this file's and test_revert_capture.py's to kill,
+surviving first (recorded in full there): no placeholder, the placeholder
+put last, and the placeholder taken from the original file, killed by both
+font round trips here (the last also by the command test). A placeholder in
+every sidecar, already killed by test_revert_capture, is killed here too by
+the later-job font test.
 """
 import asyncio
 import json
@@ -417,6 +431,94 @@ def test_a_point_that_places_a_stream_in_a_sidecar_it_lacks_is_refused(rig):
     assert "stores no tracks" in outcome.error
     assert rig["path"].read_bytes() == before
     assert not rig["original_path"].exists()
+
+
+# ── Fonts alone ──────────────────────────────────────────────────────────────
+
+_FONT = b"FONTDATA" * 64
+
+
+def _with_font(lib, *, name="Fonts.mkv"):
+    """The library's file again, with a font attached and no subtitle."""
+    font = lib["tmp"] / "Only.ttf"
+    font.write_bytes(_FONT)
+    _remade_as(lib, name, "-map", "-0:s", "-c", "copy", "-attach", str(font),
+               "-metadata:s:t:0", "mimetype=application/x-truetype-font")
+
+
+def _convert_without_the_font(lib):
+    """A conversion to MP4 as the app's: the tracks only, as an MP4 muxer
+    refuses an attachment."""
+    return _job(lib, ["-map", "0:v", "-map", "0:a", "-c", "copy", *_KEEP_FLAGS],
+                job_id=1, fmt="mp4", suffix=".mp4")
+
+
+def _font_of(path):
+    """The first attachment's name, type and bytes."""
+    stream = next(s for s in _rm._probe(path)["streams"] if s["codec_type"] == "attachment")
+    out = path.parent / "dumped.ttf"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-dump_attachment:t:0", str(out),
+                    "-i", str(path)], capture_output=True)
+    data = out.read_bytes()
+    out.unlink()
+    return _rm._tag(stream, "filename"), _rm._tag(stream, "mimetype"), data
+
+
+def _sidecar_kinds(captured):
+    return [(s["codec_type"], s.get("codec_name"))
+            for s in _rm._probe(captured.sidecar_path)["streams"]]
+
+
+@needs_tools
+def test_a_conversion_that_loses_only_a_font_keeps_it(plain):
+    """An MP4 holds no font, and the job removed no track: the font is kept
+    behind a placeholder track of silence, which the revert does not put
+    back, and the font comes back as it was."""
+    _with_font(plain)
+    original = _original(plain)
+    font = _font_of(plain["path"])
+    captured = _convert_without_the_font(plain)
+    assert captured is not None
+    assert [kind for kind, _codec in _sidecar_kinds(captured)] == ["audio", "attachment"]
+
+    _assert_restored(plain, _rm._revert(plain), original)
+    assert _font_of(plain["original_path"]) == font
+
+
+@needs_tools
+def test_a_later_job_that_drops_a_track_keeps_the_font_and_no_placeholder(plain):
+    """The second sidecar holds the dropped track and the font from the
+    first: a track of its own, so no placeholder."""
+    _with_font(plain)
+    original = _original(plain)
+    font = _font_of(plain["path"])
+    first = _convert_without_the_font(plain)
+    assert [kind for kind, _codec in _sidecar_kinds(first)] == ["audio", "attachment"]
+
+    second = _job(plain, ["-map", "0:0", "-map", "0:1", "-c", "copy", *_KEEP_FLAGS],
+                  job_id=2, fmt="mp4", suffix=".mp4", removed=frozenset({2}))
+    assert _sidecar_kinds(second) == [("audio", "aac"), ("attachment", "ttf")]
+
+    _assert_restored(plain, _rm._revert(plain), original)
+    assert _font_of(plain["original_path"]) == font
+
+
+def test_the_placeholder_is_opened_after_every_file_and_second_opening():
+    """Silence from FFmpeg's anullsrc, as an input of its own: not a stream
+    of either file, and numbered after the second opening a sparse stream
+    takes (ffmpeg._sparse_openings)."""
+    from app.core.ffmpeg import build_sidecar_command, sidecar_placeholder
+
+    font = {"index": 2, "type": "attachment", "codec": "ttf"}
+    cmd = build_sidecar_command(["/m/Show.mkv", "/recycle/1.remuxarr_revert"], "/tmp/s.part",
+                                [(sidecar_placeholder(), -1, 0), (font, 1, 1)])
+
+    inputs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-i"]
+    assert inputs == ["/m/Show.mkv", "/recycle/1.remuxarr_revert",
+                      "/recycle/1.remuxarr_revert", "anullsrc=r=8000:cl=mono"]
+    assert cmd[cmd.index("anullsrc=r=8000:cl=mono") - 5:cmd.index("anullsrc=r=8000:cl=mono")] \
+        == ["-f", "lavfi", "-t", "0.001", "-i"]
+    assert _rr._maps(cmd) == ["3:0", "2:1"]
 
 
 # ── The command and the layout ───────────────────────────────────────────────
