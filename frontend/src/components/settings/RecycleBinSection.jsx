@@ -274,6 +274,14 @@ export const RecycleBinSection = ({ api, toast, reloadKey }) => {
 
 /* ── Rows ─────────────────────────────────────────────────────────────────── */
 
+/* A point that stores no tracks (a conversion or a retag that removed none)
+ * is complete: it gives back the original's container and tags. "0 B" read
+ * as a point with nothing left in it. Only an explicit false: a server that
+ * does not send the field gets the size, as before. */
+const NO_TRACKS = "no tracks stored";
+const storedSize = (point) =>
+  (point.stores_tracks === false ? NO_TRACKS : fmtSize(point.sidecar_size));
+
 const AttachedRow = ({ point, busy, running, blocked, onRevert, onDiscard }) => {
   const { palette, type, space } = useTheme();
   const movedTo = point.restore_path && point.current_path
@@ -286,7 +294,7 @@ const AttachedRow = ({ point, busy, running, blocked, onRevert, onDiscard }) => 
     {point.current_filename || basename(point.original_path)}
     </div>
     <div style={{ color: palette.dim, fontSize: type.size.xs, marginTop: space.hair }}>
-    {fmtSize(point.sidecar_size)} · kept {fmtRel(point.created_at)}
+    {storedSize(point)} · kept {fmtRel(point.created_at)}
     {/* A container conversion changes the extension, so the name on disk
       * is not the one that will come back. Saying so prevents a surprise.
       * restore_path, not original_path: the server derives it the way the
@@ -334,7 +342,9 @@ const DetachedRow = ({ point, busy, onMatch, onDiscard }) => {
     {point.original_filename || basename(point.original_path)}
     </div>
     <div style={{ color: palette.dim, fontSize: type.size.xs, marginTop: space.hair }}>
-    {fmtSize(point.sidecar_size)} · {tracks.length} track{tracks.length === 1 ? "" : "s"}
+    {point.stores_tracks === false
+      ? NO_TRACKS
+      : <>{fmtSize(point.sidecar_size)} · {tracks.length} track{tracks.length === 1 ? "" : "s"}</>}
     {languages.length > 0 && <> ({languages.join(", ")})</>}
     {point.detached_at && <> · unmatched {fmtRel(point.detached_at)}</>}
     </div>

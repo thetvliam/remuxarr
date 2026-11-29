@@ -336,6 +336,7 @@ def list_detached() -> list[dict]:
                 "detached_at": point.detached_at,
                 "created_at": point.created_at,
                 "sidecar_size": point.sidecar_size,
+                "stores_tracks": point.sidecar_path is not None,
                 # Whether what the point stores is still there: a point that
                 # stores no tracks has nothing to lose to retention.
                 "sidecar_present": (point.sidecar_path is None

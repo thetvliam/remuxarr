@@ -79,6 +79,9 @@ def _serialise(point: RevertPoint, media: MediaFile | None) -> dict:
         "restore_path": destination,
         "original_container": point.original_container,
         "sidecar_size": point.sidecar_size,
+        # False for a point that stores no tracks: its size is no sign of
+        # anything missing (models.RevertPoint.sidecar_path).
+        "stores_tracks": point.sidecar_path is not None,
         "created_at": point.created_at,
         "detached_at": point.detached_at,
         "restorable": problem is None,

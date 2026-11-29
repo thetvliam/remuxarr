@@ -66,6 +66,14 @@
  *   • The panel never scrolled into view                → killed
  *   • Scrolled only before its candidates fill it       → killed
  *   • Scrolled to the top however little it had to move → killed
+ *
+ * Four more came with "no tracks stored" for a point that stores none, each
+ * surviving all 805 frontend tests first. The two rows decide it each for
+ * itself, so each row's copy is a mutant of its own:
+ *   • The attached row giving the size regardless       → killed
+ *   • The unmatched row giving the size regardless      → killed
+ *   • The attached row taking a missing field as false  → killed
+ *   • The unmatched row taking a missing field as false → killed
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -443,6 +451,41 @@ describe("concurrency", () => {
 /* ── Things that would mislead ───────────────────────────────────────────── */
 
 describe("presentation", () => {
+  /* A point that stores no tracks: a conversion or a retag that removed none.
+   * "0 B" read as a point with nothing left in it. The text of a row's own
+   * lines, as the bin's total (0 B here too) is not the row's. */
+  const rowText = (name) => screen.getByText(name).parentElement.textContent;
+
+  it("says a point that stores no tracks stores none, not 0 B", async () => {
+    setup({ listing: {
+      attached: [{ ...ATTACHED, sidecar_size: 0, stores_tracks: false }],
+      detached: [{ ...DETACHED, sidecar_size: 0, stores_tracks: false, stored_tracks: [] }],
+    } });
+    await screen.findByText("S01E01.mkv");
+
+    expect(rowText("S01E01.mkv")).toContain("no tracks stored · kept");
+    expect(rowText("S01E01.mkv")).not.toContain("0 B");
+    expect(rowText("Old Name.mkv")).toContain("no tracks stored · unmatched");
+    expect(rowText("Old Name.mkv")).not.toMatch(/0 B|0 tracks/);
+  });
+
+  it("gives the size of a point that stores tracks, or one the server says nothing of", async () => {
+    setup({ listing: {
+      attached: [ATTACHED, { ...ATTACHED, id: 3, current_filename: "S01E02.mkv",
+                             sidecar_size: 1048576, stores_tracks: true }],
+      detached: [DETACHED, { ...DETACHED, id: 4, original_filename: "Older Name.mkv",
+                             sidecar_size: 2097152, stores_tracks: true }],
+    } });
+    await screen.findByText("S01E01.mkv");
+
+    // ATTACHED and DETACHED carry no stores_tracks, as an older server's
+    // listing does not.
+    expect(rowText("S01E01.mkv")).toContain("50.00 MB · kept");
+    expect(rowText("S01E02.mkv")).toContain("1.00 MB · kept");
+    expect(rowText("Old Name.mkv")).toContain("10.00 MB · 1 track");
+    expect(rowText("Older Name.mkv")).toContain("2.00 MB · 1 track");
+  });
+
   it("distinguishes an unmounted volume from an empty bin", async () => {
     setup({
       listing: {
