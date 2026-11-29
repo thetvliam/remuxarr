@@ -74,3 +74,4 @@ state for a cycle in which nothing user-visible has changed yet.
 - A revert gave Matroska cover art back as a still-image video track, which a player could list as a second video, instead of the attachment it was. It now comes back as an attachment again, with the same name, type and image; a cover that came before another attachment comes back after it.
 - A Matroska series episode converted to MP4 had its season number written as the MP4's track number.
 - An entry such as pt-BR in Keep Audio or Subtitle Languages matched nothing, so every Portuguese track was dropped without a word. It now keeps Brazilian Portuguese, and an entry that is not a language code is refused with a message instead of saved.
+- An FLV with captions was queued to become an MP4 under Prefer MP4 Container, and its job failed every time, as an MP4 cannot take those captions. Such a file is now left as it is, like any file keeping a subtitle an MP4 cannot hold.

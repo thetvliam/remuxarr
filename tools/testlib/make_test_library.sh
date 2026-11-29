@@ -666,8 +666,13 @@ f44() {  # Matroska with a font and no subtitle, which converts to MP4: the MP4 
     -attach "$FONT" -metadata:s:t:0 mimetype=application/x-truetype-font -metadata:s:t:0 filename="Only.$FONT_EXT" \
     "${MKV[@]}" "$OUT/44 - fonts only.mkv"
 }
+f45() {  # Flash video with onTextData captions, which FFmpeg reads as a "text" subtitle with no language: kept whatever the settings, and an MP4 cannot take it, so the file stays FLV. It used to be planned as an MP4, and the job failed at FFmpeg's header write.
+  local a=(); add a video_in "45 flash captions"; add a tone_in 440
+  a+=(-i "$A/eng.srt")
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -c:s text -f flv "$OUT/45 - flash with captions.flv"
+}
 
-for n in $(seq -w 1 44); do
+for n in $(seq -w 1 45); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

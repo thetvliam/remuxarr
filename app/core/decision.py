@@ -32,36 +32,10 @@ MP4_COMPATIBLE_VIDEO = frozenset({
 MP4_COMPATIBLE_AUDIO = frozenset({
     "aac", "ac3", "eac3", "mp3", "alac", "opus",
 })
-# Subtitle codecs that CANNOT go into MP4 (image-based or advanced text).
-# If any KEPT subtitle track has one of these codecs, MP4 conversion is
-# blocked entirely — the file stays in its current container.
 # Subtitle codecs that carry styling, positioning and font references. The
 # only ones an embedded font can serve: SRT and friends cannot reference a
 # font, so a file whose fonts serve nothing needs no decision about them.
 STYLED_SUBS = frozenset({"ass", "ssa"})
-
-MP4_INCOMPATIBLE_SUBS = frozenset({
-    "hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub",
-    "ass", "ssa", "dvb_subtitle", "vobsub",
-    # Text codecs FFmpeg cannot STREAM-COPY into MP4 either — confirmed
-    # empirically with a real subrip-in-MKV source: `-c:s copy -f mp4`
-    # fails at header-write with "Could not find tag for codec subrip in
-    # stream #1, codec not currently supported in container" (exit 234,
-    # zero-byte output). MP4's only native text subtitle format is
-    # mov_text; SubRip/WebVTT must be transcoded to it, and this
-    # pipeline deliberately only ever copies subtitles (see the kept_subs
-    # block in ffmpeg.build_ffmpeg_command). Without these entries, a
-    # container conversion keeping a text subtitle — only reachable when
-    # extract_text_subtitles_to_srt is disabled, since extraction
-    # otherwise removes text subs from kept_subs before this check —
-    # produced a guaranteed-failing FFmpeg command. With them, such
-    # files simply stay in their current container, exactly like files
-    # with kept image subtitles always have. mov_text itself is
-    # deliberately NOT listed: it's MP4's native format and copies fine.
-    # If conversion-with-text-subs is ever wanted, the upgrade path is
-    # transcoding to mov_text during conversion, not removing these.
-    "subrip", "srt", "webvtt",
-})
 
 # Image-based (bitmap) subtitle codecs. These can never be converted to a
 # text-based external SubRip (.srt) file — there's no text to extract.
@@ -69,21 +43,6 @@ IMAGE_BASED_SUBS = frozenset({
     "hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub",
     "dvb_subtitle", "vobsub",
 })
-
-# INVARIANT: IMAGE_BASED_SUBS must be a SUBSET of MP4_INCOMPATIBLE_SUBS.
-# A bitmap subtitle cannot be stream-copied into MP4 under any circumstances,
-# so anything the codebase calls image-based must also be something it refuses
-# to carry into MP4. The two lists disagreed about "vobsub": it was image-based
-# but not MP4-incompatible, so a kept vobsub track passed the subs_block_mp4
-# check and the conversion proceeded to `-c:s copy -f mp4`, which FFmpeg
-# rejects at header write — the job failed outright, which is exactly what the
-# subrip/webvtt entries above were added to prevent. Reachable via
-# image_subtitle_handling="always_keep" or a "Keep" choice in manual review.
-# (ffprobe usually reports VobSub as "dvd_subtitle", which was in both sets,
-# which is why this never surfaced in practice — but the codebase asserted
-# "vobsub" was possible in one place and not the other.)
-# tests/test_decision.py pins the subset relationship so the two cannot drift
-# apart again.
 
 # Text-based subtitle codecs that FFmpeg can losslessly convert to an
 # external SubRip (.srt) file via the "srt" subtitle encoder. mov_text
@@ -1447,8 +1406,7 @@ def analyze_file(
     # MP4 is blocked by:
     #   • any video codec outside MP4_COMPATIBLE_VIDEO
     #   • any kept audio codec outside MP4_COMPATIBLE_AUDIO (post AAC→AC3)
-    #   • any kept (embedded, non-extracted) subtitle codec in
-    #     MP4_INCOMPATIBLE_SUBS
+    #   • any kept (embedded, non-extracted) subtitle, of any codec
     # Note: kept_subs holds every subtitle that stays embedded. With SRT
     # extraction disabled that is every kept track. With it enabled, it is
     # the kept tracks the extraction branch cannot take — a codec outside
@@ -1510,10 +1468,29 @@ def analyze_file(
     # decision below uses, so the two cannot disagree.
     mp4_blocked_beyond_subtitles = not video_audio_ok or not prefer_mp4 or dv_held or tags_held
 
-    subs_block_mp4 = any(
-        (t.get("codec") or "").lower() in MP4_INCOMPATIBLE_SUBS
-        for t in kept_subs
-    )
+    # Any kept subtitle holds a file that is not already an MP4 where it is.
+    # The pipeline copies the subtitles it keeps (the kept_subs block in
+    # ffmpeg.build_ffmpeg_command), and copying one into MP4 fails the job at
+    # header write unless its codec is one of the three FFmpeg 8.1.3's MP4
+    # muxer has a tag for (codec_mp4_tags in libavformat/movenc.c): mov_text,
+    # ttml and dvd_subtitle. "Could not find tag for codec subrip in stream
+    # #1, codec not currently supported in container", exit 234, nothing
+    # written. None of the three reaches here in a file that would convert:
+    # FFmpeg will not write mov_text or ttml into Matroska, AVI or FLV, and
+    # reads neither back from the TS or ASF it writes them into; and
+    # dvd_subtitle is a bitmap subtitle, which was always kept out of MP4
+    # here. An MP4 source holds mov_text, but there this value decides
+    # nothing: every use of it below also needs a container that is not MP4.
+    #
+    # This was a list of the codecs that fail, and every codec it did not
+    # name converted into a guaranteed failure: an FLV's onTextData
+    # captions, which FFmpeg reads as "text", failed every job under Prefer
+    # MP4 Container, and so would DVB teletext from a TS. Text subtitles
+    # reach this only with extract_text_subtitles_to_srt off, or when the
+    # extraction branch cannot take them; the others whenever one is kept.
+    # If converting with text subtitles is ever wanted, the way is to
+    # transcode them to mov_text, not to let them through here.
+    subs_block_mp4 = bool(kept_subs)
 
     target_container = current_container
 

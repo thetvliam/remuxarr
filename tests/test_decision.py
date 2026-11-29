@@ -1653,21 +1653,38 @@ def test_kept_subrip_does_not_block_conversion_when_extraction_enabled(settings)
     assert any(a.action_type == "extract_subtitle" for a in decision.actions)
 
 
-def test_kept_mov_text_still_allows_conversion(settings):
-    """mov_text is MP4's own native text format and stream-copies fine —
-    deliberately NOT in the blocklist."""
-    settings["extract_text_subtitles_to_srt"] = False
+def test_a_kept_subtitle_of_any_codec_holds_the_file_out_of_mp4(settings):
+    """
+    A kept subtitle holds a file that is not an MP4 where it is, whatever
+    its codec. A TS from a DVB recording keeps its teletext subtitle (no
+    gate asks about it, and the extraction branch cannot take it), and
+    stays a TS.
+
+    The rule was a list of the codecs that fail, and teletext was not on
+    it: the TS was planned as an MP4, and FFmpeg refuses to copy any
+    subtitle into an MP4 but mov_text, ttml and dvd_subtitle, which no
+    converting container holds (decision.py, at subs_block_mp4).
+    test_subtitles_mp4_cannot_hold.py shows the same with real FFmpeg, on
+    an FLV's captions.
+
+    This replaces a test that a kept mov_text track in an MKV still
+    converted. FFmpeg cannot write mov_text into Matroska ("Subtitle codec
+    mov_text is not supported"), so the file it described cannot exist.
+    """
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac",
                    language="eng", is_default=True),
-        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
+        make_track(stream_index=2, track_type="subtitle", codec="dvb_teletext",
                    language="eng"),
     ]
-    file_info = make_file_info(path="/media/x/show.mkv", container="mkv",
+    file_info = make_file_info(path="/media/x/recording.ts", container="ts",
                                 video_codec="h264")
     decision = analyze_file(file_info, tracks, settings)
-    assert any(a.action_type == "change_container" for a in decision.actions)
+    assert not any(a.action_type == "change_container" for a in decision.actions)
+    assert decision.target_container != "mp4"
+    assert [a.action_type for a in decision.actions if a.stream_index == 2] != ["drop_track"], (
+        "the teletext track has to be kept for this to test anything")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

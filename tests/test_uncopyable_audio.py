@@ -322,9 +322,15 @@ def test_each_run_is_checked_at_the_swap(rig, path):
 
 def test_the_job_command_copies_every_stream_it_keeps(settings):
     """
-    The command for a job that keeps video, two audio tracks and a subtitle,
-    converting to MP4: every codec argument is "copy". The Action a decision
-    is made of has nowhere to name an encoder either.
+    The commands for two jobs: one converting to MP4 that keeps video and
+    two audio tracks, and one kept Matroska that keeps a subtitle as well.
+    Every codec argument is "copy". The Action a decision is made of has
+    nowhere to name an encoder either.
+
+    Two jobs, because no job does both: a kept subtitle holds a file out of
+    MP4 (decision.py, at subs_block_mp4). This was one job converting to
+    MP4 with a mov_text subtitle, a track FFmpeg cannot write into the MKV
+    it came from.
     """
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
@@ -332,19 +338,25 @@ def test_the_job_command_copies_every_stream_it_keeps(settings):
                    channel_layout="5.1"),
         make_track(stream_index=2, codec="aac", language="eng"),
         make_track(stream_index=3, codec="dts", language="ger"),
-        make_track(stream_index=4, track_type="subtitle", codec="mov_text", language="eng"),
     ]
-    decision = analyze_file(
-        make_file_info(path="/m/Film.mkv", container="mkv", video_codec="h264"), tracks,
-        {**settings, "prefer_mp4_container": True, "keep_audio_languages": ["eng"],
-         "extract_text_subtitles_to_srt": False},
-    )
-    assert decision.target_container == "mp4", "fixture changed"
+    subtitle = make_track(stream_index=4, track_type="subtitle", codec="subrip",
+                          language="eng")
+    chosen = {**settings, "prefer_mp4_container": True, "keep_audio_languages": ["eng"],
+              "extract_text_subtitles_to_srt": False}
+    info = make_file_info(path="/m/Film.mkv", container="mkv", video_codec="h264")
 
-    cmd = build_ffmpeg_command("/m/Film.mkv", "/m/Film.mp4", decision, tracks)
+    def codecs(decision, kept):
+        cmd = build_ffmpeg_command("/m/Film.mkv", "/m/Film.out", decision, kept)
+        return {arg: cmd[i + 1] for i, arg in enumerate(cmd) if arg.startswith("-c:")}
 
-    codecs = {arg: cmd[i + 1] for i, arg in enumerate(cmd) if arg.startswith("-c:")}
-    assert codecs == {"-c:v": "copy", "-c:a:0": "copy", "-c:a:1": "copy", "-c:s": "copy"}
+    converted = analyze_file(info, tracks, chosen)
+    assert converted.target_container == "mp4", "fixture changed"
+    assert codecs(converted, tracks) == {"-c:v": "copy", "-c:a:0": "copy", "-c:a:1": "copy"}
+
+    kept = analyze_file(info, [*tracks, subtitle], chosen)
+    assert kept.target_container == "mkv" and kept.should_process, "fixture changed"
+    assert codecs(kept, [*tracks, subtitle]) == {
+        "-c:v": "copy", "-c:a:0": "copy", "-c:a:1": "copy", "-c:s": "copy"}
     assert not {"output_codec", "output_codec_options"} & set(Action.__dataclass_fields__)
 
 

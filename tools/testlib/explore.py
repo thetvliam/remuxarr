@@ -2818,8 +2818,8 @@ def _check_kept_content(find, lib, source, output, expected, info_before,
     in the pipeline re-encodes.
 
     Subtitles, covers and attachments must match as stored: the pipeline
-    never converts a subtitle it keeps (a text subtitle MP4 cannot hold
-    keeps the file as MKV; decision.MP4_INCOMPATIBLE_SUBS).
+    never converts a subtitle it keeps (a kept subtitle holds a file out of
+    MP4; decision.py, at subs_block_mp4).
     """
     name = Path(output).name
     holds = stream_hashes(output, info_after)

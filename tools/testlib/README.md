@@ -2,9 +2,9 @@
 
 Two tools for finding behaviour nobody planned, outside the test suite:
 
-- `make_test_library.sh` builds a small library of unusual media: 44 files
+- `make_test_library.sh` builds a small library of unusual media: 45 files
   across MKV, MP4, M4V, MOV, AVI, TS, M2TS, WMV, FLV and WebM, with PGS,
-  VobSub, DVB, ASS, WebVTT and mov_text subtitles, fonts, cover art,
+  VobSub, DVB, ASS, WebVTT, mov_text and FLV caption subtitles, fonts, cover art,
   chapters, untagged and two-letter language tags, non-UTF-8 subtitles,
   corrupt AAC packets, creation dates (a Matroska's to the microsecond, as
   mkvmerge writes it, and an MP4's), Dolby Vision (Profile 5 and 8.1 in
