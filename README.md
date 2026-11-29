@@ -104,7 +104,7 @@ Most media coming out of Sonarr/Radarr carries far more than you actually need -
 
 Remuxarr only ever touches what's cheap and lossless to touch:
 
-- **Container remuxing** - MKV → MP4 when every track inside is already MP4-compatible, so no video re-encode is ever needed for this. An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS. A Matroska file converted to MP4 keeps its show, season, episode, title and release date as the MP4's own (which FFmpeg alone dropped, writing the season as the track number), and a chapter named in several languages takes the name in the first language you keep. It loses what an MP4 cannot hold: chapter editions after the first, nested chapters, a chapter's other names, its other tags above or below the film's own level, fonts, and which track is the default (players take the first of each kind); and FFmpeg writes a language into an MP4 without its region or script, so an en-GB track becomes plain English. A keep list entry with a region still keeps that track the next time the MP4 is scanned, as it matches a track whose file records no region by its language. Unless the job also removed a track or a font, which gives it a revert point, nothing brings these back.
+- **Container remuxing** - MKV → MP4 when every track inside is already MP4-compatible, so no video re-encode is ever needed for this. An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS. A Matroska file converted to MP4 keeps its show, season, episode, title and release date as the MP4's own (which FFmpeg alone dropped, writing the season as the track number), and a chapter named in several languages takes the name in the first language you keep. It loses what an MP4 cannot hold: chapter editions after the first, nested chapters, a chapter's other names, its other tags above or below the film's own level, fonts, and which track is the default (players take the first of each kind); and FFmpeg writes a language into an MP4 without its region or script, so an en-GB track becomes plain English. A keep list entry with a region still keeps that track the next time the MP4 is scanned, as it matches a track whose file records no region by its language. With Revert to Original on, the conversion gets a revert point all the same, and a revert gives these back, unless the file lost fonts and no track, which gets none (see Reverting a processed file).
 - **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
 - **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
 - **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
@@ -127,7 +127,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above.
 - **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or apply the right tag to every matching file at once.
 - **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
-- **Revert to original** - keeps the audio and subtitle tracks a job removed, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
+- **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
 - **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
 - **Scheduled scans**, **manual and orphaned-file cleanup**, **abort/pause controls**, and a live log viewer, all from the web UI.
 
@@ -299,7 +299,11 @@ retention limits are set accordingly.
 **What is kept.** Only the tracks a job actually removed - never the video. A
 job that drops three foreign-language audio tracks and twenty subtitles stores
 those and nothing else, so what it costs is a fraction of the file rather than a
-second copy. A job that removes nothing stores nothing.
+second copy. A job that removes nothing stores nothing, but it still gets a
+revert point when it changed something the point records: a conversion to
+another container, or a language, title or default or forced flag it gave a
+track. Reverting it puts the original container and tags back. Moving an MP4's
+index to the front for streaming does not count.
 
 **What it costs.** Bounded twice, in **Settings → Recycle Bin**: 7 days and
 20GB by default. Both apply - whichever is reached first. Set either to 0 to
@@ -355,7 +359,8 @@ extracted from the same video.
 
 **Limitations worth knowing.** A job whose only casualty is an attachment -
 a font, say - stores nothing, because Matroska cannot hold a file with no
-tracks. Matroska cover art comes back as the attachment it was, but after the
+tracks. A file converted from FLV cannot be reverted, as Remuxarr does not
+write FLV. Matroska cover art comes back as the attachment it was, but after the
 file's other attachments, so a cover that came before a font now follows it;
 the order of attachments makes no difference to playback. In an MP4 with a timecode
 track, the track comes back as the last one. And an MP4 whose Dolby Vision

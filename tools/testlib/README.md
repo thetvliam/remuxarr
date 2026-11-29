@@ -2,7 +2,7 @@
 
 Two tools for finding behaviour nobody planned, outside the test suite:
 
-- `make_test_library.sh` builds a small library of unusual media: 42 files
+- `make_test_library.sh` builds a small library of unusual media: 43 files
   across MKV, MP4, M4V, MOV, AVI, TS, M2TS, WMV, FLV and WebM, with PGS,
   VobSub, DVB, ASS, WebVTT and mov_text subtitles, fonts, cover art,
   chapters, untagged and two-letter language tags, non-UTF-8 subtitles,
@@ -14,10 +14,11 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   with a nested chapter and names in two languages, tags at the collection
   level and aimed at a chapter, cover art ahead of a font, a series episode
   with English audio from Britain twice, series tags and chapters named in
-  two languages, an audio-only file and a zero-byte one.
-  Files 39 and 40 are put together with mkvmerge, as FFmpeg cannot write
-  what they hold, so building the library needs MKVToolNix as well. A folder
-  layout of copies covers the extras rules, an existing sidecar and an
+  two languages, a Matroska that converts to MP4 with nothing dropped, an
+  audio-only file and a zero-byte one.
+  Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
+  write what they hold, so building the library needs MKVToolNix as well. A
+  folder layout of copies covers the extras rules, an existing sidecar and an
   output name that is already taken. The comment above each `fNN` function
   says what that file is built to exercise.
 - `explore.py` runs a library through Remuxarr's real scan, queue and worker
@@ -304,8 +305,14 @@ of every other setting meets revert on at least once), every revert point is
 restored through the app's own `restore_revert_point`, and:
 
 9. A file has a revert point exactly when its job lost a track a point can
-   hold, which is anything but an attachment. With revert off, no file has
-   one.
+   hold, which is anything but an attachment, or lost no track or
+   attachment and changed something a revert puts back: the container,
+   when the app can write the original's (FLV it cannot), or a track's
+   language (none and "und" the same), title, flags or place. Worked out
+   from the two probes (`restorable_changes`), not from the app's own
+   reasons. Such a point stores no tracks; file 43, converted to MP4 with
+   nothing dropped, gets one. Faststart alone does not count. With revert
+   off, no file has one.
 10. Every restore succeeds, onto the original name and extension, and a
     converted output goes away.
 11. The restored file matches the original stream for stream (type, codec

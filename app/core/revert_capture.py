@@ -36,9 +36,11 @@ on those paths.
 
 Two kinds of "no revert point", deliberately treated differently
 ----------------------------------------------------------------
-IMPOSSIBLE — the job destroyed nothing, or destroyed only attachments,
-which Matroska cannot store on their own. Nothing is wrong and nothing
-is failing; there is simply nothing to keep. These never block a job,
+IMPOSSIBLE — the job destroyed nothing a revert point can give back, or
+destroyed only attachments, which Matroska cannot store on their own.
+Nothing is wrong and nothing is failing; there is simply nothing to keep.
+A job that removed no track can still have changed something a restore
+puts back (restorable_changes); its point stores no tracks. These never block a job,
 whatever revert_require_point says, because failing a job over a file
 whose only loss was a font would be absurd.
 
@@ -61,6 +63,7 @@ from dataclasses import dataclass
 from app.config import settings as app_settings
 from app.core.ffmpeg import (
     _CONTAINER_FORMAT, SidecarUnsupported, alignment_offsets, build_sidecar_command,
+    output_muxer,
 )
 from app.core.mkvtoolnix import matroska_record
 from app.core.probe import (
@@ -77,8 +80,8 @@ logger = logging.getLogger(__name__)
 @dataclass
 class CapturedRevertPoint:
     """A written sidecar, waiting for the job to succeed before it is recorded.
-    sidecar_path is None for a point that stores no tracks, which capture
-    does not make yet (models.RevertPoint.sidecar_path)."""
+    sidecar_path is None for a point that stores no tracks: the job removed
+    none but changed something a restore puts back (restorable_changes)."""
     sidecar_path: str | None
     sidecar_size: int
     manifest_json: str
@@ -300,6 +303,65 @@ def _located_in_inputs(manifest: dict) -> list[tuple[dict, tuple[int, int]]]:
         elif stream.get("processed_index") is not None:
             located.append((stream, (0, stream["processed_index"])))
     return located
+
+
+def _language(stream: dict) -> str | None:
+    """A stream's language, with none and "und" the same: FFmpeg writes "und"
+    for a track that had none, and both mean no language."""
+    language = stream.get("language")
+    return None if language in (None, "", "und") else language
+
+
+def restorable_changes(manifest: dict, produced_probe: dict,
+                       matches: list[tuple[dict, int | None]]) -> list[str]:
+    """
+    What a restore would put back of the original that the job's output
+    lacks, though it removed no track: the reasons a point that stores no
+    tracks is made, as words for the log. Empty when there are none.
+
+    Counted, because a restore writes each from the manifest
+    (ffmpeg.build_restore_command): the original's container; a kept
+    track's language, title or flags; the kept tracks' order. matches is
+    match_streams' answer, pinned to where the job put each track where the
+    job said. Nothing at all when the original's container is one the app
+    has no muxer for, a FLV: the restore would refuse it (restore_layout),
+    though converting one changes flags as well (the MP4 muxer makes a lone
+    track of each kind the default).
+
+    Not counted. Moving an MP4's index to the front (faststart) loses
+    nothing, though a restore would move it back. File-level tags cannot
+    be lost: a run that would lose one is refused before capture
+    (probe.lost_file_tags). And what MKVToolNix reads of a Matroska
+    original never decides alone, though a point gives it back: a job
+    that keeps a Matroska file Matroska and every track either retags a
+    track, which counts above, or removes only attachments, which is a
+    loss with no sidecar to hold it.
+    """
+    original = manifest.get("container")
+    if not output_muxer(original):
+        return []
+    changes = []
+    produced = extract_format_info(produced_probe).get("container")
+    if original != produced:
+        changes.append(f"the {original} container")
+
+    processed = {p["index"]: p for p in build_manifest(
+        produced_probe, original_path="", original_container=None)["streams"]}
+    kept = [(stream, index) for stream, index in matches if index is not None]
+    for stream, index in kept:
+        now = processed[index]
+        what = [name for name, changed in (
+            ("language", _language(stream) != _language(now)),
+            ("title", (stream.get("title") or None) != (now.get("title") or None)),
+            ("flags", sorted(stream.get("disposition") or [])
+             != sorted(now.get("disposition") or [])),
+        ) if changed]
+        if what:
+            changes.append(f"stream {stream.get('index')}'s {' and '.join(what)}")
+    order = [index for _stream, index in kept]
+    if order != sorted(order):
+        changes.append("the track order")
+    return changes
 
 
 def _plan_sources(
@@ -711,11 +773,40 @@ async def capture(
 
         # IMPOSSIBLE, not UNAVAILABLE — see the module docstring.
         if not lost:
-            logger.info(
-                "%s: nothing is missing from the original, no revert "
-                "point needed", label,
-            )
-            return None, None
+            # A point being extended is kept current all the same: its
+            # streams have moved, and its fingerprint must name the file
+            # this job leaves, or the revert refuses it as changed since.
+            # One with a sidecar always has a stream lost, so only one that
+            # stores no tracks gets here.
+            changes = [] if extend else restorable_changes(manifest, produced_probe, matches)
+            if not extend and not changes:
+                logger.info(
+                    "%s: nothing is missing from the original, no revert "
+                    "point needed", label,
+                )
+                return None, None
+            _reannotate(matches, [])
+            previous = existing.sidecar_path if extend else None
+            if extend:
+                logger.info("%s: revert point kept up to date, no tracks to store", label)
+            else:
+                logger.info("%s: revert point %s with no tracks stored, giving back %s",
+                            label, "replaced" if existing else "captured",
+                            ", ".join(changes))
+            try:
+                size = (await _off_loop(os.path.getsize, previous)
+                        if previous is not None else 0)
+            except OSError as exc:
+                raise _Unavailable(f"Sidecar vanished: {exc}") from exc
+            return CapturedRevertPoint(
+                sidecar_path=previous,
+                sidecar_size=size,
+                manifest_json=json.dumps(manifest),
+                original_path=manifest.get("path") or input_path,
+                original_container=container,
+                replaces_point_id=existing.point_id if existing else None,
+                replaces_sidecar_path=existing.sidecar_path if existing else None,
+            ), None
 
         # Where each lost stream can be read from RIGHT NOW. Streams this
         # job destroyed are still in the file it was handed (input 0, at

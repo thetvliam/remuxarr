@@ -652,7 +652,15 @@ XML
     --language 0:en-GB --default-track-flag 0:0 "$A/f42_engb.srt"
 }
 
-for n in $(seq -w 1 42); do
+f43() {  # Matroska that converts to MP4 with nothing dropped: one en-GB AAC track, file 40's two chapter editions, nested chapter, chapter named in two languages and tags at three levels, and a title. The MP4 holds every track and none of the rest, so the job removes no track and still gets a revert point, one that stores no tracks (revert_capture.restorable_changes). Check 9, and the revert gives every one of them back.
+  local a=(); add a video_in "43 converts dropping nothing"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac "$A/f43.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/43 - converts dropping nothing.mkv" --title "A Film" \
+    --chapters "$A/f40_chapters.xml" --global-tags "$A/f40_tags.xml" \
+    --language 1:en-GB "$A/f43.mkv"
+}
+
+for n in $(seq -w 1 43); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

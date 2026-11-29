@@ -794,8 +794,9 @@ class RevertPoint(Base):
     # that stores no tracks. Such a point can still give something back
     # that the manifest describes, its record above all: a conversion to MP4
     # that drops no track still loses the original's container, its chapter
-    # editions, its tags' levels and its tracks' regions. Capture does not
-    # make one yet; everything that reads a point already takes one.
+    # editions, its tags' levels and its tracks' regions. Capture makes one
+    # when a job removed no track but changed something a restore puts back
+    # (revert_capture.restorable_changes).
     #
     # NULLABLE since it was relaxed (session._relax_revert_point_sidecar_path).
     sidecar_path = Column(String, nullable=True)

@@ -2,29 +2,36 @@
 A revert point that stores no tracks.
 
 A job can lose something a revert point can give back without removing a
-track: a conversion to MP4 loses the original's container, and with it a
-Matroska file's chapter editions, its tags' levels, its tracks' regions and
-its title. Matroska cannot hold a file with no tracks, so
-such a point has no sidecar (models.RevertPoint.sidecar_path is NULL), and
-a restore rebuilds the original from the processed file alone: the
-original's container, the manifest's metadata, then the record written back
+track: a conversion to another container loses the original's, and with it
+a Matroska file's chapter editions, its tags' levels, its tracks' regions
+and its title; a retag loses the language the track had. Matroska cannot
+hold a file with no tracks, so such a point has no sidecar
+(models.RevertPoint.sidecar_path is NULL), and a restore rebuilds the
+original from the processed file alone: the original's container, the
+manifest's metadata, then the record written back
 (mkvtoolnix.write_matroska_record).
 
-Capture does not make such a point yet, so the round trips here build one
-by hand from the same calls capture's first job makes (build_manifest with
-the probe, first packet times and the Matroska record, then match_streams
-and _reannotate against the converted file). The schema half is tested in
-test_schema_migration.py.
+Capture makes one when a job removed no track and changed something a
+restore puts back (revert_capture.restorable_changes): the container, when
+the app can write the original's, or a kept track's language, title, flags
+or place. Faststart alone does not count, and a FLV, which the app cannot
+write, gets nothing however its tracks changed. The jobs here are FFmpeg
+commands shaped as the app's are (KEEP_STREAM_FLAGS, so FFmpeg does not
+mark a track default by itself), with capture and the record in the same
+window, as _run_job in test_revert_multiple_jobs does. The schema half is
+tested in test_schema_migration.py.
 
-Verified by mutation, 10 applied, 10 killed, each against this file,
-test_schema_migration.py and the other test files that reach revert code.
-Two were first run against the whole suite with the code changed and no
-test written, to confirm the harness against code nothing yet reached: the
-migration skipped and restore_layout's guard removed. Each failed only
-test_the_documented_test_counts_are_current, which fails without any
-mutant while this file is present and the counts are not yet updated, so
-both survived, as every mutant here must: nothing in that suite makes a
-point without a sidecar. Killed now:
+Verified by mutation in two rounds, 21 applied, 21 killed, each against
+the test files that reach revert code (this one, test_schema_migration.py
+and the rest found by grep).
+
+When points without a sidecar were first allowed, before capture made
+one, 10 of 10. Two were first run against the whole suite with the code
+changed and no test written: the migration skipped and restore_layout's
+guard removed. Each failed only test_the_documented_test_counts_are_current,
+which fails without any mutant while this file is new and uncounted, so
+both survived, as every mutant then must: nothing made a point without a
+sidecar. Killed:
 
   - the migration skipped                    -> test_schema_migration
   - a point with no sidecar refused as
@@ -45,9 +52,27 @@ point without a sidecar. Killed now:
   - a failed record logging a sidecar kept
     or discarded                             -> the failed-record test
 
-An eleventh, delete_sidecar's guard against no path removed, was already
-killed by test_recycle_bin.py's test_none_path_is_not_an_error, and is
-left to it.
+An eleventh then, delete_sidecar's guard against no path removed, was
+already killed by test_recycle_bin.py's test_none_path_is_not_an_error, and
+is left to it.
+
+When capture came to make them, 11 of 11, every one surviving the same
+files as they stood before this round's tests (the eleventh, written after
+the others, the same files with its own test deselected). Killed:
+
+  - the container not counted                -> the conversions
+  - a container the app cannot write counted -> the FLV test
+  - none and "und" not the same language     -> the AVI test, and the
+                                                Matroska conversion's
+                                                reasons
+  - a language, a title, the flags or the
+    order not compared (one mutant each)     -> the track-change test
+                                                with that change
+  - no point made for a first job            -> every test that makes one
+  - none kept current for a later job        -> the later-job and Forge tests
+  - the first job's manifest left without
+    where each track went                    -> every test that reverts one
+  - an extension's left where they were      -> the moved-tracks test
 """
 import asyncio
 import json
@@ -68,110 +93,259 @@ needs_tools = pytest.mark.skipif(
     reason="ffmpeg and MKVToolNix needed",
 )
 
+# What every job here passes FFmpeg, as the app does (ffmpeg.KEEP_STREAM_FLAGS).
+_KEEP_FLAGS = ["-disposition:0", "+0"]
+
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
-    """English (en-GB) and German (de-AT) audio, German the default; two
-    chapter editions, nested chapters, one named in two languages; tags at
-    the collection, film and chapter levels; a title."""
+    """English (en-GB) and German (de-AT) audio, German the default, the
+    video default too, so an MP4 changes none of the flags; two chapter
+    editions, nested chapters, one named in two languages; tags at the
+    collection, film and chapter levels; a title."""
     rig = _rm._library(tmp_path, monkeypatch, audio=[(440, "eng"), (880, "ger")])
-    _rec._remake(rig, "--title", "A Film",
+    _rec._remake(rig, "--title", "A Film", "--default-track-flag", "0:1",
                  "--default-track-flag", "1:0", "--default-track-flag", "2:1")
     return rig
 
 
-def _defaults(path):
-    """Each track's default flag, leaving out an MP4's chapter track."""
-    return [(s["codec_type"], s["disposition"]["default"]) for s in _rm._probe(path)["streams"]
-            if s["codec_type"] != "data"]
+@pytest.fixture
+def plain(tmp_path, monkeypatch):
+    """English and untagged audio and an English subtitle, none default."""
+    return _rm._library(tmp_path, monkeypatch, audio=[(440, "eng"), (880, None)],
+                        subtitles=[("hello", "eng")])
 
 
-def _original(rig):
-    """What the round trips compare: what MKVToolNix reads, the streams and
-    their languages, the default flags and the audio's payload."""
-    path = rig["path"]
-    return {"record": _rec._read(path), "streams": _rm._summarise(path),
-            "defaults": _defaults(path), "audio": _rm._packets(path, "a")}
+def _flags(path):
+    """Each track's kind, title and flags, leaving out an MP4's chapter
+    track."""
+    return [(s["codec_type"], _rm._tag(s, "title"),
+             sorted(k for k, v in s["disposition"].items() if v))
+            for s in _rm._probe(path)["streams"] if s["codec_type"] != "data"]
 
 
-def _convert_with_a_point_that_stores_nothing(rig):
-    """
-    Convert the rig's file to MP4, dropping nothing, and record the point
-    capture's first job would make of it if it made one: the manifest of
-    the original, each stream annotated with where it sits in the MP4, and
-    no sidecar. The MP4 replaces the original, as a conversion's does.
-    """
-    from app.core.mkvtoolnix import matroska_record
-    from app.core.probe import extract_format_info, first_packet_times, probe_file
-    from app.core.revert import build_manifest, match_streams
-    from app.core.revert_capture import _reannotate
-    from app.database.models import RevertPoint
+def _original(lib):
+    """What the round trips compare: what MKVToolNix reads of a Matroska
+    file, the streams and their languages, titles and flags, and the
+    audio's payload."""
+    path = lib["path"]
+    lib["original_path"] = path
+    return {"record": _rec._read(path) if path.suffix == ".mkv" else None,
+            "streams": _rm._summarise(path), "flags": _flags(path),
+            "audio": _rm._packets(path, "a")}
 
-    source = rig["path"]
-    probe = probe_file(str(source))
-    container = extract_format_info(probe)["container"]
-    manifest = build_manifest(probe, original_path=str(source),
-                              original_container=container,
-                              first_packets=first_packet_times(str(source)),
-                              matroska=matroska_record(str(source), probe))
-    mp4 = source.with_suffix(".mp4")
+
+def _remade_as(lib, name, *ffmpeg_args):
+    """The library's file rewritten by FFmpeg as `name`, which replaces it."""
+    source, made = lib["path"], lib["path"].with_name(name)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0",
-                    "-c", "copy", "-f", "mp4", str(mp4)], check=True)
-    matches = match_streams(manifest, probe_file(str(mp4)))
-    assert all(index is not None for _stream, index in matches), "the conversion lost a stream"
-    _reannotate(matches, [])
+                    *ffmpeg_args, str(made)], check=True)
     os.remove(source)
+    _moved(lib, made)
 
-    media, db = rig["media"], rig["db"]
-    stat = mp4.stat()
-    media.path, media.filename, media.container = str(mp4), mp4.name, "mp4"
+
+def _moved(lib, path):
+    media = lib["media"]
+    stat = path.stat()
+    media.path, media.filename, media.directory = str(path), path.name, str(path.parent)
     media.size, media.mtime = stat.st_size, stat.st_mtime
-    point = RevertPoint(file_id=media.id, sidecar_path=None, sidecar_size=0,
-                        manifest=json.dumps(manifest), original_path=str(source),
-                        original_container=container,
-                        processed_size=stat.st_size, processed_mtime=stat.st_mtime)
-    db.add(point)
-    db.commit()
-    rig["original_path"], rig["path"] = source, mp4
-    return point
+    lib["db"].commit()
+    lib["path"] = path
 
 
-def _assert_restored(rig, outcome, original):
+def _job(lib, ffmpeg_args, *, job_id, fmt, suffix, removed=frozenset(), forge=False):
+    """
+    A job, or an AC3 Forge run, on the library's file: FFmpeg writes a temp
+    output, capture runs while both files exist (Require a Revert Point on,
+    so a point that could not be made would fail it), then the output takes
+    the file's place, under `suffix`, and the point is recorded. Returns
+    what capture returned.
+    """
+    from app.core.revert_capture import capture
+    from app.core.worker import _record_revert_point
+
+    source = lib["path"]
+    produced = lib["tmp"] / f"job{job_id}.remuxarr_tmp"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), *ffmpeg_args,
+                    "-f", fmt, str(produced)], check=True)
+    captured, error = asyncio.run(capture(
+        input_path=str(source), produced_path=str(produced),
+        file_id=lib["media"].id, job_id=job_id, forge=forge,
+        removed=None if forge else removed,
+        app_cfg={"revert_enabled": True, "revert_require_point": True}))
+    assert error is None, error
+    final = source.with_suffix(suffix)
+    os.replace(produced, final)
+    if final != source:
+        os.remove(source)
+    _moved(lib, final)
+    if captured:
+        _record_revert_point(lib["media"].id, captured, str(final), [])
+    return captured
+
+
+def _convert(lib, *, job_id=1):
+    """A conversion to MP4 that drops nothing."""
+    return _job(lib, ["-map", "0", "-c", "copy", *_KEEP_FLAGS], job_id=job_id,
+                fmt="mp4", suffix=".mp4")
+
+
+def _assert_restored(lib, outcome, original):
     from app.database.models import RevertPoint
 
     assert outcome.success, outcome.error
-    assert outcome.restored_path == str(rig["original_path"])
-    assert not rig["path"].exists(), "the MP4 was left beside the restored original"
-    restored = rig["original_path"]
-    assert _rec._read(restored) == original["record"]
+    restored = lib["original_path"]
+    assert outcome.restored_path == str(restored)
+    assert lib["path"] == restored or not lib["path"].exists(), (
+        "the converted file was left beside the restored original")
+    if original["record"] is not None:
+        assert _rec._read(restored) == original["record"]
     assert _rm._summarise(restored) == original["streams"]
-    assert _defaults(restored) == original["defaults"]
+    assert _flags(restored) == original["flags"]
     assert _rm._packets(restored, "a") == original["audio"], (
         "the audio came back with the right tags on the wrong content")
-    rig["db"].expire_all()
-    assert rig["db"].query(RevertPoint).count() == 0, "the spent point was kept"
+    lib["db"].expire_all()
+    assert lib["db"].query(RevertPoint).count() == 0, "the spent point was kept"
 
 
-# ── Round trips ──────────────────────────────────────────────────────────────
+def _given_back(caplog):
+    """What capture's log says a point that stores no tracks gives back."""
+    lines = [r.getMessage() for r in caplog.records
+             if "with no tracks stored, giving back " in r.getMessage()]
+    assert len(lines) == 1, lines
+    return lines[0].split("giving back ", 1)[1]
+
+
+# ── Conversions ──────────────────────────────────────────────────────────────
 
 @needs_tools
-def test_a_conversion_comes_back_from_a_point_that_stores_nothing(rig):
-    """The MP4 holds every track and loses the rest; the revert gives back
-    the Matroska file with its chapters and tags as they were, its regions,
-    its title and its default flags."""
+def test_a_conversion_dropping_nothing_gets_a_point_that_gives_everything_back(rig, caplog):
+    """The MP4 holds every track and loses the rest; the point stores no
+    tracks, and the revert gives back the Matroska file with its chapters
+    and tags as they were, its regions, its title and its flags."""
     original = _original(rig)
-    _convert_with_a_point_that_stores_nothing(rig)
+    with caplog.at_level(logging.INFO, logger="app.core.revert_capture"):
+        captured = _convert(rig)
+    assert captured is not None and captured.sidecar_path is None
+    # The container is all the reasons name: the MP4 kept every flag, and
+    # an English track is English in both.
+    assert _given_back(caplog) == "the mkv container"
     # What the scenario rests on, as measured with FFmpeg 8.1.3: the MP4
-    # keeps one edition, flattened, one name per chapter, a chapter-level
-    # TITLE tag taken as that chapter's name, the film-level TITLE as its
-    # title in place of the segment's, and gives the video a default flag
-    # the original's video did not have.
-    converted = _rm._probe(rig["path"])
+    # keeps one edition, flattened, one name per chapter, and the film-level
+    # TITLE as its title in place of the segment's.
     assert original["record"]["chapters"].count("<EditionEntry>") == 2
     assert original["record"]["languages"][1:] == ["en-GB", "de-AT"]
     assert original["record"]["info"]["title"] == "A Film"
-    assert converted["format"]["tags"]["title"] == "The Film"
-    assert _defaults(rig["path"]) != original["defaults"]
+    assert _rm._probe(rig["path"])["format"]["tags"]["title"] == "The Film"
+
+    _assert_restored(rig, _rm._revert(rig), original)
+
+
+@needs_tools
+def test_an_avi_converted_to_mp4_comes_back_as_an_avi(plain, caplog):
+    """No track has a language in an AVI, and the MP4 calls each "und",
+    which is no language too: the container and the flags the MP4 muxer
+    gives a lone track of each kind are what come back."""
+    _remade_as(plain, "Show.avi", "-map", "-0:s", "-map", "-0:a:1",
+               "-c:v", "mpeg4", "-c:a", "libmp3lame")
+    original = _original(plain)
+    with caplog.at_level(logging.INFO, logger="app.core.revert_capture"):
+        captured = _convert(plain)
+    assert captured is not None and captured.sidecar_path is None
+    given_back = _given_back(caplog)
+    assert given_back.startswith("the avi container")
+    assert "language" not in given_back
+
+    _assert_restored(plain, _rm._revert(plain), original)
+
+
+@needs_tools
+def test_a_flv_conversion_gets_no_point(plain):
+    """The app cannot write a FLV, so there is nothing to give back, though
+    the MP4 changes its tracks' flags."""
+    from app.database.models import RevertPoint
+
+    _remade_as(plain, "Show.flv", "-map", "-0:s", "-map", "-0:a:1", "-c", "copy")
+    assert _convert(plain) is None
+    assert plain["db"].query(RevertPoint).count() == 0
+
+
+@needs_tools
+def test_moving_an_mp4s_index_to_the_front_gets_no_point(plain):
+    from app.database.models import RevertPoint
+
+    _remade_as(plain, "Show.mp4", "-map", "-0:s", "-c", "copy")
+    assert _job(plain, ["-map", "0", "-c", "copy", *_KEEP_FLAGS, "-movflags", "+faststart"],
+                job_id=1, fmt="mp4", suffix=".mp4") is None
+    assert plain["db"].query(RevertPoint).count() == 0
+
+
+# ── A track changed ──────────────────────────────────────────────────────────
+
+_CHANGES = {
+    "language": ["-map", "0", "-metadata:s:a:1", "language=eng"],
+    "title": ["-map", "0", "-metadata:s:a:0", "title=Main"],
+    "flags": ["-map", "0", "-disposition:a:0", "default"],
+    # The subtitle before the audio, as no job of the app's writes it: each
+    # kind keeps its own order, which is what the job's pins follow.
+    "order": ["-map", "0:0", "-map", "0:3", "-map", "0:1", "-map", "0:2"],
+}
+
+
+@needs_tools
+@pytest.mark.parametrize("change", sorted(_CHANGES))
+def test_a_job_that_only_changes_a_track_gets_a_point_that_gives_it_back(plain, caplog, change):
+    original = _original(plain)
+    with caplog.at_level(logging.INFO, logger="app.core.revert_capture"):
+        captured = _job(plain, [*_CHANGES[change], "-c", "copy", *_KEEP_FLAGS],
+                        job_id=1, fmt="matroska", suffix=".mkv")
+    assert captured is not None and captured.sidecar_path is None
+    expected = {"language": "stream 2's language", "title": "stream 1's title",
+                "flags": "stream 1's flags", "order": "the track order"}[change]
+    assert _given_back(caplog) == expected
+
+    _assert_restored(plain, _rm._revert(plain), original)
+
+
+# ── Later runs ───────────────────────────────────────────────────────────────
+
+@needs_tools
+def test_a_later_job_that_loses_nothing_keeps_the_point_current(rig):
+    """Its streams moved nowhere, but the file is another one now: the
+    point's fingerprint must name it, or the revert refuses it as changed."""
+    original = _original(rig)
+    point = _convert(rig)
+    later = _job(rig, ["-map", "0", "-c", "copy", *_KEEP_FLAGS, "-movflags", "+faststart"],
+                 job_id=2, fmt="mp4", suffix=".mp4")
+    assert later is not None and later.sidecar_path is None
+    assert later.replaces_point_id is not None and point.sidecar_path is None
+
+    _assert_restored(rig, _rm._revert(rig), original)
+
+
+@needs_tools
+def test_a_later_job_that_moves_the_tracks_moves_them_in_the_point(plain):
+    """The first job retitles a track; the second puts the subtitle first.
+    The point must follow each track to where the second left it, or the
+    revert puts the audio in the subtitle's place."""
+    original = _original(plain)
+    _job(plain, [*_CHANGES["title"], "-c", "copy", *_KEEP_FLAGS],
+         job_id=1, fmt="matroska", suffix=".mkv")
+    later = _job(plain, [*_CHANGES["order"], "-c", "copy", *_KEEP_FLAGS],
+                 job_id=2, fmt="matroska", suffix=".mkv")
+    assert later is not None and later.sidecar_path is None
+
+    _assert_restored(plain, _rm._revert(plain), original)
+
+
+@needs_tools
+def test_an_ac3_forge_run_keeps_the_point_current(rig):
+    """Forge's AC3 is not the original's, so the revert leaves it out."""
+    original = _original(rig)
+    _convert(rig)
+    forged = _job(rig, ["-map", "0", "-map", "0:a:0", "-c", "copy", "-c:a:2", "ac3",
+                        *_KEEP_FLAGS], job_id=2, fmt="mp4", suffix=".mp4", forge=True)
+    assert forged is not None and forged.sidecar_path is None
 
     _assert_restored(rig, _rm._revert(rig), original)
 
@@ -181,25 +355,15 @@ def test_a_later_job_that_drops_a_track_gives_the_point_its_first_sidecar(rig):
     """The point is extended as any is, and the German track the second job
     drops is read from the file it was handed: there is no earlier sidecar
     to read anything from."""
-    from app.core.revert_capture import capture
-    from app.core.worker import _record_revert_point
-
     original = _original(rig)
-    point = _convert_with_a_point_that_stores_nothing(rig)
+    _convert(rig)
+    from app.database.models import RevertPoint
+    point = rig["db"].query(RevertPoint).one()
 
-    produced = rig["tmp"] / "job2.remuxarr_tmp"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(rig["path"]),
-                    "-map", "0:0", "-map", "0:1", "-c", "copy", "-f", "mp4", str(produced)],
-                   check=True)
-    captured, error = asyncio.run(capture(
-        input_path=str(rig["path"]), produced_path=str(produced),
-        file_id=rig["media"].id, job_id=2,
-        app_cfg={"revert_enabled": True, "revert_require_point": True}))
-    assert error is None, error
+    captured = _job(rig, ["-map", "0:0", "-map", "0:1", "-c", "copy", *_KEEP_FLAGS],
+                    job_id=2, fmt="mp4", suffix=".mp4", removed=frozenset({2}))
     assert captured is not None and captured.sidecar_path is not None
     assert captured.replaces_point_id == point.id
-    os.replace(produced, rig["path"])
-    _record_revert_point(rig["media"].id, captured, str(rig["path"]), [])
 
     _assert_restored(rig, _rm._revert(rig), original)
 
@@ -214,12 +378,12 @@ def test_capture_refuses_to_guess_where_a_stream_of_an_extended_point_is(rig):
     from app.core.revert_capture import capture
     from app.database.models import RevertPoint
 
-    point = _convert_with_a_point_that_stores_nothing(rig)
+    _convert(rig)
+    point = rig["db"].query(RevertPoint).one()
     manifest = json.loads(point.manifest)
     del manifest["streams"][2]["processed_index"]
     point.manifest = json.dumps(manifest)
     rig["db"].commit()
-    assert rig["db"].query(RevertPoint).count() == 1
 
     produced = rig["tmp"] / "job2.remuxarr_tmp"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(rig["path"]),
@@ -227,7 +391,7 @@ def test_capture_refuses_to_guess_where_a_stream_of_an_extended_point_is(rig):
                    check=True)
     captured, error = asyncio.run(capture(
         input_path=str(rig["path"]), produced_path=str(produced),
-        file_id=rig["media"].id, job_id=2,
+        file_id=rig["media"].id, job_id=2, removed=frozenset({2}),
         app_cfg={"revert_enabled": True, "revert_require_point": True}))
     assert captured is None
     assert error and "neither the current file nor the previous sidecar" in error
@@ -236,7 +400,11 @@ def test_capture_refuses_to_guess_where_a_stream_of_an_extended_point_is(rig):
 @needs_tools
 def test_a_point_that_places_a_stream_in_a_sidecar_it_lacks_is_refused(rig):
     """Nothing is written, and the reason says why."""
-    point = _convert_with_a_point_that_stores_nothing(rig)
+    from app.database.models import RevertPoint
+
+    _original(rig)
+    _convert(rig)
+    point = rig["db"].query(RevertPoint).one()
     manifest = json.loads(point.manifest)
     manifest["streams"][2]["sidecar_index"] = 0
     point.manifest = json.dumps(manifest)

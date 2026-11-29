@@ -538,6 +538,48 @@ def kind(stream: dict) -> str | None:
     return None     # data streams: an MP4 chapter track, for one
 
 
+# Check 9. The containers a revert can write an original back into: those
+# the app has an FFmpeg muxer for (ffmpeg._CONTAINER_FORMAT), named as
+# ffprobe's format_name names them. FLV is not one, so converting one loses
+# nothing a revert point could give back.
+_REWRITABLE = frozenset({"matroska", "mov", "avi", "mpegts", "asf"})
+
+
+def _restored_track(stream: dict) -> tuple:
+    """What a revert writes back of a track from its revert point: its
+    language (none and "und" the same, as FFmpeg writes "und" for none),
+    title and flags, with what kind of track it is."""
+    # The language from the tags as they are: _track_tags leaves it out,
+    # as check 4 judges it.
+    language = {k.lower(): v for k, v in (stream.get("tags") or {}).items()}.get("language")
+    return (kind(stream), None if language in (None, "", "und") else language,
+            _track_tags(stream).get("title") or None,
+            tuple(sorted(k for k, v in (stream.get("disposition") or {}).items() if v)))
+
+
+def restorable_changes(before: dict, after: dict) -> list[str]:
+    """
+    Check 9: what a revert would put back though the job lost no track, read
+    from the two probes rather than taken from the app
+    (revert_capture.restorable_changes): the container, and the tracks'
+    languages, titles, flags and order. Nothing when a revert cannot write
+    the original's container at all, as for a FLV. Faststart is not
+    compared, as moving an MP4's index loses nothing.
+    """
+    out = []
+    was = ((before.get("format") or {}).get("format_name") or "").split(",")
+    now = ((after.get("format") or {}).get("format_name") or "").split(",")
+    if not _REWRITABLE.intersection(was):
+        return out
+    if was != now:
+        out.append(f"the container ({was[0]} to {now[0]})")
+    held = ("video", "cover", "audio", "text-sub", "image-sub")
+    if ([_restored_track(s) for s in before["streams"] if kind(s) in held]
+            != [_restored_track(s) for s in after["streams"] if kind(s) in held]):
+        out.append("the tracks' languages, titles, flags or order")
+    return out
+
+
 # Check 26. A track's tags a job is not held to: the language is check 4's,
 # and the Matroska muxer writes DURATION and ENCODER for itself.
 _TRACK_TAGS_NOT_COMPARED = frozenset({"language", "duration", "encoder"})
@@ -2163,24 +2205,29 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                   for p in db.query(RevertPoint).order_by(RevertPoint.id)]
     with_point = {file_id for _, file_id, _ in points}
 
-    # 9. A point exactly when one should be.
+    # 9. A point exactly when one should be: when a held track was lost, or
+    # the job changed something a revert puts back (restorable_changes).
     for e in files:
         processed = bool(e["jobs"]) and e["jobs"][-1] == "success"
         has = e["id"] in with_point
+        wanted = bool(e.get("lost_tracks") or e.get("restorable"))
         if not enabled:
             if has:
                 find(9, e["file"], "a revert point was recorded with revert off")
-        elif processed and "lost_tracks" in e and e["lost_tracks"] != has:
-            why = _point_unavailable(collect, e["source"]) if e["lost_tracks"] else None
+        elif processed and "lost_tracks" in e and wanted != has:
+            why = _point_unavailable(collect, e["source"]) if wanted else None
             if why:
                 known.append({"file": e["file"], "lost": "no revert point",
                               "why": f"capture reported it unavailable ({why}); "
                                      "app/core/revert_capture.py, Two kinds of "
                                      "\"no revert point\""})
             else:
-                find(9, e["file"], "a track was lost but no revert point was recorded"
-                     if e["lost_tracks"] else
-                     "a revert point was recorded though no track was lost")
+                find(9, e["file"],
+                     "a track was lost but no revert point was recorded" if e["lost_tracks"] else
+                     f"{', '.join(e['restorable'])} changed but no revert point was recorded"
+                     if wanted else
+                     "a revert point was recorded though no track was lost and nothing a "
+                     "revert puts back changed")
         elif has and not processed:
             find(9, e["file"], f"a revert point for a file whose job ended {e['jobs'][-1:]}")
     if not points:
@@ -2221,7 +2268,8 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             left = db.query(RevertPoint).filter(RevertPoint.file_id == file_id).count()
         if left:
             find(15, source, f"{left} revert point(s) still recorded after the revert")
-        if os.path.exists(sidecar):
+        # A point that stores no tracks has no sidecar to leave behind.
+        if sidecar is not None and os.path.exists(sidecar):
             find(15, source, "the sidecar is still in the recycle folder")
         # An AC3 forged after processing is not part of the original, so the
         # revert takes it away and settles its job (forge.settle_forge_jobs).
@@ -2437,7 +2485,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                 find(14, e["source"], "the restored file was queued before the rescan")
                 continue
             now, first = _scan_outcome(db, e["id"]), e["first_scan"]
-            if now["item"] is None:
+            # Not queued again only where the first scan queued it: a file
+            # whose job came from an answer alone was not, and the revert
+            # forgot the answer (revert_restore._apply), so the rescan asks
+            # again as that scan did. Such files had no revert point until a
+            # job that removes no track could make one.
+            if now["item"] is None and first["item"] is not None:
                 find(14, e["source"], "a rescan did not queue the restored file again")
                 continue
             for what in now:
@@ -2533,6 +2586,11 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     was = Counter(kind(s) for s in info_before["streams"])
     now = Counter(kind(s) for s in info_after["streams"])
     entry["lost_tracks"] = any(was[k] > now[k] for k in held)
+    # And did it change something a revert puts back, losing no track? Only
+    # with no attachment lost either: one is a loss no sidecar can hold
+    # alone, so such a job gets no point (README, Limitations worth knowing).
+    entry["restorable"] = ([] if entry["lost_tracks"] or was["attachment"] > now["attachment"]
+                           else restorable_changes(info_before, info_after))
 
     # 28. Dolby Vision is converted to MP4 only when the user said so,
     # after any number of jobs.
