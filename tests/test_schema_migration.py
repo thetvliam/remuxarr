@@ -23,7 +23,7 @@ below. A per-column test would have caught the missing detached_at and
 sailed straight past the constraint, because a column can be present and
 still wrong.
 
-Verified by mutation, 11 applied, 11 killed:
+Verified by mutation, 12 applied, 12 killed:
 
   • detached_at migration removed              → killed
   • file_id rebuild never called               → killed
@@ -36,6 +36,7 @@ Verified by mutation, 11 applied, 11 killed:
   • encoding relabel never run                 → killed
   • encoding relabel labelling image reviews   → killed
   • encoding relabel touching rows not in review → killed
+  • processed_digest migration removed         → killed
 
 The first initially SURVIVED, and the reason is worth keeping: the
 rebuild recreates revert_points from the model, so it adds detached_at
@@ -724,6 +725,60 @@ def test_the_audio_rebuild_does_not_repeat_on_later_startups(legacy_audio_flags,
 
 
 # ── The general check ────────────────────────────────────────────────────────
+
+# revert_points as every install has it before the content digest: written
+# out from the model at e160d83, the commit before the column, for the same
+# reason LEGACY_REVERT_POINTS is.
+REVERT_POINTS_BEFORE_DIGEST = """
+CREATE TABLE revert_points (
+    id INTEGER NOT NULL,
+    file_id INTEGER,
+    detached_at DATETIME,
+    sidecar_path VARCHAR,
+    sidecar_size BIGINT,
+    manifest TEXT NOT NULL,
+    original_path VARCHAR NOT NULL,
+    original_container VARCHAR,
+    processed_size BIGINT,
+    processed_mtime FLOAT,
+    created_at DATETIME,
+    PRIMARY KEY (id),
+    FOREIGN KEY(file_id) REFERENCES media_files (id) ON DELETE SET NULL
+)
+"""
+
+
+def test_the_digest_column_is_added_to_the_table_installs_have(tmp_path, monkeypatch):
+    """
+    processed_digest, which decides when only a file's date moved
+    (revert_fingerprint), is added by _migrate_schema to the table as it
+    is today, and the points already there keep everything else. No
+    rebuild runs on this table, so nothing else would add the column.
+    """
+    path = tmp_path / "before-digest.db"
+    conn = sqlite3.connect(path)
+    conn.execute(REVERT_POINTS_BEFORE_DIGEST)
+    conn.execute(
+        "INSERT INTO revert_points (file_id, sidecar_path, manifest, original_path, "
+        "processed_size, processed_mtime) VALUES (7, NULL, '{\"version\": 2}', "
+        "'/m/Film.mkv', 4096, 1792540800.0)")
+    conn.commit()
+    conn.close()
+
+    session_mod = _point_the_engine_at(path, monkeypatch)
+    try:
+        session_mod.init_db()
+        assert "processed_digest" in _columns(path)
+        conn = sqlite3.connect(path)
+        try:
+            row = conn.execute("SELECT file_id, processed_size, processed_mtime, "
+                               "processed_digest FROM revert_points").fetchall()
+        finally:
+            conn.close()
+        assert row == [(7, 4096, 1792540800.0, None)]
+    finally:
+        _restore_the_engine(session_mod)
+
 
 def test_the_live_schema_matches_the_models(upgraded):
     """

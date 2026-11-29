@@ -331,6 +331,15 @@ them in would produce a file that plays and is quietly wrong. Those entries stay
 listed with the reason shown, so you can discard them, but they will not offer
 to revert.
 
+A file whose date is all that changed is still the one the job left. Sonarr and
+Radarr set a file's date to its air or release date when they scan it, if
+**Change File Date** is on in their Media Management settings, and they scan
+when they refresh and after each Remuxarr job if Remuxarr is connected to them.
+A revert point checks a sample of the file's content
+when only the date differs, so those entries keep working. An entry made before
+this check existed gets it once the Recycle Bin has been opened while its
+file's date was still the job's; one already refused stays refused.
+
 **If Sonarr or Radarr renames a file** and its Remuxarr webhook has **On
 Rename** ticked (see Connecting Sonarr and Radarr), the entry stays with the file: the webhook says which old name
 became which new one, so the file keeps its record, and its revert point,

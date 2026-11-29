@@ -998,6 +998,8 @@ def _migrate_schema() -> None:
          "ALTER TABLE plex_analyze_backlog ADD COLUMN expected_audio_languages TEXT"),
         ("revert_points", "detached_at",
          "ALTER TABLE revert_points ADD COLUMN detached_at DATETIME"),
+        ("revert_points", "processed_digest",
+         "ALTER TABLE revert_points ADD COLUMN processed_digest TEXT"),
         ("subtitle_language_flags", "extracted_path",
          "ALTER TABLE subtitle_language_flags ADD COLUMN extracted_path TEXT"),
         # No DEFAULT: null is "not told", which is what every existing row is.

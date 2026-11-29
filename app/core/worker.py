@@ -31,6 +31,7 @@ from app.core import mkvtoolnix, revert_lock
 from app.core.recycle import delete_sidecar
 from app.core import revert_capture
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
+from app.core.revert_fingerprint import content_digest
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, next_free_srt_name, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
@@ -2290,10 +2291,13 @@ def _record_revert_point(
     is not put at risk either way.
     """
     try:
-        size = mtime = None
+        size = mtime = digest = None
         if produced_path and os.path.exists(produced_path):
             stat = os.stat(produced_path)
             size, mtime = stat.st_size, stat.st_mtime
+            # What decides when only the mtime later moves, as Radarr and
+            # Sonarr move it (revert_fingerprint).
+            digest = content_digest(produced_path)
 
         # The files the job created alongside the media are recorded HERE,
         # not during capture. Capture runs inside the staging window and
@@ -2323,6 +2327,7 @@ def _record_revert_point(
             point.original_container = captured.original_container
             point.processed_size     = size
             point.processed_mtime    = mtime
+            point.processed_digest   = digest
             # Refreshed on every capture, including an extend.
             #
             # created_at is what retention ages against, and leaving it at

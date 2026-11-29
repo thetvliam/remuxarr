@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.ws_manager import broadcast_threadsafe
 from app.core import revert_lock
 from app.core.recycle import delete_sidecar, recycle_dir_status
+from app.core.revert_fingerprint import settle_fingerprint
 from app.core.revert_match import attach, find_candidates, list_detached
 from app.core.worker import notify_after_revert
 from app.core.revert_restore import (
@@ -109,7 +110,12 @@ def list_points(
                     .filter(RevertPoint.file_id.isnot(None))
                     .order_by(RevertPoint.created_at.desc())
                     .all()):
-        attached.append(_serialise(point, db.get(MediaFile, point.file_id)))
+        media = db.get(MediaFile, point.file_id)
+        # Before the row is judged, so a point whose file only changed date
+        # is read once and then costs two stats (revert_fingerprint).
+        if media is not None:
+            settle_fingerprint(db, point, media.path)
+        attached.append(_serialise(point, media))
 
     return {
         "recycle_bin_ready": ready,

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 
 from app.core.probe import ProbeError, probe_file
 from app.core.revert import match_streams
+from app.core.revert_fingerprint import content_digest
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +219,7 @@ def attach(point_id: int, file_id: int, *, confirm_mismatch: bool = False
         # rather than leaving a point that skips the check forever.
         point.processed_size = stat.st_size
         point.processed_mtime = stat.st_mtime
+        point.processed_digest = content_digest(media.path)
         db.commit()
 
         logger.info(

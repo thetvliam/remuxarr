@@ -59,6 +59,10 @@ written against size and mtime, tested only for a differing mtime. The
 mirror case — same size, different mtime — went untested both times.
 
 No equivalent mutants.
+
+One more with the content digest (revert_fingerprint), surviving the suite
+before it: the digest not stored on attach, killed by
+test_attaching_refreshes_the_fingerprint.
 """
 import json
 import os
@@ -394,6 +398,10 @@ def test_attaching_refreshes_the_fingerprint(db, tmp_path, monkeypatch):
     stat = path.stat()
     assert stored.processed_size == stat.st_size
     assert stored.processed_mtime == stat.st_mtime
+    # And the digest that decides when only the file's date later moves
+    # (revert_fingerprint).
+    from app.core.revert_fingerprint import content_digest
+    assert stored.processed_digest == content_digest(str(path))
 
 
 def test_attaching_re_resolves_the_stream_annotations(db, tmp_path, monkeypatch):

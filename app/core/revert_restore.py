@@ -22,7 +22,10 @@ they no longer match, something else has written to the file since —
 Sonarr upgrading the episode is the obvious one — and the sidecar
 describes tracks belonging to a different release. Muxing them in would
 produce a file that plays and is quietly wrong. So a mismatch refuses,
-and says which of the two changed.
+and says which of the two changed. When only the mtime changed, the
+point's sampled digest of the content decides: Radarr and Sonarr move a
+file's mtime to its release date when they scan it, and that changes
+nothing a revert depends on (revert_fingerprint).
 
 This is deliberately not MediaFile.size/mtime, which several routes reset
 to the -1/-1.0 dismissal sentinels and so cannot be trusted here.
@@ -69,6 +72,7 @@ from app.core.probe import (ProbeError, dolby_vision, extract_format_info,
                             first_packet_times, rebuilt_track_indices,
                             extract_tracks, probe_file, start_time)
 from app.core.recycle import delete_sidecar
+from app.core.revert_fingerprint import same_content
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 
 logger = logging.getLogger(__name__)
@@ -96,8 +100,10 @@ def revert_blocked_reason(point, path: str) -> str | None:
     through, and a version checking only the fingerprint reports those as
     restorable and is wrong in exactly the way this is meant to prevent.
 
-    Cheap enough to run per row: two stats, no probing. A point that stores
-    no tracks has no sidecar to miss (models.RevertPoint.sidecar_path).
+    Cheap enough to run per row: two stats, no probing, and about 3 MiB
+    read when only the mtime differs (revert_fingerprint.same_content),
+    which settle_fingerprint makes happen once per change. A point that
+    stores no tracks has no sidecar to miss (models.RevertPoint.sidecar_path).
     """
     if point.sidecar_path is not None and not os.path.exists(point.sidecar_path):
         return ("The stored tracks for this revert point are missing from the "
@@ -119,7 +125,8 @@ def revert_blocked_reason(point, path: str) -> str | None:
             f"been replaced or upgraded, and these stored tracks belong to the "
             f"previous version."
         )
-    if point.processed_mtime is not None and stat.st_mtime != point.processed_mtime:
+    if (point.processed_mtime is not None and stat.st_mtime != point.processed_mtime
+            and not same_content(point, path)):
         return (
             f"{name} has been modified since it was processed. These stored "
             f"tracks belong to the previous version."

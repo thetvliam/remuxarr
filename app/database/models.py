@@ -746,6 +746,12 @@ class RevertPoint(Base):
     as MediaFile.size/mtime, which are reset to the -1/-1.0 dismissal
     sentinels by several routes and so cannot be trusted for this.
 
+    processed_digest samples the same file's content
+    (revert_fingerprint.content_digest), and decides when only the mtime
+    moved, as Radarr and Sonarr move it to a release date when they scan.
+    NULL on a point made before it existed, until settle_fingerprint gives
+    it one.
+
     Lifecycle
     ---------
     Rows are removed by the retention sweep (age or size cap), by an
@@ -816,6 +822,7 @@ class RevertPoint(Base):
     # Fingerprint of the file as the job left it — see "Staleness" above.
     processed_size  = Column(BigInteger)
     processed_mtime = Column(Float)
+    processed_digest = Column(Text)
 
     created_at = Column(DateTime, default=utcnow, index=True)
 
