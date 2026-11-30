@@ -271,6 +271,8 @@ The bundled `docker-compose.yml` builds the image locally rather than pulling it
 
 ## First-time configuration
 
+**Hard links.** Everything Remuxarr writes - a job, a revert, AC3 Forge - puts a new file in place of the old one, even when the name stays the same. If your downloads are hard-linked into the library so that a torrent keeps seeding, the link is broken: the seeding copy stays exactly as it was, and the two then take their space twice. Remuxarr has no setting to skip hard-linked files.
+
 Everything from here happens in the web UI, not in any config file:
 
 1. Go to **Settings → Library & Processing → Library** and set your scan paths - this is empty on a fresh install, deliberately, so nothing happens until you point it at your actual library. Use the container-side paths (e.g. `/media/movies`, `/media/tv`), not your host paths. Trailers and other extras are skipped by default; anything else Remuxarr should leave alone goes in **Exclude Patterns** on the same page, and anything those catch that you do want processed goes in **Always Include**.
