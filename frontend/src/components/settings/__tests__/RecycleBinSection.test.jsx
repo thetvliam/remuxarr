@@ -11,8 +11,9 @@
  * identical until someone loses a file.
  *
  * The other risk is the match flow. An "exact" candidate has the same size
- * and timestamp as the file the job produced, which for a rename is proof
- * rather than a guess, and it attaches without a warning. A "nearby"
+ * as the file the job produced, and the same timestamp or, when Sonarr or
+ * Radarr has moved its date since, the same content, which for a rename is
+ * proof rather than a guess, and it attaches without a warning. A "nearby"
  * candidate is a guess, and attaching one sends confirm_mismatch — the flag
  * that lets the backend skip a check it would otherwise refuse on. Sending
  * that flag for an exact match would quietly disable the verification for
@@ -74,6 +75,10 @@
  *   • The unmatched row giving the size regardless      → killed
  *   • The attached row taking a missing field as false  → killed
  *   • The unmatched row taking a missing field as false → killed
+ *
+ * One more came with exact candidates found by their content, surviving
+ * this file's tests first:
+ *   • The exact note claiming the timestamp matched     → killed
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -267,6 +272,21 @@ describe("matching", () => {
 
     await waitFor(() => expect(calls.some(c => c.url.includes("/attach/"))).toBe(true));
     expect(bodyOf("/attach/")).toEqual({ file_id: 9, confirm_mismatch: false });
+  });
+
+  it("does not claim an exact candidate's timestamp matched", async () => {
+    /* An exact candidate can be one whose date Sonarr or Radarr moved
+     * (Change File Date) and whose content still matched the revert point
+     * (revert_match.find_candidates). A note saying the timestamp matched
+     * would be false for exactly that file. */
+    setup();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "MATCH" }));
+    await screen.findByRole("button", { name: "USE THIS FILE" });
+
+    expect(screen.getByText(/Same size, and the same timestamp or content/)).toBeTruthy();
+    expect(screen.queryByText(/Same size and timestamp/)).toBeNull();
   });
 
   it("sends the override only for an unverified candidate", async () => {

@@ -457,10 +457,12 @@ const MatchPanel = ({ api, point, onClose, onAttach }) => {
           <>
           <Note tone="green">
           {/* Worth stating plainly: this is not a guess. A rename does not
-            * change a byte, so a file still carrying the recorded size and
-            * timestamp IS this one. */}
-            Same size and timestamp as the file this was taken from — a renamed
-            copy of the same file.
+            * change a byte, so a file still carrying the recorded size, and
+            * the recorded timestamp or content (the timestamp may have been
+            * moved by Sonarr or Radarr since; revert_match explains), IS
+            * this one. */}
+            Same size, and the same timestamp or content, as the file this was
+            taken from — a renamed copy of the same file.
             </Note>
             {exact.map(file => (
               <CandidateRow key={file.id} file={file}

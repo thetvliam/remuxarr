@@ -348,8 +348,9 @@ history and review answers with it.
 **If anything else renames a file**, Remuxarr loses track of which file the
 entry belongs to - a rename looks the same as a deletion from the outside. The
 entry moves to **Unmatched** rather than being thrown away, and can be matched
-back: a renamed file is byte-for-byte identical, so it is identified by its
-fingerprint rather than guessed at. Reverting it then keeps its new name and
+back: a renamed file is identical, so it is identified by its size and its
+date, or its content if Sonarr or Radarr has changed its date since (Change
+File Date), rather than guessed at. Reverting it then keeps its new name and
 folder. A revert will not overwrite another file: if one already has the name
 it would write, the entry says so and does not offer to revert.
 
