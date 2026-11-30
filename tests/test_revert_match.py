@@ -27,11 +27,24 @@ every later revert runs with a full sentinel. That is what stops one
 manual decision becoming a point that skips the check forever, and it is
 tested directly.
 
-Verified by mutation, 13 applied, 13 killed. One initially SURVIVED:
-treating a matching mtime alone as EXACT. The suite checked a differing
-mtime but never a differing size with a matching mtime, which is the more
-likely half in practice — copy tools preserve timestamps, so the stamp
-survives while the content does not.
+Verified by mutation, 19 applied, 19 killed. Two initially SURVIVED, one
+in each function that compares a fingerprint, and each was written against
+size and mtime but tested for only one half, a different half each time:
+
+  - assess() treating a matching mtime alone as EXACT. The suite checked a
+    differing mtime but never a differing size with a matching mtime,
+    which is the more likely half in practice: copy tools preserve
+    timestamps, so the stamp survives while the content does not. Killed
+    by test_a_matching_mtime_with_a_different_size_is_not_exact.
+  - find_candidates() matching on size alone. Same size with a different
+    mtime went untested. Killed by
+    test_a_same_sized_file_with_a_different_mtime_is_not_exact.
+
+The record said "13 applied" until the count was corrected: the five
+find_candidates mutants (from "Fingerprint candidates matched on size
+alone" down) were added to the list without the count changing, and the
+digest mutant was recorded in a paragraph of its own. All 19 were re-run
+one at a time when the count was corrected, and each was still killed.
 
 The full list:
 
@@ -53,16 +66,11 @@ The full list:
   • Nearby candidates not filtered to the directory    → killed
   • Exact matches repeated as guesses                  → killed
   • Candidates offered for an already-attached point   → killed
-
-Two of those were the same oversight in two places: a fingerprint check
-written against size and mtime, tested only for a differing mtime. The
-mirror case — same size, different mtime — went untested both times.
+  • Content digest (revert_fingerprint) not stored on
+    attach; survived the suite before that change, now
+    killed by test_attaching_refreshes_the_fingerprint → killed
 
 No equivalent mutants.
-
-One more with the content digest (revert_fingerprint), surviving the suite
-before it: the digest not stored on attach, killed by
-test_attaching_refreshes_the_fingerprint.
 """
 import json
 import os
