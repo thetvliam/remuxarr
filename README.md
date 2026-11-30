@@ -6,9 +6,20 @@
 [![GHCR](https://img.shields.io/badge/ghcr.io-thetvliam%2Fremuxarr-blue?logo=github)](https://github.com/thetvliam/remuxarr/pkgs/container/remuxarr)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A Dockerized media-library tool for Unraid (and any Docker host) that cleans up your Sonarr/Radarr library for better playback compatibility - **without ever re-encoding video.**
+A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr library for better playback - **without ever re-encoding video.** It removes the audio and subtitle tracks you don't want, extracts text subtitles to SRT files beside the video, fixes missing or wrong language tags, and repackages MKV, AVI, TS and FLV files as MP4 for direct play when everything kept already fits, all by lossless stream copy with FFmpeg and MKVToolNix. Every planned change can be previewed, each output is checked before it replaces your file, and with Revert to Original on a processed file can be put back.
 
-If you've used [Unmanic](https://github.com/Unmanic/unmanic) or similar tools and found yourself wanting *less* transcoding, not more, this is built specifically for that: it remuxes containers, drops audio/subtitle tracks you don't want, and fixes broken metadata - all through lossless stream copying, never touching the actual video data.
+**At a glance**
+
+- **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records.
+- **Direct play** - MKV, AVI, TS/M2TS and FLV files become MP4 when the video, audio and everything else kept already fit (Prefer MP4 Container, on by default). Otherwise the container stays, and unwanted tracks still go.
+- **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default.
+- **Matroska kept whole** - a job that keeps a file Matroska is written with mkvmerge when FFmpeg would drop a language's region, chapter editions or tags.
+- **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept.
+- **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.
+- **Review, not guesswork** - ambiguous files wait for your decision, resolvable in bulk or by a standing policy, and Audio Language Review corrects mistagged tracks across the library.
+- **Preview and undo** - dry run is on by default, and Revert to Original (off by default, needs a volume) puts a processed file back.
+- **AC3 Forge** - AAC 5.1 to AC3 for older receivers, on files you pick, with an undo. It is the one thing that encodes.
+- **Sonarr, Radarr and Plex** - reacts to imports and upgrades by webhook, translates paths between them, and refreshes Plex after each job.
 
 ---
 
@@ -104,7 +115,7 @@ Most media coming out of Sonarr/Radarr carries far more than you actually need -
 
 Remuxarr only ever touches what's cheap and lossless to touch:
 
-- **Container remuxing** - MKV → MP4 when every track inside is already MP4-compatible, so no video re-encode is ever needed for this. An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS. A Matroska file converted to MP4 keeps its show, season, episode, title and release date as the MP4's own (which FFmpeg alone dropped, writing the season as the track number), and a chapter named in several languages takes the name in the first language you keep. It loses what an MP4 cannot hold: chapter editions after the first, nested chapters, a chapter's other names, its other tags above or below the film's own level, fonts, and which track is the default (players take the first of each kind); and FFmpeg writes a language into an MP4 without its region or script, so an en-GB track becomes plain English. A keep list entry with a region still keeps that track the next time the MP4 is scanned, as it matches a track whose file records no region by its language. With Revert to Original on, the conversion gets a revert point all the same, and a revert gives these back, fonts included (see Reverting a processed file).
+- **Container remuxing** - MKV, AVI, TS or FLV → MP4 when every track it keeps is already MP4-compatible, so no video re-encode is ever needed for this. What a conversion keeps and loses is below the Features list.
 - **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
 - **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
 - **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
@@ -130,6 +141,10 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
 - **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
 - **Scheduled scans**, **manual and orphaned-file cleanup**, **abort/pause controls**, and a live log viewer, all from the web UI.
+
+## What a conversion to MP4 keeps and loses
+
+An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS. A Matroska file converted to MP4 keeps its show, season, episode, title and release date as the MP4's own (which FFmpeg alone dropped, writing the season as the track number), and a chapter named in several languages takes the name in the first language you keep. It loses what an MP4 cannot hold: chapter editions after the first, nested chapters, a chapter's other names, its other tags above or below the film's own level, fonts, and which track is the default (players take the first of each kind); and FFmpeg writes a language into an MP4 without its region or script, so an en-GB track becomes plain English. A keep list entry with a region still keeps that track the next time the MP4 is scanned, as it matches a track whose file records no region by its language. With Revert to Original on, the conversion gets a revert point all the same, and a revert gives these back, fonts included (see Reverting a processed file).
 
 ## Installation
 
