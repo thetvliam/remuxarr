@@ -1240,8 +1240,9 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     its audio cannot be copied, or because the output would have lost some
     of the file's own tags, and the plan now is the plan that job ran.
 
-    The caller has already checked that the file is unchanged on disk and
-    that the call is a scan's.
+    The caller has already checked that the file's size is unchanged on
+    disk and that the call is a scan's. Its date is not asked: Sonarr and
+    Radarr move it (see same_size_on_disk in _process_file).
 
     A full scan or a re-check decides every file again, so it queued a
     failed one again too, which is how a scan retries a failure. For this
@@ -1251,8 +1252,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     Nor for lost tags: the same plan writes the same container, which can
     hold the same tags as before (worker._lost_tags_error).
 
-    Any change is worth another try, so it is queued after one: a new file
-    (the caller's check), or a plan that differs, such as a keep list that
+    Any change is worth another try, so it is queued after one: a new file,
+    one whose size differs (the caller's check), or a plan that differs, such as a keep list that
     now drops the track that would not copy, or Prefer MP4 turned off, so
     that a Matroska is left a Matroska. Retry and Retry All delete the
     failed job before deciding the file again, so there is no failed job
@@ -1347,12 +1348,21 @@ def _process_file(
 
     # Read before the record is brought up to date below, which overwrites
     # the stored size and mtime: whether the file is as it was when last
-    # seen. The delta check below uses it, and a force_probe scan, which
-    # never reaches that check, still needs to know (_held_back).
+    # seen. The delta check below uses it.
     unchanged_on_disk = (
         existing is not None and existing.size == current_size
         and abs(existing.mtime - current_mtime) < 1.0
     )
+    # What _held_back asks instead, for every kind of scan: the size alone.
+    # Sonarr and Radarr's Change File Date moves a file's date on their next
+    # scan, which a failed job does not stop, so with the mtime counted a
+    # held file was queued again once after each move, to fail again. The
+    # plan must still be the one the failed job ran, and a moved date still
+    # makes the delta check above probe the file again, so the hold-back
+    # decides on a fresh probe. Only a file replaced by another of exactly
+    # the same size, with exactly the same plan, is held back wrongly, and
+    # Retry in History still queues it.
+    same_size_on_disk = existing is not None and existing.size == current_size
 
     from_record = False
     if existing and not force_probe:
@@ -1784,7 +1794,7 @@ def _process_file(
         db.commit()
         return
 
-    if (from_scan and unchanged_on_disk and not reevaluate
+    if (from_scan and same_size_on_disk and not reevaluate
             and _held_back(db, media_file.id, decision)):
         stats.held += 1
         logger.info(
