@@ -20,6 +20,17 @@ class Settings(BaseSettings):
     FFMPEG_PATH: str = "ffmpeg"
     FFPROBE_PATH: str = "ffprobe"
 
+    # MKVToolNix binaries (on PATH inside the container, pinned in the
+    # Dockerfile): mkvmerge, and mkvextract to read a file's chapters and
+    # tags. A job keeping a file Matroska uses them when mkvmerge keeps more
+    # of it (app/core/ffmpeg.py, plan_mkvmerge); without them every job uses
+    # FFmpeg. mkvpropedit writes back what FFmpeg changed of a reverted
+    # Matroska file (mkvtoolnix.write_matroska_record); without it a revert
+    # keeps what FFmpeg wrote.
+    MKVMERGE_PATH: str = "mkvmerge"
+    MKVEXTRACT_PATH: str = "mkvextract"
+    MKVPROPEDIT_PATH: str = "mkvpropedit"
+
     # Worker
     # Note: worker concurrency (max concurrent jobs) is deliberately NOT
     # here — it's a runtime setting, read exclusively from the

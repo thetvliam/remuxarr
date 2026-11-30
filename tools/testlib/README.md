@@ -2,16 +2,23 @@
 
 Two tools for finding behaviour nobody planned, outside the test suite:
 
-- `make_test_library.sh` builds a small library of unusual media: 38 files
+- `make_test_library.sh` builds a small library of unusual media: 45 files
   across MKV, MP4, M4V, MOV, AVI, TS, M2TS, WMV, FLV and WebM, with PGS,
-  VobSub, DVB, ASS, WebVTT and mov_text subtitles, fonts, cover art,
+  VobSub, DVB, ASS, WebVTT, mov_text and FLV caption subtitles, fonts, cover art,
   chapters, untagged and two-letter language tags, non-UTF-8 subtitles,
   corrupt AAC packets, creation dates (a Matroska's to the microsecond, as
   mkvmerge writes it, and an MP4's), Dolby Vision (Profile 5 and 8.1 in
   Matroska, Profile 5 in MP4), tags FFmpeg cannot write into an MP4 (an IMDB
-  and a TMDB ID in a Matroska, a key of its own in an MP4), an audio-only file
-  and a zero-byte one. A folder
-  layout of copies covers the extras rules, an existing sidecar and an
+  and a TMDB ID in a Matroska, a key of its own in an MP4), regional
+  languages (en-GB beside en-US, es-419 beside es-ES), two chapter editions
+  with a nested chapter and names in two languages, tags at the collection
+  level and aimed at a chapter, cover art ahead of a font, a series episode
+  with English audio from Britain twice, series tags and chapters named in
+  two languages, a Matroska that converts to MP4 with nothing dropped, one
+  with a font and no subtitle, an audio-only file and a zero-byte one.
+  Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
+  write what they hold, so building the library needs MKVToolNix as well. A
+  folder layout of copies covers the extras rules, an existing sidecar and an
   output name that is already taken. The comment above each `fNN` function
   says what that file is built to exercise.
 - `explore.py` runs a library through Remuxarr's real scan, queue and worker
@@ -41,8 +48,8 @@ copy rather than only those with findings. Results go to
 otherwise, so a run from the repository root leaves the checkout alone.
 
 In the sandbox this was written in (two CPUs), the library built in 5 to
-16 seconds and all 22 profiles, review answers, Forge and reverts included, ran in
-about five and a quarter minutes at `-j 2`, check 29 adding about 15%. It has
+16 seconds and all 23 profiles, review answers, Forge and reverts included, ran in
+about seven minutes at `-j 2`, check 29 adding about 15%. It has
 not been tried inside the Remuxarr container, and the image does not
 include `tools/`.
 
@@ -60,7 +67,7 @@ files. The library you pass in is only read.
 
 ## Profiles
 
-`default` is the app's own defaults. The other 21 vary the settings below
+`default` is the app's own defaults. Twenty-one more vary the settings below
 and the runner's three choices, so that every pair of values
 of any two of them appears together in at least one profile. All
 combinations would be about 10 million; the pairwise set is checked for
@@ -85,6 +92,15 @@ refuses it; and `_language_answer` (ignore, `eng` or `jpn`), given to every
 audio and subtitle language question; and `_forge_undo` (yes or no), whether
 to undo each AC3 Forge job after it runs. The default profile keeps,
 ignores and does not undo.
+
+`r01` is a fixed profile run beside the pairwise ones: Keep Audio
+Languages `en-GB`, Keep Subtitle Languages `en-GB` and `es-419`, Matroska
+kept, subtitles left in the file and revert on, for check 35. `r02` is the
+same converting to MP4, with subtitles extracted, as a kept text subtitle
+holds a file in Matroska: an MP4 holds no region, so file 42's two
+English tracks from Britain come back plain, and check 7 shows a rescan
+keeps both. A regional value added to the varied lists instead would
+rebuild every profile.
 
 Each profile is checked against the app's settings schema before it runs,
 so a setting or value the app no longer has stops the run instead of being
@@ -178,6 +194,75 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     when it took the job, listed as an accepted loss, and no others, never
     `creation_time`. The worker makes the same comparison before a file is
     replaced, and this check is what shows it held.
+31. Every kept track of a Matroska original whose language has a region or
+    a script keeps exactly that tag. ffprobe reports only a track's old
+    three-letter code, so checks 4 and 26 cannot see this: these read
+    `mkvmerge -J`, whose track numbering matched ffprobe's for every
+    Matroska file of the library. A track the plan gives a language is left
+    to check 4. Losing the region (none, or only the language) is the
+    accepted loss below; any other tag in its place is a finding.
+32. A Matroska original's chapters survive, as `mkvextract` reads them:
+    every edition with its flags, nested chapters, each chapter's names
+    with their languages, and the default edition's top-level chapters at
+    the same starts under names the original gave them. ffprobe shows one
+    edition with one name per chapter, which is all check 3 counts.
+33. A Matroska original's tags that checks 26 and 30 cannot see survive:
+    tags at a level other than 50 (the collection's at 70, a chapter's at
+    30), tags aimed at a chapter, an edition or an attachment, and nested
+    tags, compared in any order, as FFmpeg reorders a file's tags (file 37)
+    and order means nothing to a player.
+
+    For 31 to 33, measured with FFmpeg n8.1.3: a Matroska file FFmpeg
+    writes keeps each track's old code and no BCP 47 one, the first
+    edition's top-level chapters with one name each (the last, or the TITLE
+    of a tag aimed at that chapter, which it shows as the chapter's name)
+    and no chapter language, and no tag at another level. A job whose
+    output FFmpeg wrote (check 34 says when that is right) lists each of
+    those losses as an accepted loss, as does a conversion to MP4, which
+    holds a flat list of chapters and no tag levels. Anything else is a
+    finding: a chapter that moved, one shown under a name it never had, a
+    tag or a region that appeared, and any loss at all in a file mkvmerge
+    wrote. The same checks run after each revert, where every loss is a
+    finding: a revert writes the regions, the chapters and the tags back
+    with mkvpropedit from its point, unless mkvmerge numbers the original's
+    tracks differently from ffprobe, where it writes none.
+34. A Matroska output is written by mkvmerge exactly when it should be: when
+    it keeps something FFmpeg drops (any of 31 to 33's losses, but a
+    chapter's language alone) and nothing stops it. What stops it, as the
+    app was measured to need: a WebM; tracks `mkvmerge -J` numbers
+    differently from ffprobe; a kept track whose old language code mkvmerge
+    reads differently (`en` as `eng`, `undefined` as `und`), as it would
+    write its own reading back; and a kept text subtitle that is not UTF-8,
+    whose bytes mkvmerge would replace and on which it exits 1, sending the
+    job back to FFmpeg. The tool is read from the output's writing
+    application. Worked out here rather than taken from
+    `app/core/mkvtoolnix.py`, so the check does not take its answer from the
+    code it checks.
+35. In a profile whose Keep Subtitle Languages holds an entry with a region
+    or script (`r01`, `r02`), a subtitle whose language, as `mkvmerge -J`
+    reads it, is that entry or a narrower tag under it is kept, and one of
+    the same language matching no entry is dropped, unless its language is
+    also listed plainly. A subtitle whose file records no BCP 47 language
+    for it is kept when an entry is in its language. Forced subtitles (by flag or title), answered ones and
+    ones the plan gives a language are left out, since other rules decide
+    those.
+36. After a revert of a Matroska original, as `mkvmerge -J` reads both, the
+    track UIDs, the attachments (UID, name, size and type, in any order),
+    the segment's title and its UIDs are the original's. FFmpeg gives every
+    track and attachment a new UID, which a tag aimed at one names, and
+    makes a film-level TITLE tag the segment's title; the revert sets them
+    back (`mkvtoolnix.write_matroska_record`). Unless the tracks are
+    numbered unalike, as for 31 to 33.
+37. An MP4 made from a Matroska holds, under the MP4's own names, the
+    show (TITLE at level 70), season (PART_NUMBER at 60), episode
+    (PART_NUMBER at 50, as the track number too, never the season's),
+    release date (DATE_RELEASED at 50) and, where FFmpeg writes none, the
+    title, read from the Matroska's file-level tags in no language. FFmpeg
+    alone wrote the season's number as the track number and dropped the
+    rest. Check 30 counts these as kept under their MP4 names.
+38. A chapter named in several languages, in a file FFmpeg wrote, carries
+    the name in the first language Keep Audio then Keep Subtitle Languages
+    names that it has, or its first name. FFmpeg alone took the last.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -215,13 +300,19 @@ route function, and the worker runs the Forge jobs:
     or waiting to undo, and nothing in the library changed but the forged
     files.
 
-Then, in each profile with revert on (15 of the 22; pairwise, so every value
+Then, in each profile with revert on (17 of the 24; pairwise, so every value
 of every other setting meets revert on at least once), every revert point is
 restored through the app's own `restore_revert_point`, and:
 
-9. A file has a revert point exactly when its job lost a track a point can
-   hold, which is anything but an attachment. With revert off, no file has
-   one.
+9. A file has a revert point exactly when its job lost a track or an
+   attachment (one lost alone is held behind a placeholder track: file 44's
+   font, which its MP4 cannot hold), or lost neither and changed something
+   a revert puts back: the container, when the app can write the original's
+   (FLV it cannot), or a track's language (none and "und" the same), title,
+   flags or place. Worked out from the two probes (`restorable_changes`),
+   not from the app's own reasons. Such a point stores no tracks; file 43,
+   converted to MP4 with nothing dropped, gets one. Faststart alone does
+   not count. With revert off, no file has one.
 10. Every restore succeeds, onto the original name and extension, and a
     converted output goes away.
 11. The restored file matches the original stream for stream (type, codec
@@ -286,8 +377,9 @@ and turn a real bug into a normal test in `tests/`.
 
 Some outcomes are decisions the project has already made: attachments and
 cover art do not go into MP4, a conversion onto a name another file already
-holds is refused, a revert gives Matroska cover art back as a video track,
-an existing subtitle file a job replaced or moved stays that way after a
+holds is refused, a revert gives Matroska cover art back after the file's
+other attachments (attached again, as a job does; back as a video track it
+is a finding, check 11), an existing subtitle file a job replaced or moved stays that way after a
 revert, a job goes ahead without a revert point when capture reports one
 unavailable and Require Revert Point is off, an answer for a track a
 revert brings back from the sidecar is asked again, a job whose audio
@@ -302,7 +394,9 @@ back. A job finds the tags an MP4 would lose before it runs and does what
 Tags an MP4 Can't Hold says, so the refusal is accepted only where they
 could not be found out, or where the job kept a container other than MP4
 (check 1), and a conversion under `drop_tags` that loses tags found that
-way, and no others, is listed too (check 30). These are listed
+way, and no others, is listed too (check 30). What FFmpeg drops from a
+Matroska file and an MP4 cannot hold (checks 31 to 33) is listed too, as
+the root README says for a conversion and a revert. These are listed
 under "Accepted losses" with where each decision is recorded, and do not
 count as findings. Add to
 `KNOWN_LOSSES` in `explore.py` only when the decision is written down

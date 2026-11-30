@@ -12,12 +12,21 @@ So the user proposes the match and the code checks it.
 
 Two tiers, and the distinction is the whole point
 -------------------------------------------------
-EXACT — the candidate's size and mtime are what the point recorded. That
-is not a heuristic: the file is byte-for-byte what the job left behind, so
-this is provably the same file under a new name. The rename case lands
-here, which means the everyday reason for detaching is also the safe one.
-Nothing is being bypassed; the user is supplying the file identity the
-scanner lost, and the ordinary fingerprint then confirms it.
+EXACT — the candidate is the file the job left behind, by the same test a
+revert applies before it runs: its size is what the point recorded, and so
+is either its mtime or its sampled content digest
+(revert_fingerprint.same_content). That is not a heuristic but the
+fingerprint itself, so this is the same file under a new name. The rename
+case lands here, which means the everyday reason for detaching is also the
+safe one. Nothing is being bypassed; the user is supplying the file
+identity the scanner lost, and the ordinary fingerprint then confirms it.
+
+The digest is what keeps a renamed file EXACT once Radarr or Sonarr has
+moved its date (Change File Date; revert_fingerprint explains). The
+recorded mtime catches up with such a move only when settle_fingerprint
+runs, which is when the Recycle Bin lists the point, so a point usually
+detaches still holding the date the job left. A point made before the
+digest existed has none, and keeps the mtime rule.
 
 COMPATIBLE — the fingerprint differs, but every stream the manifest says
 should still be in the file is present and matching, and the runtimes
@@ -43,6 +52,7 @@ from dataclasses import dataclass, field
 
 from app.core.probe import ProbeError, probe_file
 from app.core.revert import match_streams
+from app.core.revert_fingerprint import content_digest, same_content
 
 logger = logging.getLogger(__name__)
 
@@ -126,8 +136,10 @@ def assess(point, candidate_path: str, candidate_probe: dict) -> MatchAssessment
     except OSError as exc:
         return MatchAssessment(INCOMPATIBLE, [f"{candidate_path}: {exc}"])
 
+    # The size first: a stat, where the digest reads about 3 MiB.
     if (point.processed_size == stat.st_size
-            and point.processed_mtime == stat.st_mtime):
+            and (point.processed_mtime == stat.st_mtime
+                 or same_content(point, candidate_path))):
         return MatchAssessment(EXACT, resolved=resolved)
 
     return MatchAssessment(
@@ -218,6 +230,7 @@ def attach(point_id: int, file_id: int, *, confirm_mismatch: bool = False
         # rather than leaving a point that skips the check forever.
         point.processed_size = stat.st_size
         point.processed_mtime = stat.st_mtime
+        point.processed_digest = content_digest(media.path)
         db.commit()
 
         logger.info(
@@ -243,20 +256,25 @@ def find_candidates(point_id: int, limit: int = 20) -> dict:
     Two kinds, and the first is not a guess.
 
     EXACT — a media file whose recorded size AND mtime are what the point
-    fingerprinted. A rename does not touch a byte, so the renamed file
-    still carries the fingerprint of the file the job produced. This is
-    conclusive, and it is the common case, which is what makes the whole
-    detach-on-rename design work rather than merely survive.
+    fingerprinted, or whose size is and whose content digest on disk is
+    (revert_fingerprint.same_content). A rename does not touch a byte, so
+    the renamed file still carries the fingerprint of the file the job
+    produced. This is conclusive, and it is the common case, which is what
+    makes the whole detach-on-rename design work rather than merely
+    survive. The digest is for a file whose date Radarr or Sonarr moved
+    before the rename (see the module docstring).
 
     NEARBY — files in the directory the original lived in. A pure guess,
     offered because a rename that also moves the file between libraries
     is rare, so this is a short list rather than the whole library. Every
     one still goes through assess() on attach.
 
-    Deliberately cheap: database only, no probing. A library-wide scan
-    that ffprobes every file to answer "which of these is it" would take
-    minutes and is unnecessary — the fingerprint already answers it for
-    the case that matters, and attach probes the one file chosen.
+    Deliberately cheap: no probing. A library-wide scan that ffprobes
+    every file to answer "which of these is it" would take minutes and is
+    unnecessary — the fingerprint already answers it for the case that
+    matters, and attach probes the one file chosen. The one read from disk
+    is the digest's, about 3 MiB from each file of exactly the recorded
+    size whose mtime differs, at most `limit` of them.
     """
     from app.database.models import MediaFile, RevertPoint
     from app.database.session import SessionLocal
@@ -278,6 +296,20 @@ def find_candidates(point_id: int, limit: int = 20) -> dict:
                 .limit(limit)
                 .all()
             )
+            # Same size, another date: exact only when the file on disk has
+            # the point's content. same_content and not a comparison of
+            # digests, which would pair a point with no digest with every
+            # file that cannot be read (None == None). It reads nothing for
+            # a point with no digest.
+            same_size = (
+                db.query(MediaFile)
+                .filter(MediaFile.size == point.processed_size,
+                        MediaFile.mtime != point.processed_mtime)
+                .limit(limit)
+                .all()
+            )
+            exact = (exact + [m for m in same_size
+                              if same_content(point, m.path)])[:limit]
 
         exact_ids = {m.id for m in exact}
         directory = os.path.dirname(point.original_path or "")
@@ -336,8 +368,11 @@ def list_detached() -> list[dict]:
                 "detached_at": point.detached_at,
                 "created_at": point.created_at,
                 "sidecar_size": point.sidecar_size,
-                "sidecar_present": bool(point.sidecar_path
-                                        and os.path.exists(point.sidecar_path)),
+                "stores_tracks": point.sidecar_path is not None,
+                # Whether what the point stores is still there: a point that
+                # stores no tracks has nothing to lose to retention.
+                "sidecar_present": (point.sidecar_path is None
+                                    or os.path.exists(point.sidecar_path)),
                 "duration": manifest.get("duration"),
                 "stored_tracks": [
                     {"type": s.get("type"), "codec": s.get("codec"),

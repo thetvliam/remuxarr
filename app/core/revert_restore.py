@@ -22,7 +22,10 @@ they no longer match, something else has written to the file since —
 Sonarr upgrading the episode is the obvious one — and the sidecar
 describes tracks belonging to a different release. Muxing them in would
 produce a file that plays and is quietly wrong. So a mismatch refuses,
-and says which of the two changed.
+and says which of the two changed. When only the mtime changed, the
+point's sampled digest of the content decides: Radarr and Sonarr move a
+file's mtime to its release date when they scan it, and that changes
+nothing a revert depends on (revert_fingerprint).
 
 This is deliberately not MediaFile.size/mtime, which several routes reset
 to the -1/-1.0 dismissal sentinels and so cannot be trusted here.
@@ -61,11 +64,15 @@ from app.core.ffmpeg import (
     RestoreUnsupported,
     _pick_temp_dir,
     build_restore_command,
+    copy_cover_out,
+    restore_layout,
 )
+from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
 from app.core.probe import (ProbeError, dolby_vision, extract_format_info,
                             first_packet_times, rebuilt_track_indices,
                             extract_tracks, probe_file, start_time)
 from app.core.recycle import delete_sidecar
+from app.core.revert_fingerprint import same_content
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 
 logger = logging.getLogger(__name__)
@@ -93,9 +100,12 @@ def revert_blocked_reason(point, path: str) -> str | None:
     through, and a version checking only the fingerprint reports those as
     restorable and is wrong in exactly the way this is meant to prevent.
 
-    Cheap enough to run per row: two stats, no probing.
+    Cheap enough to run per row: two stats, no probing, and about 3 MiB
+    read when only the mtime differs (revert_fingerprint.same_content),
+    which settle_fingerprint makes happen once per change. A point that
+    stores no tracks has no sidecar to miss (models.RevertPoint.sidecar_path).
     """
-    if not os.path.exists(point.sidecar_path or ""):
+    if point.sidecar_path is not None and not os.path.exists(point.sidecar_path):
         return ("The stored tracks for this revert point are missing from the "
                 "recycle volume.")
 
@@ -115,7 +125,8 @@ def revert_blocked_reason(point, path: str) -> str | None:
             f"been replaced or upgraded, and these stored tracks belong to the "
             f"previous version."
         )
-    if point.processed_mtime is not None and stat.st_mtime != point.processed_mtime:
+    if (point.processed_mtime is not None and stat.st_mtime != point.processed_mtime
+            and not same_content(point, path)):
         return (
             f"{name} has been modified since it was processed. These stored "
             f"tracks belong to the previous version."
@@ -235,7 +246,7 @@ class _Plan:
     point_id: int
     file_id: int
     current_path: str
-    sidecar_path: str
+    sidecar_path: str | None    # None for a point that stores no tracks
     manifest: dict
     original_path: str
     destination: str
@@ -381,7 +392,8 @@ def _apply(db, plan: _Plan, restored_path: str) -> None:
     try:
         probe_data = probe_file(restored_path, app_settings.FFPROBE_PATH)
         fmt_info = extract_format_info(probe_data)
-        track_list = extract_tracks(probe_data)
+        track_list = with_bcp47(extract_tracks(probe_data),
+                                bcp47_languages(restored_path, probe_data))
 
         # The Language Review questions still open are moved to where their
         # tracks now sit, before the rows below are replaced, for the reason
@@ -433,6 +445,17 @@ def _apply(db, plan: _Plan, restored_path: str) -> None:
         db.delete(point)
 
 
+def _discard(paths: list[str]) -> None:
+    """Remove a revert's copied-out covers, whatever became of it."""
+    for path in paths:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Could not remove %s after a revert: %s", path, exc)
+
+
 async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOutcome:
     """
     Put a file back the way it was before the job that produced `point_id`.
@@ -482,20 +505,53 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     if plan.manifest.get("start_time") is not None:
         stream_times = {}
         for number, path in enumerate((plan.current_path, plan.sidecar_path)):
+            if path is None:
+                continue
             found = await asyncio.get_running_loop().run_in_executor(
                 None, first_packet_times, path, app_settings.FFPROBE_PATH)
             stream_times.update(
                 ((number, index), time) for index, time in found.items())
 
+    rebuilt = rebuilt_track_indices(processed)
+    try:
+        layout = restore_layout(plan.manifest, rebuilt,
+                                has_sidecar=plan.sidecar_path is not None)
+    except RestoreUnsupported as exc:
+        return RestoreOutcome(success=False, error=str(exc))
+
+    # A Matroska original's covers, copied out of whichever file holds each
+    # to be attached again (ffmpeg.restore_layout says why). One that cannot
+    # be copied stops the revert before anything is written, as it does a
+    # job: the revert would otherwise give the file back without it.
+    cover_paths: list[str] = []
+    inputs = (plan.current_path, plan.sidecar_path)
+    for n, (stream, (number, index)) in enumerate(layout.covers):
+        dest = os.path.join(os.path.dirname(temp_output),
+                            f"revert_{point_id}_cover_{n}.remuxarr_tmp")
+        cover_paths.append(dest)
+        problem = await copy_cover_out(inputs[number], index, dest)
+        if problem:
+            _discard(cover_paths)
+            name = (stream.get("tags") or {}).get("filename")
+            logger.warning("Revert point %d stopped: could not copy the cover art %s out: %s",
+                           point_id, name, problem)
+            held_in = ("the revert point" if number == 1
+                       else os.path.basename(inputs[number]))
+            return RestoreOutcome(success=False, error=(
+                f"Could not copy the cover art {name} out of {held_in} to put it "
+                f"back: {problem}. Nothing was changed."))
+
     try:
         cmd = build_restore_command(
             plan.current_path, plan.sidecar_path, temp_output, plan.manifest,
-            rebuilt_tracks=rebuilt_track_indices(processed),
+            rebuilt_tracks=rebuilt,
             dolby_vision=dolby_vision(processed),
             processed_start=None if processed is None else start_time(processed),
             stream_times=stream_times,
+            cover_paths=cover_paths,
         )
     except RestoreUnsupported as exc:
+        _discard(cover_paths)
         return RestoreOutcome(success=False, error=str(exc))
 
     # What the revert starts from, as _run_job keeps it: the processed file,
@@ -521,22 +577,64 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         logger.warning("Revert point %d stopped: %s", point_id, detail)
         return f"{detail}. Nothing was changed."
 
+    # What FFmpeg changed or dropped of a Matroska original, put back into
+    # the finished file before it is staged (mkvtoolnix.write_matroska_record
+    # says what and how): each track's BCP 47 language (an es-419 subtitle
+    # came back plain Spanish, and a Keep Subtitle Languages entry of es-419
+    # then matched nothing, so the next job dropped the very track the first
+    # one kept) and UID, the attachments' UIDs, the segment's title and
+    # UIDs, the chapters (one edition, flattened, came back) and the tags.
+    # The restored file holds the streams in the order the layout maps them,
+    # so stream k is the k-th mapped; a cover attached again is found by its
+    # name, size and type. Points recorded before each part was have none of
+    # it to put back.
+    record = plan.manifest.get("matroska") or {}
+    mapped = [s for s, _where in layout.mapped]
+    uids = {k: s["uid"] for k, s in enumerate(mapped) if s.get("uid")}
+    to_write = RecordToWrite(
+        languages={k: s["language_ietf"] for k, s in enumerate(mapped) if s.get("language_ietf")},
+        track_uids=uids or None,
+        attachments=record.get("attachments"),
+        info=record.get("info"),
+        chapters=record.get("chapters"),
+        tags=record.get("tags"),
+    )
+    anything = (to_write.languages or to_write.track_uids or record) and layout.out_fmt == "matroska"
+
+    async def put_back_matroska() -> str | None:
+        try:
+            restored = await asyncio.get_running_loop().run_in_executor(
+                None, probe_file, temp_output, app_settings.FFPROBE_PATH)
+        except ProbeError:
+            return None
+        problem = await asyncio.get_running_loop().run_in_executor(
+            None, write_matroska_record, temp_output, restored, to_write)
+        if problem:
+            logger.warning("Revert point %d stopped: %s", point_id, problem)
+            return f"{problem}. Nothing was changed."
+        return None
+
     logger.info(
         "Reverting %s → %s", plan.current_path, plan.destination,
     )
-    result = await run_staged_subprocess(
-        cmd,
-        [StagedOutput(temp_path=temp_output, final_path=plan.destination)],
-        on_progress_line=on_progress,
-        stderr_tail_lines=30,
-        timeout_seconds=timeout_seconds,
-        timeout_label="Revert",
-        before_swap=unchanged,
-        # The processed file's, which is the original's for any file a job
-        # has written since jobs kept it. Capture records no owner, so a
-        # file a job left root-owned before then is restored root-owned.
-        ownership_from=plan.current_path,
-    )
+    try:
+        result = await run_staged_subprocess(
+            cmd,
+            [StagedOutput(temp_path=temp_output, final_path=plan.destination)],
+            on_progress_line=on_progress,
+            stderr_tail_lines=30,
+            timeout_seconds=timeout_seconds,
+            timeout_label="Revert",
+            before_staging=put_back_matroska if anything else None,
+            before_swap=unchanged,
+            # The processed file's, which is the original's for any file a
+            # job has written since jobs kept it. Capture records no owner,
+            # so a file a job left root-owned before then is restored
+            # root-owned.
+            ownership_from=plan.current_path,
+        )
+    finally:
+        _discard(cover_paths)
 
     if not result.success:
         return RestoreOutcome(success=False, error=result.error)

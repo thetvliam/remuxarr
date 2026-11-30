@@ -23,7 +23,7 @@ below. A per-column test would have caught the missing detached_at and
 sailed straight past the constraint, because a column can be present and
 still wrong.
 
-Verified by mutation, 11 applied, 11 killed:
+Verified by mutation, 12 applied, 12 killed:
 
   • detached_at migration removed              → killed
   • file_id rebuild never called               → killed
@@ -36,6 +36,7 @@ Verified by mutation, 11 applied, 11 killed:
   • encoding relabel never run                 → killed
   • encoding relabel labelling image reviews   → killed
   • encoding relabel touching rows not in review → killed
+  • processed_digest migration removed         → killed
 
 The first initially SURVIVED, and the reason is worth keeping: the
 rebuild recreates revert_points from the model, so it adds detached_at
@@ -120,6 +121,14 @@ the four that use the helper:
   • the engine not handed over      → killed on 3.13, through pytest.ini's
                                       unclosed-database line; 3.12 has no
                                       warning to see, and it survives there
+
+One for revert_points.sidecar_path becoming nullable, so a point can store
+no tracks, run against the full suite before its tests existed. It failed
+there only test_the_documented_test_counts_are_current, which failed with
+no mutant as well while test_revert_no_sidecar.py was new and the counts
+not yet updated, so it survived:
+
+  • the sidecar_path rebuild never run → killed
 """
 import importlib
 import json
@@ -367,6 +376,60 @@ def test_the_scratch_table_is_cleaned_up(upgraded):
         conn.close()
 
     assert "_revert_points_old" not in tables
+
+
+@pytest.fixture
+def without_empty_points(tmp_path, monkeypatch):
+    """
+    revert_points as every install has it before a point could store no
+    tracks: file_id nullable and detached_at present, sidecar_path still
+    NOT NULL. Not the legacy table above, which the file_id rebuild
+    recreates from the model and so relaxes sidecar_path along the way:
+    that would pass with the sidecar_path rebuild never run.
+    """
+    path = tmp_path / "before-empty-points.db"
+    conn = sqlite3.connect(path)
+    conn.execute(LEGACY_REVERT_POINTS.replace("file_id INTEGER NOT NULL", "file_id INTEGER"))
+    conn.execute("ALTER TABLE revert_points ADD COLUMN detached_at DATETIME")
+    conn.execute(
+        "INSERT INTO revert_points "
+        "(file_id, sidecar_path, sidecar_size, manifest, original_path) "
+        "VALUES (7, '/recycle/7_1.remuxarr_revert', 4096, '{\"version\": 2}', "
+        "'/m/Show.mkv')"
+    )
+    conn.commit()
+    conn.close()
+
+    session_mod = _point_the_engine_at(path, monkeypatch)
+    session_mod.init_db()
+
+    yield path, session_mod
+
+    _restore_the_engine(session_mod)
+
+
+def test_sidecar_path_becomes_nullable_and_the_points_stay(without_empty_points):
+    path, session_mod = without_empty_points
+    from app.database.models import RevertPoint
+
+    assert _columns(path)["sidecar_path"]["notnull"] == 0
+    with session_mod.SessionLocal() as db:
+        point = db.query(RevertPoint).one()
+        assert (point.file_id, point.sidecar_path, point.sidecar_size) == (
+            7, "/recycle/7_1.remuxarr_revert", 4096)
+
+
+def test_a_point_that_stores_no_tracks_can_be_recorded_after_migrating(without_empty_points):
+    """The behaviour, not the PRAGMA: a point with no sidecar is written and
+    read back."""
+    path, session_mod = without_empty_points
+    from app.database.models import RevertPoint
+
+    with session_mod.SessionLocal() as db:
+        db.add(RevertPoint(file_id=8, sidecar_path=None, manifest="{}",
+                           original_path="/m/Other.mkv"))
+        db.commit()
+        assert db.query(RevertPoint).filter(RevertPoint.sidecar_path.is_(None)).count() == 1
 
 
 def test_the_column_migration_stands_on_its_own(tmp_path, monkeypatch):
@@ -662,6 +725,60 @@ def test_the_audio_rebuild_does_not_repeat_on_later_startups(legacy_audio_flags,
 
 
 # ── The general check ────────────────────────────────────────────────────────
+
+# revert_points as every install has it before the content digest: written
+# out from the model at e160d83, the commit before the column, for the same
+# reason LEGACY_REVERT_POINTS is.
+REVERT_POINTS_BEFORE_DIGEST = """
+CREATE TABLE revert_points (
+    id INTEGER NOT NULL,
+    file_id INTEGER,
+    detached_at DATETIME,
+    sidecar_path VARCHAR,
+    sidecar_size BIGINT,
+    manifest TEXT NOT NULL,
+    original_path VARCHAR NOT NULL,
+    original_container VARCHAR,
+    processed_size BIGINT,
+    processed_mtime FLOAT,
+    created_at DATETIME,
+    PRIMARY KEY (id),
+    FOREIGN KEY(file_id) REFERENCES media_files (id) ON DELETE SET NULL
+)
+"""
+
+
+def test_the_digest_column_is_added_to_the_table_installs_have(tmp_path, monkeypatch):
+    """
+    processed_digest, which decides when only a file's date moved
+    (revert_fingerprint), is added by _migrate_schema to the table as it
+    is today, and the points already there keep everything else. No
+    rebuild runs on this table, so nothing else would add the column.
+    """
+    path = tmp_path / "before-digest.db"
+    conn = sqlite3.connect(path)
+    conn.execute(REVERT_POINTS_BEFORE_DIGEST)
+    conn.execute(
+        "INSERT INTO revert_points (file_id, sidecar_path, manifest, original_path, "
+        "processed_size, processed_mtime) VALUES (7, NULL, '{\"version\": 2}', "
+        "'/m/Film.mkv', 4096, 1792540800.0)")
+    conn.commit()
+    conn.close()
+
+    session_mod = _point_the_engine_at(path, monkeypatch)
+    try:
+        session_mod.init_db()
+        assert "processed_digest" in _columns(path)
+        conn = sqlite3.connect(path)
+        try:
+            row = conn.execute("SELECT file_id, processed_size, processed_mtime, "
+                               "processed_digest FROM revert_points").fetchall()
+        finally:
+            conn.close()
+        assert row == [(7, 4096, 1792540800.0, None)]
+    finally:
+        _restore_the_engine(session_mod)
+
 
 def test_the_live_schema_matches_the_models(upgraded):
     """

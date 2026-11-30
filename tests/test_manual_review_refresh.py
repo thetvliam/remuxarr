@@ -1,7 +1,7 @@
 """
 Manual-review correctness: refresh, provenance, and the null discriminator.
 
-Four separate bugs, all in the same flow, all invisible from the UI.
+Three separate bugs, all in the same flow, all invisible from the UI.
 
 STALE REVIEW ROWS
     An existing manual_review row was never updated. The skip branch 40 lines
@@ -27,8 +27,6 @@ AMBIGUOUS REVIEW PROVENANCE
     subtitle-encoding review looked like a threshold review, and approving it
     permanently acknowledged a gate the file never tripped.
 
-DISAGREEING SUBTITLE SETS
-    IMAGE_BASED_SUBS and MP4_INCOMPATIBLE_SUBS disagreed about "vobsub".
 """
 import json
 import os
@@ -36,35 +34,6 @@ from types import SimpleNamespace
 
 import pytest
 
-
-
-# ── The two subtitle sets must agree ─────────────────────────────────────────
-
-def test_image_based_subs_is_a_subset_of_mp4_incompatible():
-    """
-    A bitmap subtitle cannot be stream-copied into MP4 under any
-    circumstances, so anything the codebase calls image-based must also be
-    something it refuses to carry into MP4.
-
-    The two lists disagreed about "vobsub": a kept vobsub track passed the
-    subs_block_mp4 check, conversion proceeded to `-c:s copy -f mp4`, and
-    FFmpeg rejected it at header write — the job failed outright, which is the
-    exact failure the subrip/webvtt entries were added to prevent.
-    """
-    from app.core.decision import IMAGE_BASED_SUBS, MP4_INCOMPATIBLE_SUBS
-
-    leaked = IMAGE_BASED_SUBS - MP4_INCOMPATIBLE_SUBS
-    assert not leaked, (
-        f"image-based subtitle codec(s) {sorted(leaked)} are not in "
-        "MP4_INCOMPATIBLE_SUBS — a kept track of this type would pass the "
-        "subs_block_mp4 check and the MP4 mux would fail at header write"
-    )
-
-
-def test_vobsub_specifically_blocks_mp4():
-    from app.core.decision import MP4_INCOMPATIBLE_SUBS
-
-    assert "vobsub" in MP4_INCOMPATIBLE_SUBS
 
 
 # ── The manual-review branch ─────────────────────────────────────────────────

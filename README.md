@@ -6,9 +6,20 @@
 [![GHCR](https://img.shields.io/badge/ghcr.io-thetvliam%2Fremuxarr-blue?logo=github)](https://github.com/thetvliam/remuxarr/pkgs/container/remuxarr)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A Dockerized media-library tool for Unraid (and any Docker host) that cleans up your Sonarr/Radarr library for better playback compatibility - **without ever re-encoding video.**
+A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr library for better playback - **without ever re-encoding video.** It removes the audio and subtitle tracks you don't want, extracts text subtitles to SRT files beside the video, fixes missing or wrong language tags, and repackages MKV, AVI, TS and FLV files as MP4 for direct play when everything kept already fits, all by lossless stream copy with FFmpeg and MKVToolNix. Every planned change can be previewed, each output is checked before it replaces your file, and with Revert to Original on a processed file can be put back.
 
-If you've used [Unmanic](https://github.com/Unmanic/unmanic) or similar tools and found yourself wanting *less* transcoding, not more, this is built specifically for that: it remuxes containers, drops audio/subtitle tracks you don't want, and fixes broken metadata - all through lossless stream copying, never touching the actual video data.
+**At a glance**
+
+- **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records.
+- **Direct play** - MKV, AVI, TS/M2TS and FLV files become MP4 when the video, audio and everything else kept already fit (Prefer MP4 Container, on by default). Otherwise the container stays, and unwanted tracks still go.
+- **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default.
+- **Matroska kept whole** - a job that keeps a file Matroska is written with mkvmerge when FFmpeg would drop a language's region, chapter editions or tags.
+- **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept.
+- **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.
+- **Review, not guesswork** - ambiguous files wait for your decision, resolvable in bulk or by a standing policy, and Audio Language Review corrects mistagged tracks across the library.
+- **Preview and undo** - dry run is on by default, and Revert to Original (off by default, needs a volume) puts a processed file back.
+- **AC3 Forge** - AAC 5.1 to AC3 for older receivers, on files you pick, with an undo. It is the one thing that encodes.
+- **Sonarr, Radarr and Plex** - reacts to imports and upgrades by webhook, translates paths between them, and refreshes Plex after each job.
 
 ---
 
@@ -104,7 +115,7 @@ Most media coming out of Sonarr/Radarr carries far more than you actually need -
 
 Remuxarr only ever touches what's cheap and lossless to touch:
 
-- **Container remuxing** - MKV → MP4 when every track inside is already MP4-compatible, so no video re-encode is ever needed for this. An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS.
+- **Container remuxing** - MKV, AVI, TS or FLV → MP4 when every track it keeps is already MP4-compatible, so no video re-encode is ever needed for this. What a conversion keeps and loses is below the Features list.
 - **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
 - **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
 - **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
@@ -117,6 +128,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 
 - **Automatic library scanning** - full probe on first sight, fast delta (size/mtime) scans afterward.
 - **Leaves your own recordings alone** - a video from a phone or a camera is skipped whatever the settings, with the reason in History: Remuxarr is for downloaded films and series, and processing a recording would cost it what a download does not have, such as an iPhone video's metadata tracks or a phone's device tag. An MP4, M4V or MOV file counts as one when it has a data track of the kind cameras write, a GPS location, a device tag or a camera's file brand, which every QuickTime `.mov` has. A recording with none of these, such as one an editor or a messaging app has rewritten, looks like any download and is processed like one.
+- **Keeps what only Matroska holds** - a job that keeps a file Matroska writes it with FFmpeg, which drops a language's region (es-419 and es-ES both become plain Spanish), chapter editions after the first, nested chapters, a chapter's names in other languages and tags above or below the film's own level. When a file holds any of these and the job keeps them, it writes the file with MKVToolNix's mkvmerge instead, which keeps them, and puts back the date the file says it was made. A file mkvmerge would change in other ways, such as an old two-letter language code or a subtitle that is not UTF-8, stays with FFmpeg, and anything unexpected in mkvmerge's output sends the job back to FFmpeg.
 - **Never drops a file's own tags or its Dolby Vision unless told to** - before a processed file replaces the original, its tags are compared with the original's, and so is what marks its video as Dolby Vision: if any would be lost, the original is kept and History names what would have gone. AC3 Forge is checked the same way. Tags FFmpeg cannot write into an MP4, such as an IMDB ID in a Matroska, are found before any job runs, and **Tags an MP4 Can't Hold** decides what happens to a file Prefer MP4 Container would convert: left as it is (the default), converted without them, or kept in its container with its unwanted tracks still removed. A file already MP4 that would lose tags when rewritten, such as the content rating and cast an iTunes-tagged MP4 carries, is always left as it is, as is one that would lose the date it says it was made.
 - **Keeps who owns a file** - what a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from, and a subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it. Giving a file to its owner needs root, which the image runs as. Run as another user (`--user`), Remuxarr still keeps the permissions, but the file belongs to that user and the log says so.
 - **Leaves extras alone** - trailers, featurettes and other extras named the way Plex or Jellyfin expect, and Plex's optimised versions, are skipped by default, and your own exclude patterns keep Remuxarr away from any other folder or file. Always Include brings back any file either of them catches that you do want processed.
@@ -126,9 +138,13 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above.
 - **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or apply the right tag to every matching file at once.
 - **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
-- **Revert to original** - keeps the audio and subtitle tracks a job removed, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
+- **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
 - **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
 - **Scheduled scans**, **manual and orphaned-file cleanup**, **abort/pause controls**, and a live log viewer, all from the web UI.
+
+## What a conversion to MP4 keeps and loses
+
+An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its frames cannot be timed correctly in an MP4 without altering the video. A file with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player. Converted, it keeps what marks it as Dolby Vision, and Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for. A Dolby Vision TS that would stay TS is left as it is, as FFmpeg cannot write Dolby Vision into a TS. A Matroska file converted to MP4 keeps its show, season, episode, title and release date as the MP4's own (which FFmpeg alone dropped, writing the season as the track number), and a chapter named in several languages takes the name in the first language you keep. It loses what an MP4 cannot hold: chapter editions after the first, nested chapters, a chapter's other names, its other tags above or below the film's own level, fonts, and which track is the default (players take the first of each kind); and FFmpeg writes a language into an MP4 without its region or script, so an en-GB track becomes plain English. A keep list entry with a region still keeps that track the next time the MP4 is scanned, as it matches a track whose file records no region by its language. With Revert to Original on, the conversion gets a revert point all the same, and a revert gives these back, fonts included (see Reverting a processed file).
 
 ## Installation
 
@@ -249,11 +265,13 @@ cp .env.example .env      # required — the bundled compose file reads it
 docker compose up -d --build
 ```
 
-Every value in `.env.example` already matches the app's own built-in default, so an untouched copy is fine; edit it only to override something specific (the file's own comments explain each one). The first build takes a few minutes - it installs dependencies, builds the frontend, and fetches FFmpeg. Subsequent starts are fast.
+Every value in `.env.example` already matches the app's own built-in default, so an untouched copy is fine; edit it only to override something specific (the file's own comments explain each one). The first build takes a few minutes - it installs dependencies, builds the frontend, and fetches FFmpeg and MKVToolNix. Subsequent starts are fast.
 
 The bundled `docker-compose.yml` builds the image locally rather than pulling it, and is also the fully annotated reference for the SELinux labels and `tmpfs` staging mentioned above.
 
 ## First-time configuration
+
+**Hard links.** Everything Remuxarr writes - a job, a revert, AC3 Forge - puts a new file in place of the old one, even when the name stays the same. If your downloads are hard-linked into the library so that a torrent keeps seeding, the link is broken: the seeding copy stays exactly as it was, and the two then take their space twice. Remuxarr has no setting to skip hard-linked files.
 
 Everything from here happens in the web UI, not in any config file:
 
@@ -298,7 +316,11 @@ retention limits are set accordingly.
 **What is kept.** Only the tracks a job actually removed - never the video. A
 job that drops three foreign-language audio tracks and twenty subtitles stores
 those and nothing else, so what it costs is a fraction of the file rather than a
-second copy. A job that removes nothing stores nothing.
+second copy. A job that removes nothing stores nothing, but it still gets a
+revert point when it changed something the point records: a conversion to
+another container, or a language, title or default or forced flag it gave a
+track. Reverting it puts the original container and tags back. Moving an MP4's
+index to the front for streaming does not count.
 
 **What it costs.** Bounded twice, in **Settings → Recycle Bin**: 7 days and
 20GB by default. Both apply - whichever is reached first. Set either to 0 to
@@ -326,6 +348,15 @@ them in would produce a file that plays and is quietly wrong. Those entries stay
 listed with the reason shown, so you can discard them, but they will not offer
 to revert.
 
+A file whose date is all that changed is still the one the job left. Sonarr and
+Radarr set a file's date to its air or release date when they scan it, if
+**Change File Date** is on in their Media Management settings, and they scan
+when they refresh and after each Remuxarr job if Remuxarr is connected to them.
+A revert point checks a sample of the file's content
+when only the date differs, so those entries keep working. An entry made before
+this check existed gets it once the Recycle Bin has been opened while its
+file's date was still the job's; one already refused stays refused.
+
 **If Sonarr or Radarr renames a file** and its Remuxarr webhook has **On
 Rename** ticked (see Connecting Sonarr and Radarr), the entry stays with the file: the webhook says which old name
 became which new one, so the file keeps its record, and its revert point,
@@ -334,8 +365,9 @@ history and review answers with it.
 **If anything else renames a file**, Remuxarr loses track of which file the
 entry belongs to - a rename looks the same as a deletion from the outside. The
 entry moves to **Unmatched** rather than being thrown away, and can be matched
-back: a renamed file is byte-for-byte identical, so it is identified by its
-fingerprint rather than guessed at. Reverting it then keeps its new name and
+back: a renamed file is identical, so it is identified by its size and its
+date, or its content if Sonarr or Radarr has changed its date since (Change
+File Date), rather than guessed at. Reverting it then keeps its new name and
 folder. A revert will not overwrite another file: if one already has the name
 it would write, the entry says so and does not offer to revert.
 
@@ -352,11 +384,10 @@ same rule, except that a rename never replaces a file: under Replace it takes
 the next free number too, because the name can belong to another subtitle
 extracted from the same video.
 
-**Limitations worth knowing.** A job whose only casualty is an attachment -
-a font, say - stores nothing, because Matroska cannot hold a file with no
-tracks. Matroska cover art comes back as a still-image video track rather
-than an attachment, with its filename and mimetype intact; nothing is lost, but
-a player may list it as a second video stream. In an MP4 with a timecode
+**Limitations worth knowing.** A file converted from FLV cannot be reverted,
+as Remuxarr does not write FLV. Matroska cover art comes back as the attachment it was, but after the
+file's other attachments, so a cover that came before a font now follows it;
+the order of attachments makes no difference to playback. In an MP4 with a timecode
 track, the track comes back as the last one. And an MP4 whose Dolby Vision
 video is labelled `dvhe` comes back labelled `dvh1`, the other name for the
 same kind of stream, as FFmpeg cannot write `dvhe`. When a Matroska file was
@@ -366,7 +397,15 @@ AC-3 and E-AC-3), comes back without that record: the MP4 kept it in a form
 FFmpeg doesn't carry back into Matroska. A player then plays those samples
 before the first frame of video, 23 ms of them for FFmpeg's AAC at 44.1 kHz
 and 6 ms for its AC-3 and E-AC-3, and the rest of the track is exactly where
-it was. A phone's or camera's own
+it was. A revert writes the file with FFmpeg, then writes back with MKVToolNix's
+mkvpropedit what FFmpeg changed or dropped of a Matroska file: each track's
+region or script (en-GB, es-419), every chapter edition, nested chapters, a
+chapter's names in other languages and its language, tags at every level, the
+tracks' and attachments' IDs that tags point at, and the file's title. That
+needs a revert point made from this version on: one made by an earlier
+release recorded none of it.
+A file whose tracks mkvmerge numbers differently from ffprobe gets none of them
+back either, as an ID could land on the wrong track. A phone's or camera's own
 recording never gets this far: it is left as it is, and AC3 Forge does not
 offer it (see Features).
 

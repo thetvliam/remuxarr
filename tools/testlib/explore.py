@@ -56,6 +56,50 @@ Each profile is checked against invariants instead:
      conversion to MP4 under Tags an MP4 Can't Hold's drop_tags may lose
      the tags the worker found an MP4 would lose, an accepted loss, and no
      others.
+ 31. Every kept track of a Matroska original whose language has a region
+     or a script (BCP 47, as mkvmerge reads it: en-GB, zh-Hans) keeps
+     exactly that tag, unless the plan gives the track a language.
+ 32. A Matroska original's chapters survive as mkvextract reads them: every
+     edition and its flags, nesting, each name with its language, and the
+     default edition's chapters where they started, under their own names.
+ 33. A Matroska original's tags that checks 26 and 30 cannot see survive:
+     those at a level other than 50, those aimed at a chapter, an edition
+     or an attachment, and nested ones, in any order.
+     For 31 to 33, a job written by FFmpeg loses each of these and an MP4
+     holds none but a flat list of chapters, both listed as accepted
+     losses; anything else is a finding, and so is any loss in a file
+     mkvmerge wrote. After each revert below, reported under these numbers,
+     any loss is a finding: a revert writes them all back from its point,
+     unless mkvmerge numbers the original's tracks differently from
+     ffprobe, where it writes none.
+ 34. A Matroska output is written by mkvmerge exactly when it keeps
+     something FFmpeg drops (31 to 33) and nothing stops it: a WebM, tracks
+     numbered differently from ffprobe, a kept track's old language code
+     mkvmerge reads differently, or a kept text subtitle that is not UTF-8,
+     on which mkvmerge exits 1 and the job goes back to FFmpeg. Worked out
+     here, not taken from the app.
+ 35. In a profile whose Keep Subtitle Languages has an entry with a region
+     or script (the fixed profiles r01 and r02), a subtitle with that
+     region, or a narrower one under it, is kept, and one of the same
+     language with no matching region is dropped unless the language is
+     listed plainly. One whose file records no BCP 47 language for it is
+     kept when an entry is in its language. Forced, answered and retagged
+     subtitles are left out. Worked out here.
+ 36. After a revert of a Matroska original, as mkvmerge -J reads both: the
+     track UIDs, the attachments (UID, name, size, type, in any order), the
+     segment's title and its UIDs are the original's. FFmpeg gives every
+     track and attachment a new UID and makes a film-level TITLE tag the
+     title; the revert sets them back. Unless the tracks are numbered
+     unalike, as for 31 to 33.
+ 37. An MP4 made from a Matroska holds the Matroska's show (TITLE at 70),
+     season (PART_NUMBER at 60), episode (PART_NUMBER at 50, as the track
+     number too, never the season's), release date (DATE_RELEASED at 50)
+     and, where FFmpeg writes none, title, under the MP4's own names, from
+     the file-level tags in no language. Check 30 counts those as kept
+     there. Worked out from mkvextract's tags here.
+ 38. A chapter named in several languages, in a file FFmpeg wrote, carries
+     the name in the first language Keep Audio then Keep Subtitle Languages
+     names that it has, or its first name. Worked out here.
 
 Every question is answered as the profile's runner choices say, through
 the app's own route functions: after the scan and after each queue run,
@@ -296,10 +340,31 @@ def _pairwise_profiles() -> list[dict]:
     return rows
 
 
+# Profiles run as well as the pairwise ones, for a combination pairwise
+# cannot reach without growing every profile. r02 is r01 converting to MP4.
+# r01 keeps by region (check
+# 35): English from Britain and Latin American Spanish, in Matroska, with
+# subtitles left in the file so the plan says what each one's fate was.
+# Adding a regional value to VARIED instead would rebuild every profile.
+FIXED_PROFILES = {
+    "r01": {"prefer_mp4_container": False, "extract_text_subtitles_to_srt": False,
+            "keep_audio_languages": ["en-GB"], "keep_subtitle_languages": ["en-GB", "es-419"],
+            "revert_enabled": True},
+    # r02 converts to MP4, which holds no region: two tracks kept for their
+    # region come back plain, and a rescan must still keep both (check 7,
+    # file 42). Subtitles extracted, as a kept text subtitle holds a file
+    # in Matroska.
+    "r02": {"prefer_mp4_container": True, "extract_text_subtitles_to_srt": True,
+            "keep_audio_languages": ["en-GB"], "keep_subtitle_languages": ["en-GB", "es-419"],
+            "revert_enabled": True},
+}
+
+
 def all_profiles() -> dict[str, dict]:
     profiles = {"default": {}}
     for i, row in enumerate(_pairwise_profiles(), 1):
         profiles[f"p{i:02d}"] = row
+    profiles.update(FIXED_PROFILES)
     return profiles
 
 
@@ -415,7 +480,8 @@ def content_differences(streams: list[dict], was: list[str], now: list[str],
     in_place says the two files list the same streams in the same order, so
     each is compared with the one in its position. Otherwise the layouts
     differ in some way a signature check has already judged (a Matroska
-    cover that came back as a video track, or a finding of its own), and
+    cover that came back after the other attachments, or a finding of its
+    own), and
     all that is asked is that what each earlier stream held is still
     somewhere in the later file.
 
@@ -470,6 +536,48 @@ def kind(stream: dict) -> str | None:
     if t == "attachment":
         return "attachment"
     return None     # data streams: an MP4 chapter track, for one
+
+
+# Check 9. The containers a revert can write an original back into: those
+# the app has an FFmpeg muxer for (ffmpeg._CONTAINER_FORMAT), named as
+# ffprobe's format_name names them. FLV is not one, so converting one loses
+# nothing a revert point could give back.
+_REWRITABLE = frozenset({"matroska", "mov", "avi", "mpegts", "asf"})
+
+
+def _restored_track(stream: dict) -> tuple:
+    """What a revert writes back of a track from its revert point: its
+    language (none and "und" the same, as FFmpeg writes "und" for none),
+    title and flags, with what kind of track it is."""
+    # The language from the tags as they are: _track_tags leaves it out,
+    # as check 4 judges it.
+    language = {k.lower(): v for k, v in (stream.get("tags") or {}).items()}.get("language")
+    return (kind(stream), None if language in (None, "", "und") else language,
+            _track_tags(stream).get("title") or None,
+            tuple(sorted(k for k, v in (stream.get("disposition") or {}).items() if v)))
+
+
+def restorable_changes(before: dict, after: dict) -> list[str]:
+    """
+    Check 9: what a revert would put back though the job lost no track, read
+    from the two probes rather than taken from the app
+    (revert_capture.restorable_changes): the container, and the tracks'
+    languages, titles, flags and order. Nothing when a revert cannot write
+    the original's container at all, as for a FLV. Faststart is not
+    compared, as moving an MP4's index loses nothing.
+    """
+    out = []
+    was = ((before.get("format") or {}).get("format_name") or "").split(",")
+    now = ((after.get("format") or {}).get("format_name") or "").split(",")
+    if not _REWRITABLE.intersection(was):
+        return out
+    if was != now:
+        out.append(f"the container ({was[0]} to {now[0]})")
+    held = ("video", "cover", "audio", "text-sub", "image-sub")
+    if ([_restored_track(s) for s in before["streams"] if kind(s) in held]
+            != [_restored_track(s) for s in after["streams"] if kind(s) in held]):
+        out.append("the tracks' languages, titles, flags or order")
+    return out
 
 
 # Check 26. A track's tags a job is not held to: the language is check 4's,
@@ -599,9 +707,9 @@ def _seconds(value) -> float | None:
 def _timed(stream: dict) -> str | None:
     """
     The kind check 29 pairs a stream by, or None for one it does not time:
-    a cover, a still picture with no place in the playback, and so also a
-    Matroska cover a revert gave back as a plain video track, known by the
-    file name it keeps.
+    a cover, a still picture with no place in the playback, known by the
+    file name it keeps, which a revert that gave one back as a plain video
+    track would leave too.
     """
     k = kind(stream)
     if k == "video" and any(t.lower() == "filename" for t in stream.get("tags") or {}):
@@ -698,18 +806,23 @@ def own_tags(info: dict) -> dict:
     return {k: v for k, v in tags.items() if k.lower() not in _FILE_TAGS_NOT_COMPARED}
 
 
-def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False) -> list[str]:
+def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False,
+                  moved: dict | None = None) -> list[str]:
     """
     The own tags of the file `before` that `after` lacks or holds another
     value for, by `before`'s names, in order. Names match ignoring case, as
     a Matroska stores them in capitals and an MP4 in lower case. With
     whole_seconds the date the file says it was made counts as kept in the
-    same second, as an MP4 holds it in whole seconds.
+    same second, as an MP4 holds it in whole seconds. moved names a tag an
+    MP4 holds under its own name (mp4_tag_expectations): kept there.
     """
     now = {k.lower(): v for k, v in own_tags(after).items()}
 
     def kept(name: str, value) -> bool:
         if now.get(name) == value:
+            return True
+        to = (moved or {}).get((name, value))
+        if to is not None and now.get(to[0]) == to[1]:
             return True
         return (whole_seconds and name == "creation_time"
                 and _to_the_second(value) is not None
@@ -732,6 +845,513 @@ def stored_list(value: str | None) -> list[str] | None:
     except ValueError:
         return None
     return names if isinstance(names, list) else None
+
+
+# ── What only MKVToolNix reads (checks 31 to 33) ────────────────────────────
+#
+# ffprobe shows a track's old three-letter language and nothing of a BCP 47
+# one, the chapters of one edition with one name each, and tags flattened to
+# names, so a job could lose a region, an edition or a tag level and pass
+# checks 3, 4, 26 and 30. These read the file the way mkvmerge and
+# mkvextract do.
+
+MKVMERGE = os.environ.get("MKVMERGE", "mkvmerge")
+MKVEXTRACT = os.environ.get("MKVEXTRACT", "mkvextract")
+_MKV_ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+# Measured with FFmpeg n8.1.3: a Matroska it writes keeps each track's old
+# code and no BCP 47 one, the first edition's top-level chapters with one
+# name each (the last, or the TITLE of a tag aimed at the chapter) and no
+# chapter language, and no tag at another level.
+_FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file with no regional or script "
+                    "language, one chapter edition, no nested chapters, one name per "
+                    "chapter (a chapter's TITLE tag, if it has one), no chapter "
+                    "language and no tags at other levels (measured with n8.1.3): "
+                    "tools/testlib/README.md, checks 31 to 33")
+_MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
+                   "levels, and FFmpeg writes no regional language into one: "
+                   "README.md, Features, Container remuxing")
+# A revert writes back each track's region and UID, the attachments' UIDs,
+# the segment's title and UIDs, the chapters and the tags, from its point,
+# but nothing at all when mkvmerge numbers the tracks differently from
+# ffprobe, where a UID or a region could land on the wrong track.
+_REVERT_UNNUMBERED = ("mkvmerge numbers the original's tracks differently from ffprobe, "
+                      "so the revert writes none of these back: README, Reverting a "
+                      "processed file: Limitations worth knowing")
+
+# Tags every muxer rewrites, left out of check 33 as checks 26 and 30 leave
+# them out.
+_MKV_STATISTICS = frozenset({"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES",
+                             "ENCODER"})
+
+
+def _mkv_xml(path: str, what: str):
+    r = subprocess.run([MKVEXTRACT, path, what, "-"], capture_output=True, text=True,
+                       env=_MKV_ENV)
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    import xml.etree.ElementTree as ET
+    try:
+        return ET.fromstring(r.stdout)
+    except ET.ParseError:
+        return None
+
+
+def _chapter_atom(atom) -> dict:
+    names = []
+    for d in atom.findall("ChapterDisplay"):
+        legacy = d.findtext("ChapterLanguage") or "und"
+        names.append((d.findtext("ChapterString") or "", legacy,
+                      d.findtext("ChapLanguageIETF")))
+    return {"start": atom.findtext("ChapterTimeStart"),
+            "hidden": atom.findtext("ChapterFlagHidden") == "1",
+            "enabled": atom.findtext("ChapterFlagEnabled") != "0",
+            "names": names,
+            "children": [_chapter_atom(a) for a in atom.findall("ChapterAtom")]}
+
+
+def matroska_meta(path: str) -> dict | None:
+    """
+    What MKVToolNix reads that ffprobe does not: each video, audio and
+    subtitle track's BCP 47 language in mkvmerge's order (the same order and
+    numbering as ffprobe's for every Matroska file of the library), and for
+    a Matroska its chapters and its tags. chapters and tags are None for a
+    file that is not Matroska, which mkvextract cannot read. None for a file
+    mkvmerge does not read at all.
+    """
+    r = subprocess.run([MKVMERGE, "-J", path], capture_output=True, text=True, env=_MKV_ENV)
+    try:
+        j = json.loads(r.stdout)
+    except ValueError:
+        return None
+    container = j.get("container") or {}
+    if not container.get("recognized"):
+        return None
+    tracks = [{"id": t["id"], "type": t["type"],
+               "ietf": (t.get("properties") or {}).get("language_ietf"),
+               "language": (t.get("properties") or {}).get("language")}
+              for t in j.get("tracks", [])]
+    props = container.get("properties") or {}
+    meta = {"tracks": tracks, "chapters": None, "tags": None,
+            "writer": props.get("writing_application") or "",
+            # Check 36: what a revert sets back that no muxer keeps by
+            # itself. Attachments sorted, as a revert may move a cover.
+            "identity": {
+                "track UIDs": [(t.get("properties") or {}).get("uid") for t in j.get("tracks", [])],
+                "attachments": sorted(
+                    ((a.get("properties") or {}).get("uid"), a.get("file_name"), a.get("size"),
+                     a.get("content_type")) for a in j.get("attachments") or []),
+                "title": props.get("title"),
+                "segment UIDs": [props.get(k) for k in
+                                 ("segment_uid", "previous_segment_uid", "next_segment_uid")]}}
+    if container.get("type") != "Matroska":
+        return meta
+    root = _mkv_xml(path, "chapters")
+    meta["chapters"] = [] if root is None else [
+        {"default": e.findtext("EditionFlagDefault") == "1",
+         "ordered": e.findtext("EditionFlagOrdered") == "1",
+         "hidden": e.findtext("EditionFlagHidden") == "1",
+         "atoms": [_chapter_atom(a) for a in e.findall("ChapterAtom")]}
+        for e in root.findall("EditionEntry")]
+    # Only the tags FFmpeg's reading cannot carry: at a level other than
+    # 50, aimed at a chapter, an edition or an attachment, or nested. A file
+    # tag at level 50 is check 30's and a track's own is check 26's.
+    tags = []
+    root = _mkv_xml(path, "tags")
+    for tag in [] if root is None else root.findall("Tag"):
+        targets = tag.find("Targets")
+        level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
+        aims = sorted({c.tag[:-3].lower() for c in (targets if targets is not None else [])
+                       if c.tag.endswith("UID")})
+        for simple in tag.findall("Simple"):
+            name = simple.findtext("Name") or ""
+            if name in _MKV_STATISTICS or name.startswith("_STATISTICS"):
+                continue
+            nested = simple.find("Simple") is not None
+            if level != "50" or set(aims) - {"track"} or nested:
+                tags.append((level, "+".join(aims) or "file", name,
+                             simple.findtext("String"), nested))
+    meta["tags"] = sorted(tags, key=repr)
+    return meta
+
+
+def _atoms(atoms, depth=1):
+    for a in atoms:
+        yield a, depth
+        yield from _atoms(a["children"], depth + 1)
+
+
+def _chapter_shape(chapters: list[dict]) -> dict:
+    """Counts of what FFmpeg is known to drop, and the default edition's
+    top-level chapters by start, which nothing may move or rename."""
+    every = [(a, d) for e in chapters for a, d in _atoms(e["atoms"])]
+    main = next((e for e in chapters if e["default"]), chapters[0] if chapters else None)
+    return {
+        "editions": len(chapters),
+        "nested": sum(1 for _, d in every if d > 1),
+        "names": sum(len(a["names"]) for a, _ in every),
+        "languages": sum(1 for a, _ in every for _, legacy, ietf in a["names"]
+                         if (ietf or legacy) not in ("und", None)),
+        "flags": sum(1 for e in chapters if e["ordered"] or e["hidden"])
+                 + sum(1 for a, _ in every if a["hidden"] or not a["enabled"]),
+        "main": [(a["start"], [n for n, _, _ in a["names"]])
+                 for a in (main["atoms"] if main else [])],
+    }
+
+
+def chapter_losses(before: list[dict], after: list[dict] | None,
+                   tag_titles: frozenset = frozenset()) -> tuple[list[str], list[str]]:
+    """
+    (losses, findings) between two files' chapters. A loss is something of
+    a kind FFmpeg drops (an edition, a nested chapter, a name, a chapter
+    language, an edition's or a chapter's flags), or a chapter shown under
+    the TITLE of a tag aimed at a chapter (tag_titles), which FFmpeg reads
+    as the chapter's name; after None means a file that holds none of that,
+    and every such thing is a loss. A finding is anything else: a top-level
+    chapter of the default edition gone, moved, or shown under a name the
+    original never gave it.
+    """
+    shape = _chapter_shape(before)
+    if after is None:
+        now = {"editions": min(shape["editions"], 1), "nested": 0,
+               "names": len(shape["main"]), "languages": 0, "flags": 0, "main": None}
+    else:
+        now = _chapter_shape(after)
+    words = {"editions": "chapter edition(s)", "nested": "nested chapter(s)",
+             "names": "chapter name(s)", "languages": "chapter language(s)",
+             "flags": "edition or chapter flag(s)"}
+    losses = [f"{shape[k] - now[k]} {w}" for k, w in words.items() if now[k] < shape[k]]
+    findings = [f"{now[k] - shape[k]} {w} appeared" for k, w in words.items()
+                if now[k] > shape[k]]
+    if now["main"] is not None:
+        if [s for s, _ in now["main"]] != [s for s, _ in shape["main"]]:
+            findings.append(f"chapters start at {[s for s, _ in now['main']]}, "
+                            f"not {[s for s, _ in shape['main']]}")
+        else:
+            for (start, names), (_, had) in zip(now["main"], shape["main"]):
+                strange = [n for n in names if n not in had]
+                tagged = [n for n in strange if n in tag_titles]
+                if tagged:
+                    losses.append(f"the chapter at {start} renamed {tagged} from a tag")
+                    strange = [n for n in strange if n not in tag_titles]
+                if strange:
+                    findings.append(f"the chapter at {start} is named {strange}, "
+                                    f"which the original never called it")
+    if not losses and not findings and after is not None and not _same_chapters(before, after):
+        findings.append("the chapters differ in a way checks 3 and 32 do not name")
+    return losses, findings
+
+
+def _same_chapters(before, after) -> bool:
+    """Whether two files' chapters match, a name's BCP 47 language counted
+    only where the original has one: mkvmerge adds one beside every old
+    code, which says the same thing."""
+    def atom_same(a, b):
+        if (a["start"], a["hidden"], a["enabled"]) != (b["start"], b["hidden"], b["enabled"]):
+            return False
+        if len(a["names"]) != len(b["names"]) or len(a["children"]) != len(b["children"]):
+            return False
+        for (n, legacy, ietf), (m, legacy2, ietf2) in zip(a["names"], b["names"]):
+            if n != m or legacy != legacy2 or (ietf is not None and ietf != ietf2):
+                return False
+        return all(atom_same(x, y) for x, y in zip(a["children"], b["children"]))
+    if len(before) != len(after):
+        return False
+    for e, f in zip(before, after):
+        if (e["default"], e["ordered"], e["hidden"]) != (f["default"], f["ordered"], f["hidden"]):
+            return False
+        if len(e["atoms"]) != len(f["atoms"]):
+            return False
+        if not all(atom_same(x, y) for x, y in zip(e["atoms"], f["atoms"])):
+            return False
+    return True
+
+
+def regional_losses(before: list[dict], after: list[dict],
+                    skip: set[int] = frozenset()) -> tuple[list[str], list[str]]:
+    """
+    (losses, findings) between the tracks of a file and the same tracks in
+    another, paired in order within each type. A track whose BCP 47
+    language has a region or a script (en-GB, zh-Hans) must keep exactly
+    that tag. Losing the region is a loss; any other tag in its place is a
+    finding. Pairs only when both sides have as many tracks of a type, as
+    check 3 owns a missing track. A track in skip (by the original's id)
+    is paired but not compared.
+    """
+    losses, findings = [], []
+    for kind_ in ("video", "audio", "subtitles"):
+        was = [t for t in before if t["type"] == kind_]
+        now = [t for t in after if t["type"] == kind_]
+        if len(was) != len(now):
+            continue
+        for n, (t, u) in enumerate(zip(was, now)):
+            tag = t["ietf"] or ""
+            if t["id"] in skip or "-" not in tag or u["ietf"] == tag:
+                continue
+            if u["ietf"] in (None, tag.split("-")[0]):
+                losses.append(f"{kind_} {n}'s {tag}")
+            else:
+                findings.append(f"{kind_} {n} is {u['ietf']}, not {tag}")
+    return losses, findings
+
+
+def tag_losses(before: list, after: list | None) -> tuple[list[str], list[str]]:
+    """(losses, findings) for the tags matroska_meta keeps, compared as a
+    multiset: FFmpeg reorders a file's tags (file 37), and order says
+    nothing a player reads. after None is a file that holds none of them."""
+    now = Counter(map(tuple, after or []))
+    was = Counter(map(tuple, before))
+    losses = [f"tag {name} at level {level} ({aim})"
+              for level, aim, name, _, _ in sorted((was - now).elements(), key=repr)]
+    findings = [f"tag {name} at level {level} ({aim}) appeared"
+                for level, aim, name, _, _ in sorted((now - was).elements(), key=repr)]
+    return losses, findings
+
+
+_TEXT_SUBTITLE_CODECS = {"subrip", "ass", "ssa", "webvtt", "text"}
+
+
+def _utf8(path: str, index: int) -> bool | None:
+    """Whether a text subtitle stream's packets are UTF-8, read as stored
+    (mkvextract replaces bytes that are not, so it cannot tell)."""
+    r = subprocess.run([FFMPEG, "-nostdin", "-v", "error", "-i", path, "-map", f"0:{index}",
+                        "-c", "copy", "-f", "data", "-"], capture_output=True)
+    if r.returncode != 0:
+        return None
+    try:
+        r.stdout.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def expected_muxer(was: dict, info_before: dict, kept: set[int], retagged: set[int],
+                   source: str) -> tuple[bool, str]:
+    """
+    (whether mkvmerge should have written a Matroska job's output, why),
+    worked out here rather than imported (app/core/mkvtoolnix.py), so the
+    check does not take its answer from the code it is checking. mkvmerge
+    when the output keeps something FFmpeg drops (checks 31 to 33's
+    losses) and nothing measured to change under mkvmerge reaches it: a
+    WebM, tracks numbered differently from ffprobe, a kept track's old
+    language code mkvmerge reads differently, or a kept text subtitle that
+    is not UTF-8, on which it exits 1 and the job goes back to FFmpeg.
+    """
+    gains = []
+    if any(t["id"] in kept and t["id"] not in retagged and "-" in (t["ietf"] or "")
+           for t in was["tracks"]):
+        gains.append("regional languages")
+    shape = _chapter_shape(was["chapters"])
+    every = [a for e in was["chapters"] for a, _ in _atoms(e["atoms"])]
+    if shape["editions"] > 1 or shape["nested"] or shape["flags"] \
+            or any(len(a["names"]) > 1 for a in every):
+        gains.append("chapters")
+    if was["tags"]:
+        gains.append("tags at other levels")
+    if not gains:
+        return False, "FFmpeg drops nothing from it"
+    if source.lower().endswith(".webm"):
+        return False, "it is a WebM"
+    streams = [s for s in info_before["streams"]
+               if s.get("codec_type") in ("video", "audio", "subtitle")
+               and not (s.get("disposition") or {}).get("attached_pic")]
+    names = {"video": "video", "audio": "audio", "subtitles": "subtitle"}
+    if [(t["id"], names.get(t["type"])) for t in was["tracks"]] != \
+            [(s["index"], s["codec_type"]) for s in streams]:
+        return False, "mkvmerge numbers its tracks differently from ffprobe"
+    by_index = {s["index"]: s for s in streams}
+    for t in was["tracks"]:
+        if t["id"] not in kept or t["id"] in retagged:
+            continue
+        s = by_index[t["id"]]
+        if ((s.get("tags") or {}).get("language") or "und") != (t["language"] or "und"):
+            return False, f"mkvmerge reads track {t['id']}'s language code differently"
+        if s.get("codec_type") == "subtitle" and s.get("codec_name") in _TEXT_SUBTITLE_CODECS \
+                and _utf8(source, t["id"]) is False:
+            return False, f"track {t['id']} is a text subtitle that is not UTF-8"
+    return True, f"mkvmerge keeps its {', '.join(gains)} and nothing stops it"
+
+
+def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
+    """
+    Checks 30 and 37, worked out from mkvextract's tags here, not taken
+    from app/core/mkvtoolnix.py: what an MP4 made from a Matroska holds of
+    its own file-level tags in no language (TagLanguage und or none), by
+    their levels. The show is TITLE at 70; the season PART_NUMBER at 60
+    and, with a show or a season, the episode PART_NUMBER at 50, each a
+    number, the episode also the track number (none with a season and no
+    episode); the date DATE_RELEASED at 50; and the title TITLE at 50 when
+    it names its level (EPISODE) and the file has no title of its own.
+    Returns (MP4 key: value, None for none), and for each source tag held
+    under another key, (its name as ffprobe shows it on the source,
+    lower-cased, its value): (that key, the value there). Each moved key
+    also comes as (level, name, value), for check 33.
+    """
+    root = _mkv_xml(path, "tags")
+    own = []
+    for tag in [] if root is None else root.findall("Tag"):
+        targets = tag.find("Targets")
+        if targets is not None and any(c.tag.endswith("UID") for c in targets):
+            continue
+        level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
+        kind = (targets.findtext("TargetType") if targets is not None else None) or None
+        for simple in tag.findall("Simple"):
+            value = simple.findtext("String") or ""
+            if (simple.find("Simple") is not None or not value.strip()
+                    or (simple.findtext("TagLanguage") or "und") != "und"):
+                continue
+            own.append((level, kind, simple.findtext("Name") or "", value))
+
+    def first(level, name, digits=False):
+        found = next((o for o in own if o[0] == level and o[2] == name), None)
+        return None if found is None or (digits and not found[3].strip().isdigit()) else found
+
+    def shown(o):
+        return (f"{o[1]}/{o[2]}" if o[1] else ("track" if o[2] == "PART_NUMBER" else o[2])).lower()
+
+    show, season = first("70", "TITLE"), first("60", "PART_NUMBER", True)
+    episode, title = first("50", "PART_NUMBER", True), first("50", "TITLE")
+    series = show is not None or season is not None
+    pairs = [(show, "show"), (season, "season_number"), (first("50", "DATE_RELEASED"), "date")]
+    if title is not None and title[1] and not own_title:
+        pairs.append((title, "title"))
+    if series:
+        pairs += [(episode, "episode_sort"), (episode, "track")]
+    expected, moved = {}, {}
+    for o, key in pairs:
+        if o is None:
+            continue
+        value = str(int(o[3])) if key in ("season_number", "episode_sort", "track") else o[3]
+        expected[key] = value
+        moved.setdefault((shown(o), o[3]), (key, value))
+        moved.setdefault((o[0], o[2], o[3]), (key, value))
+    if series and episode is None:
+        expected["track"] = None
+    return expected, moved
+
+
+def chapter_name_problems(was_chapters: list[dict], chapters: list[dict],
+                          preferred: list[str], canonical) -> list[str]:
+    """
+    Check 38, worked out here: each chapter FFmpeg wrote (chapters,
+    ffprobe's) whose chapter in the original's default edition, found by
+    its start, has names in several languages, carries the first name in
+    the first of the preferred languages it has, or its first name. A name
+    with no language counts as English, as Matroska reads it.
+    """
+    main = next((e for e in was_chapters if e["default"]), was_chapters[0] if was_chapters else None)
+
+    def seconds(hms):
+        h, m, sec = (hms or "0:0:0").split(":")
+        return int(h) * 3600 + int(m) * 60 + float(sec)
+
+    atoms = [(seconds(a["start"]), a["names"]) for a in (main["atoms"] if main else [])]
+    problems = []
+    for n, chapter in enumerate(chapters):
+        start = float(chapter.get("start_time") or 0)
+        names = next((ns for at, ns in atoms if abs(at - start) < 0.001), [])
+        if len(names) < 2:
+            continue
+
+        def language(legacy, ietf):
+            return canonical((ietf or "").split("-")[0] or
+                             (legacy if legacy not in (None, "und") else "") or "eng")
+        want = next((name for lang in preferred for name, legacy, ietf in names
+                     if language(legacy, ietf) == lang), names[0][0])
+        got = (chapter.get("tags") or {}).get("title")
+        if got != want:
+            problems.append(f"chapter {n} is named {got!r}, not {want!r}, the name in "
+                            f"the first language kept of {[nm for nm, _, _ in names]}")
+    return problems
+
+
+def regional_keep_problems(was: dict, info_before: dict, by_stream: dict, cfg: dict,
+                           canonical, answers: dict) -> list[str]:
+    """
+    Check 35, for subtitles: with a regional entry in Keep Subtitle
+    Languages (es-419), a subtitle whose BCP 47 language is that entry, or a
+    narrower tag under it, is kept (or extracted), and one of the same
+    language whose region matches no entry is dropped, unless its language
+    is in the list plainly. A subtitle whose file records no BCP 47
+    language for it (none, or und) is kept when an entry is in its
+    language, as the file does not say where it is from. Worked out here,
+    not taken from the app. Forced, answered and retagged tracks, and ones
+    of no language, are left out: other rules keep those.
+    """
+    entries = cfg.get("keep_subtitle_languages") or []
+    regions = [e.lower() for e in entries if "-" in e]
+    if not regions:
+        return []
+    plain = {canonical(e) for e in entries if "-" not in e}
+    # Stream indexes with an answer of any kind (subtitle, language).
+    answered = {int(si) for record in answers.values() if isinstance(record, dict)
+                for si in record if str(si).isdigit()}
+    streams = {s["index"]: s for s in info_before["streams"]}
+    problems = []
+    for t in was["tracks"]:
+        tag = (t["ietf"] or "").lower()
+        s = streams.get(t["id"], {})
+        if t["type"] != "subtitles":
+            continue
+        action = by_stream.get(t["id"])
+        # Forced by flag or by title, as the probe reads either.
+        forced = ((s.get("disposition") or {}).get("forced")
+                  or "forced" in ((s.get("tags") or {}).get("title") or "").lower())
+        if (forced or t["id"] in answered
+                or (action is not None and action.target_language)):
+            continue
+        # Read as the probe reads it: these spellings are und.
+        raw = ((s.get("tags") or {}).get("language") or "").strip().lower()
+        language = "und" if raw in ("", "none", "null", "undefined") else canonical(raw)
+        if language == "und":
+            continue
+        kept = action is None or action.action_type != "drop_track"
+        if tag and tag != "und":
+            matched = any(tag == r or tag.startswith(r + "-") for r in regions)
+        else:
+            matched = language in {canonical(r.split("-")[0]) for r in regions}
+        if matched and not kept:
+            problems.append(f"subtitle {t['id']} ({t['ietf'] or language}) dropped, though "
+                            f"Keep Subtitle Languages holds {entries}")
+        elif not matched and language not in plain and kept:
+            problems.append(f"subtitle {t['id']} ({t['ietf'] or language}) kept, though "
+                            f"Keep Subtitle Languages holds {entries}")
+    return problems
+
+
+def numbered_alike(was: dict, info: dict) -> bool:
+    """Whether mkvmerge numbers a Matroska file's tracks (was, from
+    matroska_meta) as ffprobe numbers its streams (info), cover art and
+    attachments aside."""
+    names = {"video": "video", "audio": "audio", "subtitles": "subtitle"}
+    streams = [(s["index"], s.get("codec_type")) for s in info["streams"]
+               if s.get("codec_type") in ("video", "audio", "subtitle")
+               and not (s.get("disposition") or {}).get("attached_pic")]
+    return [(t["id"], names.get(t["type"])) for t in was["tracks"]] == streams
+
+
+def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: dict,
+                     why: str | None, kept: set[int] | None, where: str,
+                     retagged: set[int] = frozenset()) -> None:
+    """Checks 31 to 33 between a Matroska original (was) and a file made
+    from it (now): each kind of loss FFmpeg is known for is listed with
+    why, anything else is a finding (every loss, with why None). kept is
+    the original's tracks the
+    file should still hold, by id (None for all of them), and retagged those
+    of them the plan gives another language."""
+    tracks = [t for t in was["tracks"] if kept is None or t["id"] in kept]
+    for check, (losses, findings) in (
+            (31, regional_losses(tracks, now["tracks"], retagged)),
+            (32, chapter_losses(was["chapters"], now["chapters"], frozenset(
+                value for _, aim, name, value, _ in was["tags"]
+                if name == "TITLE" and "chapter" in aim.split("+")))),
+            (33, tag_losses(was["tags"], now["tags"]))):
+        if losses and why is None:
+            find(check, source, f"lost {', '.join(losses)} {where}")
+        elif losses:
+            known.append({"file": rel_source, "lost": ", ".join(losses), "why": why})
+        for f in findings:
+            find(check, source, f"{f} {where}")
 
 
 def is_mp4(info: dict) -> bool:
@@ -829,6 +1449,18 @@ def run_child(spec_path: str) -> None:
             same = given.is_file() and sha(given) == before.get(path)
             original_starts[path] = stream_starts(str(given)) if same else None
         return original_starts[path]
+
+    # For checks 31 to 33: what MKVToolNix reads of each Matroska original,
+    # taken the same way. None for an original that is not Matroska.
+    original_meta: dict[str, dict | None] = {}
+
+    def meta_before(path: str) -> dict | None:
+        if path not in original_meta:
+            given = Path(spec["library"]) / path
+            same = given.is_file() and sha(given) == before.get(path)
+            meta = matroska_meta(str(given)) if same else None
+            original_meta[path] = meta if meta and meta["chapters"] is not None else None
+        return original_meta[path]
 
     S.init_db()
     timings = {}
@@ -968,7 +1600,8 @@ def run_child(spec_path: str) -> None:
                              probes_before.get(rel(source)), before, after,
                              cfg, canonical, allowed_changes, entry, several,
                              hashes_before.get(rel(source)),
-                             Path(spec["library"]) / rel(source), starts_before)
+                             Path(spec["library"]) / rel(source), starts_before,
+                             meta_before)
             if not several:
                 _check_answers_carried_out(find, source, actions, entry.get("answered"),
                                            canonical, probes_before.get(rel(source)))
@@ -1018,7 +1651,7 @@ def run_child(spec_path: str) -> None:
     reverts = _revert_round_trips(
         find, known, lib, scratch, cfg, files, before, probes_before,
         faststart_before, rel, collect, hashes_before, Path(spec["library"]),
-        starts_before,
+        starts_before, meta_before,
     )
 
     result = {
@@ -1528,13 +2161,29 @@ def _is_matroska_cover(sig: tuple) -> bool:
     return sig[0] == "video" and sig[4] is not None and "attached_pic" in sig[6]
 
 
-def _without_attached_pic(sig: tuple) -> tuple:
-    return sig[:6] + (tuple(f for f in sig[6] if f != "attached_pic"),) + sig[7:]
+def cover_moved_after_attachments(want: list[tuple], got: list[tuple]) -> bool:
+    """
+    Whether the only difference between two files' stream signatures is
+    that each Matroska cover comes after every other attachment: how a
+    revert gives covers back (app/core/ffmpeg.py, restore_layout), attached
+    again after the attachments it maps. Worked out from the signatures,
+    not from that code. A cover back as a video track keeps no
+    attached_pic, so it is not this.
+    """
+    def attachment(sig):
+        return sig[0] == "attachment" or _is_matroska_cover(sig)
+    if sorted(want, key=repr) != sorted(got, key=repr):
+        return False
+    if [w for w in want if not attachment(w)] != [g for g in got if not attachment(g)]:
+        return False
+    moved = ([w for w in want if w[0] == "attachment"]
+             + [w for w in want if _is_matroska_cover(w)])
+    return [g for g in got if attachment(g)] == moved
 
 
 def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                         probes_before, faststart_before, rel, collect,
-                        hashes_before, pristine, starts_before) -> int:
+                        hashes_before, pristine, starts_before, meta_before) -> int:
     """
     Phase 2: restore every revert point through the app's own
     restore_revert_point, then check the round trip (checks 9 to 15, and
@@ -1556,24 +2205,31 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                   for p in db.query(RevertPoint).order_by(RevertPoint.id)]
     with_point = {file_id for _, file_id, _ in points}
 
-    # 9. A point exactly when one should be.
+    # 9. A point exactly when one should be: when a held track was lost, or
+    # the job changed something a revert puts back (restorable_changes).
     for e in files:
         processed = bool(e["jobs"]) and e["jobs"][-1] == "success"
         has = e["id"] in with_point
+        wanted = bool(e.get("lost_tracks") or e.get("lost_attachments") or e.get("restorable"))
         if not enabled:
             if has:
                 find(9, e["file"], "a revert point was recorded with revert off")
-        elif processed and "lost_tracks" in e and e["lost_tracks"] != has:
-            why = _point_unavailable(collect, e["source"]) if e["lost_tracks"] else None
+        elif processed and "lost_tracks" in e and wanted != has:
+            why = _point_unavailable(collect, e["source"]) if wanted else None
             if why:
                 known.append({"file": e["file"], "lost": "no revert point",
                               "why": f"capture reported it unavailable ({why}); "
                                      "app/core/revert_capture.py, Two kinds of "
                                      "\"no revert point\""})
             else:
-                find(9, e["file"], "a track was lost but no revert point was recorded"
-                     if e["lost_tracks"] else
-                     "a revert point was recorded though no track was lost")
+                find(9, e["file"],
+                     "a track was lost but no revert point was recorded" if e["lost_tracks"] else
+                     "an attachment was lost but no revert point was recorded"
+                     if e.get("lost_attachments") else
+                     f"{', '.join(e['restorable'])} changed but no revert point was recorded"
+                     if wanted else
+                     "a revert point was recorded though no track was lost and nothing a "
+                     "revert puts back changed")
         elif has and not processed:
             find(9, e["file"], f"a revert point for a file whose job ended {e['jobs'][-1:]}")
     if not points:
@@ -1614,7 +2270,8 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             left = db.query(RevertPoint).filter(RevertPoint.file_id == file_id).count()
         if left:
             find(15, source, f"{left} revert point(s) still recorded after the revert")
-        if os.path.exists(sidecar):
+        # A point that stores no tracks has no sidecar to leave behind.
+        if sidecar is not None and os.path.exists(sidecar):
             find(15, source, "the sidecar is still in the recycle folder")
         # An AC3 forged after processing is not part of the original, so the
         # revert takes it away and settles its job (forge.settle_forge_jobs).
@@ -1666,12 +2323,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             if repackaged:
                 e.setdefault("repackaged", {})["revert"] = repackaged
         if want != got:
-            # A Matroska cover comes back as a video track, which can also
-            # move it ahead of the attachments that followed it.
-            covers_only = sorted((_without_attached_pic(w) if _is_matroska_cover(w) else w
-                                  for w in want), key=repr) == sorted(got, key=repr)
-            if covers_only:
-                known.append({"file": rel(source), "lost": "cover comes back as video",
+            # A Matroska cover is attached again after the file's other
+            # attachments, so one that came before a font comes back after
+            # it. Back as a video track, it is a finding.
+            if cover_moved_after_attachments(want, got):
+                known.append({"file": rel(source),
+                              "lost": "cover comes back after the other attachments",
                               "why": "README, Reverting a processed file: "
                                      "Limitations worth knowing"})
             else:
@@ -1736,6 +2393,28 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         if unexplained:
             find(29, source, moved_finding(ref, unexplained, "after the revert",
                                            "in the original"))
+        # 31 to 33. And what only MKVToolNix reads of a Matroska original.
+        was = meta_before(rel(source))
+        if was is not None:
+            now = matroska_meta(restored)
+            if now is None:
+                find(31, source, "mkvmerge cannot read the restored file")
+            else:
+                # All written back (revert_restore), so any loss is a
+                # finding, unless the tracks are numbered unalike.
+                why = None if numbered_alike(was, original) else _REVERT_UNNUMBERED
+                _matroska_checks(find, known, rel(source), source, was, now,
+                                 why, None, "after the revert")
+                # 36. And the UIDs and the segment's title, as they were.
+                for name, was_value in (was.get("identity") or {}).items():
+                    now_value = (now.get("identity") or {}).get(name)
+                    if now_value == was_value:
+                        continue
+                    if why:
+                        known.append({"file": rel(source), "lost": name, "why": why})
+                    else:
+                        find(36, source, f"{name} after the revert are {now_value}, "
+                                         f"were {was_value}")
 
     for rec in collect.records[first_record:]:
         if rec["exception"]:
@@ -1808,7 +2487,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                 find(14, e["source"], "the restored file was queued before the rescan")
                 continue
             now, first = _scan_outcome(db, e["id"]), e["first_scan"]
-            if now["item"] is None:
+            # Not queued again only where the first scan queued it: a file
+            # whose job came from an answer alone was not, and the revert
+            # forgot the answer (revert_restore._apply), so the rescan asks
+            # again as that scan did. Such files had no revert point until a
+            # job that removes no track could make one.
+            if now["item"] is None and first["item"] is not None:
                 find(14, e["source"], "a rescan did not queue the restored file again")
                 continue
             for what in now:
@@ -1859,7 +2543,8 @@ _MEDIA_SUFFIXES = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".m2ts",
 
 def _check_processed(find, known, lib, source, output, actions, info_before,
                      before, after, cfg, canonical, allowed_changes, entry, several=False,
-                     source_holds=None, kept_copy=None, starts_before=None):
+                     source_holds=None, kept_copy=None, starts_before=None,
+                     meta_before=None):
     out_dir = Path(output).parent
     stem = Path(output).stem
     prefix = f"{out_dir.relative_to(lib).as_posix()}/{stem}." if out_dir != lib else f"{stem}."
@@ -1896,13 +2581,18 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     if info_before is None:
         return
 
-    # For check 9: did the job lose a stream a revert point can hold? An
-    # attachment cannot be held on its own, and a data stream is an MP4's
-    # chapter track, which the muxer writes afresh.
+    # For check 9: did the job lose a stream a revert point holds? A track,
+    # or an attachment, which a point holds behind a placeholder track when
+    # it is all that was lost. A data stream is an MP4's chapter track,
+    # which the muxer writes afresh.
     held = ("video", "cover", "audio", "text-sub", "image-sub")
     was = Counter(kind(s) for s in info_before["streams"])
     now = Counter(kind(s) for s in info_after["streams"])
     entry["lost_tracks"] = any(was[k] > now[k] for k in held)
+    entry["lost_attachments"] = was["attachment"] > now["attachment"]
+    # And did it change something a revert puts back, losing nothing?
+    entry["restorable"] = ([] if entry["lost_tracks"] or entry["lost_attachments"]
+                           else restorable_changes(info_before, info_after))
 
     # 28. Dolby Vision is converted to MP4 only when the user said so,
     # after any number of jobs.
@@ -2009,7 +2699,13 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     # says it was made, which a job writes back, and which an MP4 holds in
     # whole seconds.
     to_mp4 = is_mp4(info_after) and not is_mp4(info_before)
-    lost = lost_own_tags(info_before, info_after, whole_seconds=is_mp4(info_after))
+    rel_source = Path(source).relative_to(lib).as_posix()
+    was_meta = meta_before(rel_source) if meta_before else None
+    expected_tags, moved = ({}, {})
+    if to_mp4 and was_meta is not None and kept_copy is not None:
+        expected_tags, moved = mp4_tag_expectations(
+            str(kept_copy), (was_meta.get("identity") or {}).get("title"))
+    lost = lost_own_tags(info_before, info_after, whole_seconds=is_mp4(info_after), moved=moved)
     allowed = set()
     if to_mp4 and cfg.get("mp4_lost_tag_handling") == "drop_tags":
         allowed = {t.lower() for t in entry.get("mp4_lost_tags") or []} - {"creation_time"}
@@ -2021,6 +2717,68 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     if unexplained:
         find(30, source, f"lost or changed its own tag(s) {', '.join(unexplained)} "
                          f"in {Path(output).name}")
+
+    # 37. An MP4 made from a Matroska holds its show, season, episode,
+    # release date and title under the MP4's own names, the episode as the
+    # track number too, never the season.
+    held = {k.lower(): v for k, v in own_tags(info_after).items()}
+    for key, value in expected_tags.items():
+        if held.get(key) != value:
+            find(37, source, f"{Path(output).name} holds {key}={held.get(key)!r}, "
+                             f"not {value!r}, as the original's tags call for")
+
+    # 38. A chapter named in several languages, written by FFmpeg, carries
+    # the name in the first language the user keeps.
+    if was_meta is not None and was_meta.get("chapters"):
+        out_meta = None if is_mp4(info_after) else matroska_meta(output)
+        if out_meta is None or not out_meta["writer"].startswith("mkvmerge"):
+            preferred = []
+            for code in ((cfg.get("keep_audio_languages") or ["eng"])
+                         + (cfg.get("keep_subtitle_languages") or ["eng"])):
+                lang = canonical(code.split("-")[0])
+                if lang not in preferred and lang != "und":
+                    preferred.append(lang)
+            for problem in chapter_name_problems(was_meta["chapters"],
+                                                 info_after.get("chapters") or [],
+                                                 preferred, canonical):
+                find(38, source, f"{Path(output).name}: {problem}")
+
+    # 31 to 33. What only MKVToolNix reads of a Matroska original: each kept
+    # track's regional language, the chapters, and tags at other levels.
+    was = was_meta
+    if was is not None:
+        now = matroska_meta(output)
+        if now is None:
+            find(31, source, f"mkvmerge cannot read {Path(output).name}")
+        else:
+            kept = {s["index"] for k, s in expected
+                    if k in ("video", "audio", "text-sub", "image-sub")}
+            # A track the plan gives a language is check 4's: its tag is
+            # meant to change.
+            retagged = {a.stream_index for a in actions if getattr(a, "target_language", None)}
+            matroska_out = now["chapters"] is not None
+            by_mkvmerge = matroska_out and now["writer"].startswith("mkvmerge")
+            # What mkvmerge writes, it keeps: a loss there is a finding.
+            why = None if by_mkvmerge else (_FFMPEG_MATROSKA if matroska_out else _MP4_HOLDS_NONE)
+            # A tag an MP4 holds under its own name, which check 37 checks,
+            # is no loss.
+            if moved:
+                was = {**was, "tags": [t for t in was["tags"] if not (
+                    t[1] == "file" and not t[4] and (t[0], t[2], t[3]) in moved)]}
+            _matroska_checks(find, known, Path(source).relative_to(lib).as_posix(), source,
+                             was, now, why, kept, f"in {Path(output).name}", retagged)
+            # 34. The tool that wrote a Matroska output is the one it should
+            # have been.
+            if matroska_out:
+                want, because = expected_muxer(was, info_before, kept, retagged,
+                                               str(kept_copy or source))
+                if by_mkvmerge != want:
+                    find(34, source, f"{Path(output).name} was written by "
+                                     f"{'mkvmerge' if by_mkvmerge else 'FFmpeg'}, though {because}")
+            # 35. A regional keep entry keeps its region and drops the rest.
+            for problem in regional_keep_problems(
+                    was, info_before, by_stream, cfg, canonical, entry.get("answered") or {}):
+                find(35, source, problem)
 
     # 5. Sidecars.
     extracts = sum(1 for a in actions if a.action_type == "extract_subtitle")
@@ -2060,8 +2818,8 @@ def _check_kept_content(find, lib, source, output, expected, info_before,
     in the pipeline re-encodes.
 
     Subtitles, covers and attachments must match as stored: the pipeline
-    never converts a subtitle it keeps (a text subtitle MP4 cannot hold
-    keeps the file as MKV; decision.MP4_INCOMPATIBLE_SUBS).
+    never converts a subtitle it keeps (a kept subtitle holds a file out of
+    MP4; decision.py, at subs_block_mp4).
     """
     name = Path(output).name
     holds = stream_hashes(output, info_after)

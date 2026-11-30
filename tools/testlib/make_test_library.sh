@@ -3,8 +3,8 @@
 #  make_test_library.sh: build a small media library of unusual containers,
 #  codecs and tracks for explore.py to run through Remuxarr.
 #
-#  38 media files plus a folder layout of copies for the extras / exclude /
-#  existing-sidecar / name-collision rules (54 files, about 30 MB, at the
+#  40 media files plus a folder layout of copies for the extras / exclude /
+#  existing-sidecar / name-collision rules (56 files, about 30 MB, at the
 #  default 6 s length).
 #  Every file shows its own name on screen and every track says what it is
 #  ("ENG SDH", "GER 550 Hz"), so you can watch or listen to an output and
@@ -26,12 +26,14 @@
 #    --duration N       seconds per file (default 6, minimum 4).
 #    --force            delete OUTPUT_DIR first if it exists.
 #
-#  Environment: FFMPEG, FFPROBE, PYTHON override the binaries used.
+#  Environment: FFMPEG, FFPROBE, PYTHON, MKVMERGE override the binaries used.
 #
 #  Needs: FFmpeg with libx264, libx265, libvpx-vp9, libopus, libmp3lame,
 #  libxvid, and the dovi_rpu bitstream filter (the BtbN 8.1 build the
-#  Dockerfile pins has all of them), and Python 3 (stdlib only) for the two
-#  helpers next to this script.
+#  Dockerfile pins has all of them), Python 3 (stdlib only) for the two
+#  helpers next to this script, and MKVToolNix's mkvmerge for files 39 and 40,
+#  which hold what FFmpeg cannot write: regional languages, chapter editions
+#  and tag levels.
 #
 #  The comment on each file below says what it is built to exercise. What
 #  Remuxarr does with it depends on the settings, which is why explore.py
@@ -42,6 +44,7 @@ set -euo pipefail
 FFMPEG="${FFMPEG:-ffmpeg}"
 FFPROBE="${FFPROBE:-ffprobe}"
 PYTHON="${PYTHON:-python3}"
+MKVMERGE="${MKVMERGE:-mkvmerge}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 FONT=""; PGS_IN=""; VOBSUB_IN=""; DUR=6; FORCE=0; OUT=""
@@ -68,6 +71,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
+command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); files 39 and 40 need MKVToolNix"
 for helper in make_pgs.py corrupt_aac.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
@@ -551,7 +555,124 @@ f38() {  # MP4 with a tag of its own kept as a QuickTime key, which an MP4 rewri
     "$OUT/38 - tagged mp4.mp4"
 }
 
-for n in $(seq -w 1 38); do
+# Files 39 and 40 hold what only mkvmerge writes, so FFmpeg makes their
+# streams and mkvmerge puts them together. --no-date: mkvmerge would
+# otherwise stamp each build with the time it ran.
+f39() {  # Matroska whose languages carry a region (BCP 47): en-GB and en-US subtitles share the old code eng, and es-419 and es-ES share spa, so only the regional tag tells each pair apart, as in a real web release. Checks 31: a kept track keeps its region. German (de-AT) audio and the Spanish subtitles to drop.
+  local a=(); add a video_in "39 regional languages"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac "$A/f39.mkv"
+  srt "$A/f39_engb.srt" "EN-GB"; srt "$A/f39_enus.srt" "EN-US"; srt "$A/f39_frca.srt" "FR-CA"
+  srt "$A/f39_es419.srt" "ES-419"; srt "$A/f39_eses.srt" "ES-ES"
+  "$MKVMERGE" -q --no-date -o "$OUT/39 - regional languages.mkv" \
+    --language 1:en-GB --language 2:de-AT --default-track-flag 2:0 "$A/f39.mkv" \
+    --language 0:en-GB --default-track-flag 0:0 "$A/f39_engb.srt" \
+    --language 0:en-US --default-track-flag 0:0 "$A/f39_enus.srt" \
+    --language 0:fr-CA --default-track-flag 0:0 "$A/f39_frca.srt" \
+    --language 0:es-419 --default-track-flag 0:0 "$A/f39_es419.srt" \
+    --language 0:es-ES --default-track-flag 0:0 "$A/f39_eses.srt"
+}
+
+f40() {  # Matroska with two chapter editions, a nested chapter, a chapter named in English and in French, and tags at the collection (70) and film (50) levels plus one aimed at a chapter. FFmpeg writes back one edition, no nesting, one name per chapter and no chapter language. Checks 32 and 33. German audio to drop.
+  local a=(); add a video_in "40 chapters and tag levels"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac "$A/f40.mkv"
+  hms() { printf '%02d:%02d:%02d.000' $(( $1 / 3600 )) $(( $1 % 3600 / 60 )) $(( $1 % 60 )); }
+  local mid end; mid="$(hms $(( DUR / 2 )))"; end="$(hms "$DUR")"
+  cat > "$A/f40_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionFlagDefault>1</EditionFlagDefault>
+  <ChapterAtom><ChapterUID>401</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${mid}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay>
+   <ChapterDisplay><ChapterString>Partie un</ChapterString><ChapLanguageIETF>fr</ChapLanguageIETF></ChapterDisplay>
+   <ChapterAtom><ChapterUID>402</ChapterUID><ChapterTimeStart>00:00:01.000</ChapterTimeStart><ChapterTimeEnd>00:00:02.000</ChapterTimeEnd>
+    <ChapterDisplay><ChapterString>Nested</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+  </ChapterAtom>
+  <ChapterAtom><ChapterUID>403</ChapterUID><ChapterTimeStart>${mid}</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry>
+  <ChapterAtom><ChapterUID>404</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Director's cut</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  cat > "$A/f40_tags.xml" <<'XML'
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>70</TargetTypeValue></Targets><Simple><Name>TITLE</Name><String>The Collection</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets><Simple><Name>TITLE</Name><String>The Film</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>30</TargetTypeValue><ChapterUID>403</ChapterUID></Targets><Simple><Name>TITLE</Name><String>The Second Part</String></Simple></Tag>
+</Tags>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/40 - chapter editions and tag levels.mkv" \
+    --chapters "$A/f40_chapters.xml" --global-tags "$A/f40_tags.xml" \
+    --language 1:en --language 2:de --default-track-flag 2:0 "$A/f40.mkv"
+}
+
+f41() {  # Matroska whose cover art comes before a font. A revert attaches the cover again after the font (ffmpeg.restore_layout): check 11 lists the move, and a cover back as a video track is a finding. French audio to drop, for a revert point.
+  local a=(); add a video_in "41 cover before a font"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -disposition:a:1 0 \
+    -attach "$A/cover.jpg" -metadata:s:t:0 mimetype=image/jpeg -metadata:s:t:0 filename=cover.jpg \
+    -attach "$FONT" -metadata:s:t:1 mimetype=application/x-truetype-font -metadata:s:t:1 filename="Cover.$FONT_EXT" \
+    "${MKV[@]}" "$OUT/41 - cover before a font.mkv"
+}
+
+f42() {  # Matroska series episode: en-GB main and en-GB commentary audio, Japanese to drop, an en-GB subtitle, show, season, episode, title and release date in tags that name their levels, and chapters named in English and French. Profile r02 converts it to MP4, which holds no region: a rescan must keep both English tracks (check 7). Checks 37 and 38: the MP4's show, season, episode, track number, date and title, and each chapter's name in the language kept.
+  local a=(); add a video_in "42 series episode"; add a tone_in 440; add a tone_in 550; add a tone_in 660
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 -map 3 "${H264[@]}" -c:a aac "$A/f42.mkv"
+  srt "$A/f42_engb.srt" "EN-GB"
+  local mid; mid="$(printf '%02d:%02d:%02d.000' $(( DUR / 2 / 3600 )) $(( DUR / 2 % 3600 / 60 )) $(( DUR / 2 % 60 )))"
+  cat > "$A/f42_tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>70</TargetTypeValue><TargetType>COLLECTION</TargetType></Targets><Simple><Name>TITLE</Name><String>The Show</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>60</TargetTypeValue><TargetType>SEASON</TargetType></Targets><Simple><Name>PART_NUMBER</Name><String>2</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue><TargetType>EPISODE</TargetType></Targets>
+  <Simple><Name>TITLE</Name><String>The Episode</String></Simple>
+  <Simple><Name>PART_NUMBER</Name><String>5</String></Simple>
+  <Simple><Name>DATE_RELEASED</Name><String>2024-10-24</String></Simple></Tag>
+</Tags>
+XML
+  cat > "$A/f42_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters><EditionEntry>
+ <ChapterAtom><ChapterUID>421</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+  <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay>
+  <ChapterDisplay><ChapterString>Partie un</ChapterString><ChapLanguageIETF>fr</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ <ChapterAtom><ChapterUID>422</ChapterUID><ChapterTimeStart>${mid}</ChapterTimeStart>
+  <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+</EditionEntry></Chapters>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/42 - series episode.mkv" --title "" \
+    --global-tags "$A/f42_tags.xml" --chapters "$A/f42_chapters.xml" \
+    --language 1:en-GB --track-name 1:Main \
+    --language 2:en-GB --track-name 2:Commentary --commentary-flag 2:1 --default-track-flag 2:0 \
+    --language 3:ja --default-track-flag 3:0 "$A/f42.mkv" \
+    --language 0:en-GB --default-track-flag 0:0 "$A/f42_engb.srt"
+}
+
+f43() {  # Matroska that converts to MP4 with nothing dropped: one en-GB AAC track, file 40's two chapter editions, nested chapter, chapter named in two languages and tags at three levels, and a title. The MP4 holds every track and none of the rest, so the job removes no track and still gets a revert point, one that stores no tracks (revert_capture.restorable_changes). Check 9, and the revert gives every one of them back.
+  local a=(); add a video_in "43 converts dropping nothing"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac "$A/f43.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/43 - converts dropping nothing.mkv" --title "A Film" \
+    --chapters "$A/f40_chapters.xml" --global-tags "$A/f40_tags.xml" \
+    --language 1:en-GB "$A/f43.mkv"
+}
+
+f44() {  # Matroska with a font and no subtitle, which converts to MP4: the MP4 cannot hold the font, and the job removes no track, so the font alone is stored, behind a placeholder track (ffmpeg.sidecar_placeholder). Check 9, and the revert gives the font back as it was (check 11).
+  local a=(); add a video_in "44 fonts only"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac -metadata:s:a:0 language=eng \
+    -attach "$FONT" -metadata:s:t:0 mimetype=application/x-truetype-font -metadata:s:t:0 filename="Only.$FONT_EXT" \
+    "${MKV[@]}" "$OUT/44 - fonts only.mkv"
+}
+f45() {  # Flash video with onTextData captions, which FFmpeg reads as a "text" subtitle with no language: kept whatever the settings, and an MP4 cannot take it, so the file stays FLV. It used to be planned as an MP4, and the job failed at FFmpeg's header write.
+  local a=(); add a video_in "45 flash captions"; add a tone_in 440
+  a+=(-i "$A/eng.srt")
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -c:s text -f flv "$OUT/45 - flash with captions.flv"
+}
+
+for n in $(seq -w 1 45); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace as dc_replace
 from pathlib import Path
 from typing import Literal
 
-from app.core.langcodes import canonical, two_letter
+from app.core.langcodes import canonical, regional, two_letter
 from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
 
 logger = logging.getLogger(__name__)
@@ -32,36 +32,10 @@ MP4_COMPATIBLE_VIDEO = frozenset({
 MP4_COMPATIBLE_AUDIO = frozenset({
     "aac", "ac3", "eac3", "mp3", "alac", "opus",
 })
-# Subtitle codecs that CANNOT go into MP4 (image-based or advanced text).
-# If any KEPT subtitle track has one of these codecs, MP4 conversion is
-# blocked entirely — the file stays in its current container.
 # Subtitle codecs that carry styling, positioning and font references. The
 # only ones an embedded font can serve: SRT and friends cannot reference a
 # font, so a file whose fonts serve nothing needs no decision about them.
 STYLED_SUBS = frozenset({"ass", "ssa"})
-
-MP4_INCOMPATIBLE_SUBS = frozenset({
-    "hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub",
-    "ass", "ssa", "dvb_subtitle", "vobsub",
-    # Text codecs FFmpeg cannot STREAM-COPY into MP4 either — confirmed
-    # empirically with a real subrip-in-MKV source: `-c:s copy -f mp4`
-    # fails at header-write with "Could not find tag for codec subrip in
-    # stream #1, codec not currently supported in container" (exit 234,
-    # zero-byte output). MP4's only native text subtitle format is
-    # mov_text; SubRip/WebVTT must be transcoded to it, and this
-    # pipeline deliberately only ever copies subtitles (see the kept_subs
-    # block in ffmpeg.build_ffmpeg_command). Without these entries, a
-    # container conversion keeping a text subtitle — only reachable when
-    # extract_text_subtitles_to_srt is disabled, since extraction
-    # otherwise removes text subs from kept_subs before this check —
-    # produced a guaranteed-failing FFmpeg command. With them, such
-    # files simply stay in their current container, exactly like files
-    # with kept image subtitles always have. mov_text itself is
-    # deliberately NOT listed: it's MP4's native format and copies fine.
-    # If conversion-with-text-subs is ever wanted, the upgrade path is
-    # transcoding to mov_text during conversion, not removing these.
-    "subrip", "srt", "webvtt",
-})
 
 # Image-based (bitmap) subtitle codecs. These can never be converted to a
 # text-based external SubRip (.srt) file — there's no text to extract.
@@ -69,21 +43,6 @@ IMAGE_BASED_SUBS = frozenset({
     "hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub",
     "dvb_subtitle", "vobsub",
 })
-
-# INVARIANT: IMAGE_BASED_SUBS must be a SUBSET of MP4_INCOMPATIBLE_SUBS.
-# A bitmap subtitle cannot be stream-copied into MP4 under any circumstances,
-# so anything the codebase calls image-based must also be something it refuses
-# to carry into MP4. The two lists disagreed about "vobsub": it was image-based
-# but not MP4-incompatible, so a kept vobsub track passed the subs_block_mp4
-# check and the conversion proceeded to `-c:s copy -f mp4`, which FFmpeg
-# rejects at header write — the job failed outright, which is exactly what the
-# subrip/webvtt entries above were added to prevent. Reachable via
-# image_subtitle_handling="always_keep" or a "Keep" choice in manual review.
-# (ffprobe usually reports VobSub as "dvd_subtitle", which was in both sets,
-# which is why this never surfaced in practice — but the codebase asserted
-# "vobsub" was possible in one place and not the other.)
-# tests/test_decision.py pins the subset relationship so the two cannot drift
-# apart again.
 
 # Text-based subtitle codecs that FFmpeg can losslessly convert to an
 # external SubRip (.srt) file via the "srt" subtitle encoder. mov_text
@@ -189,6 +148,11 @@ class ProcessingDecision:
     # probe.lost_file_tags gives them. The job's staging check lets exactly
     # these go (worker._lost_tags_error) and refuses any other loss.
     dropped_tags: list[str] = field(default_factory=list)
+
+    # The languages the user keeps, Keep Audio Languages then Keep Subtitle
+    # Languages, each once, in ISO 639-2/B: which name a job gives a chapter
+    # named in several languages (mkvtoolnix.chapter_titles).
+    preferred_languages: tuple[str, ...] = ()
 
     # Undefined-language audio tracks for Audio Language Review, one entry
     # per track, in stream order: {"stream_index": int, "origin": str}. The
@@ -424,6 +388,60 @@ def _resolve_undefined_audio_language(
     return mapped
 
 
+
+def _keep_list(codes) -> tuple[set[str], tuple[str, ...]]:
+    """
+    A Keep Audio or Subtitle Languages setting as (its plain codes in ISO
+    639-2/B, its regional entries lower-cased). A plain code matches a
+    track's old code (eng, spa); a regional one (es-419, zh-Hant) matches
+    its BCP 47 language (Track.language_ietf), so es-419 keeps Latin
+    American Spanish and not Spain's, which spa keeps alike, and matches a
+    track whose file records no BCP 47 language by its language
+    (_regional_match).
+    """
+    plain, regions = set(), []
+    for code in codes:
+        if isinstance(code, str) and regional(code):
+            regions.append(code.strip().lower())
+        else:
+            plain.add(canonical(code))
+    return plain, tuple(regions)
+
+
+def _regional_match(track: dict, regions: tuple[str, ...], language: str) -> bool:
+    """
+    Whether a track's BCP 47 language is one of the regional entries, or a
+    narrower tag under one (zh-Hant-TW under zh-Hant).
+
+    A track whose file records no BCP 47 language for it, unknown or absent
+    (an MP4, which cannot; a Matroska written without them, as FFmpeg and
+    older mkvmerge write one; a file mkvmerge could not read) or und,
+    matches a regional entry by its language (language, as the caller
+    resolves it, in ISO 639-2/B): es-419 keeps its Spanish, as the file does
+    not say from where. Matching none, such a track was dropped by a list
+    of regional entries alone, and a job converting a Matroska to MP4, which
+    holds no region, kept two en-GB tracks the next scan dropped one of.
+    """
+    tag = (track.get("language_ietf") or "").lower()
+    if tag and tag != "und":
+        return any(tag == r or tag.startswith(r + "-") for r in regions)
+    return any(canonical(r.split("-")[0]) == language for r in regions)
+
+
+def preferred_languages(settings: dict) -> tuple[str, ...]:
+    """ProcessingDecision.preferred_languages for these settings: each
+    language Keep Audio Languages then Keep Subtitle Languages names, a
+    regional entry by its language, once, in order."""
+    found: list[str] = []
+    for code in (list(settings.get("keep_audio_languages", ["eng"]) or [])
+                 + list(settings.get("keep_subtitle_languages", ["eng"]) or [])):
+        if not isinstance(code, str) or not code.strip():
+            continue
+        language = canonical(code.strip().split("-")[0])
+        if language not in found and language != "und":
+            found.append(language)
+    return tuple(found)
+
 def analyze_file(
     file_info: dict,
     tracks:    list[dict],
@@ -515,8 +533,10 @@ def analyze_file(
         si: canonical(lang) for si, lang in (audio_language_overrides or {}).items()}
     subtitle_language_overrides = {
         si: canonical(lang) for si, lang in (subtitle_language_overrides or {}).items()}
-    keep_audio_langs    = {canonical(c) for c in settings.get("keep_audio_languages",   ["eng"])}
-    keep_sub_langs      = {canonical(c) for c in settings.get("keep_subtitle_languages", ["eng"])}
+    # A regional entry (es-419) is matched against a track's BCP 47
+    # language, a plain one against its old code (_keep_list).
+    keep_audio_langs, keep_audio_regions = _keep_list(settings.get("keep_audio_languages", ["eng"]))
+    keep_sub_langs, keep_sub_regions = _keep_list(settings.get("keep_subtitle_languages", ["eng"]))
     keep_forced_subs    = settings.get("keep_forced_subtitles",   True)
     keep_default_audio  = settings.get("keep_default_audio",      True)
     prefer_mp4          = settings.get("prefer_mp4_container",    True)
@@ -727,6 +747,10 @@ def analyze_file(
         # on that, which is the point of resolving first.
         return (
             lang in keep_sub_langs
+            # Its region; by its language when the job gives it one of its
+            # own, which replaces the region.
+            or _regional_match(track if track["stream_index"] not in und_sub_language
+                               else {**track, "language_ietf": None}, keep_sub_regions, lang)
             or (keep_forced_subs and is_forced)
             or lang == "und"
             # Answered in Subtitle Language Review: see "Language Review
@@ -994,12 +1018,24 @@ def analyze_file(
                 or track["language"] or "und")
 
     file_keep_audio_langs = keep_audio_langs
+    file_keep_audio_regions = keep_audio_regions
     original_mode = settings.get("original_language_audio", "off")
     if original_language and original_mode == "keep_both":
         file_keep_audio_langs = keep_audio_langs | {original_language}
     elif (original_language and original_mode == "original_only"
             and any(_audio_lang(t) == original_language for t in audio_tracks)):
         file_keep_audio_langs = {original_language}
+        file_keep_audio_regions = ()
+
+    def _in_audio_list(track: dict, langs: set, regions: tuple) -> bool:
+        # Its region counts only while the track has its own language: a
+        # Language Review answer or the Fix pass gives it one the job
+        # writes, which replaces the region, and it matches by that.
+        own = (track["stream_index"] not in audio_language_overrides
+               and track["stream_index"] not in und_audio_language)
+        lang = _audio_lang(track)
+        return lang in langs or _regional_match(
+            track if own else {**track, "language_ietf": None}, regions, lang)
 
     # Pre-check: is there at least one audio track in the preferred language
     # list?  The keep_default_audio guard below uses this to limit its scope —
@@ -1015,7 +1051,7 @@ def analyze_file(
     # undefined or non-preferred language — not to override the language filter
     # when a preferred track is available.
     has_preferred_audio = any(
-        _audio_lang(t) in file_keep_audio_langs
+        _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions)
         for t in audio_tracks
     )
 
@@ -1059,7 +1095,7 @@ def analyze_file(
     # Keeping the two expressions in step is what makes the invariant hold,
     # so any future change to should_keep's terms belongs here too.
     survives_without_fallback = any(
-        _audio_lang(t) in file_keep_audio_langs
+        _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions)
         or _audio_lang(t) == "und"
         or t["stream_index"] in audio_language_overrides
         or (keep_default_audio and t.get("is_default") and not has_preferred_audio)
@@ -1102,7 +1138,7 @@ def analyze_file(
         codec    = (track["codec"] or "").lower()
 
         should_keep = (
-            lang in file_keep_audio_langs
+            _in_audio_list(track, file_keep_audio_langs, file_keep_audio_regions)
             # Undefined-language audio is ALWAYS kept — deliberately
             # asymmetric with subtitles, where _sub_is_kept (above) has no
             # equivalent branch and an "und" subtitle only survives by
@@ -1158,7 +1194,8 @@ def analyze_file(
             why = (
                 f"not the original language [{original_language}] "
                 "(Original Language Audio: Keep original only)"
-                if original_mode == "original_only" and lang in keep_audio_langs
+                if original_mode == "original_only"
+                and _in_audio_list(track, keep_audio_langs, keep_audio_regions)
                 else "not in keep list"
             )
             # The line shows the [und] the track has now, and an untagged
@@ -1369,8 +1406,7 @@ def analyze_file(
     # MP4 is blocked by:
     #   • any video codec outside MP4_COMPATIBLE_VIDEO
     #   • any kept audio codec outside MP4_COMPATIBLE_AUDIO (post AAC→AC3)
-    #   • any kept (embedded, non-extracted) subtitle codec in
-    #     MP4_INCOMPATIBLE_SUBS
+    #   • any kept (embedded, non-extracted) subtitle, of any codec
     # Note: kept_subs holds every subtitle that stays embedded. With SRT
     # extraction disabled that is every kept track. With it enabled, it is
     # the kept tracks the extraction branch cannot take — a codec outside
@@ -1432,10 +1468,29 @@ def analyze_file(
     # decision below uses, so the two cannot disagree.
     mp4_blocked_beyond_subtitles = not video_audio_ok or not prefer_mp4 or dv_held or tags_held
 
-    subs_block_mp4 = any(
-        (t.get("codec") or "").lower() in MP4_INCOMPATIBLE_SUBS
-        for t in kept_subs
-    )
+    # Any kept subtitle holds a file that is not already an MP4 where it is.
+    # The pipeline copies the subtitles it keeps (the kept_subs block in
+    # ffmpeg.build_ffmpeg_command), and copying one into MP4 fails the job at
+    # header write unless its codec is one of the three FFmpeg 8.1.3's MP4
+    # muxer has a tag for (codec_mp4_tags in libavformat/movenc.c): mov_text,
+    # ttml and dvd_subtitle. "Could not find tag for codec subrip in stream
+    # #1, codec not currently supported in container", exit 234, nothing
+    # written. None of the three reaches here in a file that would convert:
+    # FFmpeg will not write mov_text or ttml into Matroska, AVI or FLV, and
+    # reads neither back from the TS or ASF it writes them into; and
+    # dvd_subtitle is a bitmap subtitle, which was always kept out of MP4
+    # here. An MP4 source holds mov_text, but there this value decides
+    # nothing: every use of it below also needs a container that is not MP4.
+    #
+    # This was a list of the codecs that fail, and every codec it did not
+    # name converted into a guaranteed failure: an FLV's onTextData
+    # captions, which FFmpeg reads as "text", failed every job under Prefer
+    # MP4 Container, and so would DVB teletext from a TS. Text subtitles
+    # reach this only with extract_text_subtitles_to_srt off, or when the
+    # extraction branch cannot take them; the others whenever one is kept.
+    # If converting with text subtitles is ever wanted, the way is to
+    # transcode them to mov_text, not to let them through here.
+    subs_block_mp4 = bool(kept_subs)
 
     target_container = current_container
 
@@ -1957,6 +2012,7 @@ def analyze_file(
         subtitle_language_mismatches=subtitle_language_mismatches,
         source_already_faststart=has_faststart is True,
         faststart_enabled=add_faststart,
+        preferred_languages=preferred_languages(settings),
     )
 
 

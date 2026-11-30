@@ -9,10 +9,11 @@ tracks into another. The result plays. Nobody finds out.
 So the tiers carry the weight, and most of these tests are about keeping
 them apart:
 
-  EXACT       the candidate is byte-for-byte what the job produced. Not a
-              heuristic — this is provably the same file under a new name,
-              which is what a rename produces and therefore what the
-              common case gets.
+  EXACT       the candidate has the fingerprint of what the job produced:
+              its size, and its mtime or, once Sonarr or Radarr has moved
+              its date, its sampled content. Not a heuristic — this is the
+              same file under a new name, which is what a rename produces
+              and therefore what the common case gets.
   COMPATIBLE  streams and runtime line up but the fingerprint does not.
               Consistent with being right; not proof. Requires explicit
               confirmation.
@@ -27,11 +28,26 @@ every later revert runs with a full sentinel. That is what stops one
 manual decision becoming a point that skips the check forever, and it is
 tested directly.
 
-Verified by mutation, 13 applied, 13 killed. One initially SURVIVED:
-treating a matching mtime alone as EXACT. The suite checked a differing
-mtime but never a differing size with a matching mtime, which is the more
-likely half in practice — copy tools preserve timestamps, so the stamp
-survives while the content does not.
+Verified by mutation, 28 applied, 28 killed: 19 in the list below and
+nine more after it, for matching by content. Of the 19, two initially
+SURVIVED, one in each function that compares a fingerprint, and each was
+written against size and mtime but tested for only one half, a different
+half each time:
+
+  - assess() treating a matching mtime alone as EXACT. The suite checked a
+    differing mtime but never a differing size with a matching mtime,
+    which is the more likely half in practice: copy tools preserve
+    timestamps, so the stamp survives while the content does not. Killed
+    by test_a_matching_mtime_with_a_different_size_is_not_exact.
+  - find_candidates() matching on size alone. Same size with a different
+    mtime went untested. Killed by
+    test_a_same_sized_file_with_a_different_mtime_is_not_exact.
+
+The record said "13 applied" until the count was corrected: the five
+find_candidates mutants (from "Fingerprint candidates matched on size
+alone" down) were added to the list without the count changing, and the
+digest mutant was recorded in a paragraph of its own. All 19 were re-run
+one at a time when the count was corrected, and each was still killed.
 
 The full list:
 
@@ -53,12 +69,31 @@ The full list:
   • Nearby candidates not filtered to the directory    → killed
   • Exact matches repeated as guesses                  → killed
   • Candidates offered for an already-attached point   → killed
-
-Two of those were the same oversight in two places: a fingerprint check
-written against size and mtime, tested only for a differing mtime. The
-mirror case — same size, different mtime — went untested both times.
+  • Content digest (revert_fingerprint) not stored on
+    attach; survived the suite before that change, now
+    killed by test_attaching_refreshes_the_fingerprint → killed
 
 No equivalent mutants.
+
+Nine more came with matching by content when the date moved, run first
+against the suite before the tests for it. Six survived it and are killed
+now, each by a test written for it:
+
+  • assess() ignoring the digest                       → killed
+  • assess() taking any recorded digest as a match     → killed
+  • find_candidates() ignoring the digest              → killed
+  • find_candidates() taking any recorded digest as a
+    match                                              → killed
+  • Content matches offered again as guesses           → killed
+  • Same-date rows put through the digest pass too,
+    listing one file twice                             → killed
+
+Three were killed by the suite already, by
+test_a_matching_mtime_with_a_different_size_is_not_exact (assess()
+dropping the size check) and
+test_a_same_sized_file_with_a_different_mtime_is_not_exact
+(find_candidates() counting every same-sized file, and comparing digests
+directly so that a point with none matched a file that cannot be read).
 """
 import json
 import os
@@ -394,6 +429,10 @@ def test_attaching_refreshes_the_fingerprint(db, tmp_path, monkeypatch):
     stat = path.stat()
     assert stored.processed_size == stat.st_size
     assert stored.processed_mtime == stat.st_mtime
+    # And the digest that decides when only the file's date later moves
+    # (revert_fingerprint).
+    from app.core.revert_fingerprint import content_digest
+    assert stored.processed_digest == content_digest(str(path))
 
 
 def test_attaching_re_resolves_the_stream_annotations(db, tmp_path, monkeypatch):
@@ -453,6 +492,76 @@ def test_a_missing_file_on_disk_is_refused(db, tmp_path, monkeypatch):
 
     assert outcome.success is False
     assert "not on disk" in outcome.error
+
+
+# ── When Radarr or Sonarr moved the date ────────────────────────────────────
+#
+# Change File Date sets a file's mtime to its release or air date whenever
+# the *arr scans it, and a scan follows every job. The point's recorded
+# mtime catches up only when the Recycle Bin lists it (settle_fingerprint),
+# so a point usually detaches still holding the date the job left, while
+# the renamed file carries the *arr's. The content digest is what still
+# recognises it.
+
+_MOVED = 86400 * 400
+
+
+def _with_digest(db, point, path):
+    """Record the file's digest on the point, as a job does."""
+    from app.core.revert_fingerprint import content_digest
+
+    point.processed_digest = content_digest(str(path))
+    db.commit()
+
+
+def _move_date(db, media, path, by=_MOVED):
+    """Move the file's mtime as Change File Date does, and record it on
+    the row, as the scan that found the renamed file would have."""
+    stat = path.stat()
+    os.utime(path, (stat.st_atime, stat.st_mtime - by))
+    media.mtime = path.stat().st_mtime
+    db.commit()
+
+
+def test_a_renamed_file_whose_date_moved_is_still_exact(db, tmp_path):
+    from app.core.revert_match import EXACT, assess
+
+    point, media, path = _setup(db, tmp_path)
+    _with_digest(db, point, path)
+    _move_date(db, media, path)
+
+    assert path.stat().st_mtime != point.processed_mtime
+    assert assess(point, str(path), SURVIVING).tier == EXACT
+
+
+def test_other_content_of_the_same_size_with_another_date_is_not_exact(db, tmp_path):
+    """
+    The digest decides only because it is of the content: a file of the
+    same size whose date moved is the same file only if its bytes are.
+    """
+    from app.core.revert_match import COMPATIBLE, assess
+
+    point, media, path = _setup(db, tmp_path, content=b"processed bytes")
+    _with_digest(db, point, path)
+    path.write_bytes(b"different bytes")
+    _move_date(db, media, path)
+
+    assert path.stat().st_size == point.processed_size
+    assert assess(point, str(path), SURVIVING).tier == COMPATIBLE
+
+
+def test_a_point_without_a_digest_keeps_the_date_rule(db, tmp_path):
+    """
+    A point made before the digest existed has nothing to compare the
+    content with, so a moved date leaves it to the user to confirm.
+    """
+    from app.core.revert_match import COMPATIBLE, assess
+
+    point, media, path = _setup(db, tmp_path)
+    _move_date(db, media, path)
+
+    assert point.processed_digest is None
+    assert assess(point, str(path), SURVIVING).tier == COMPATIBLE
 
 
 # ── Finding the file again ───────────────────────────────────────────────────
@@ -578,6 +687,68 @@ def test_an_attached_point_offers_no_candidates(db, tmp_path):
     db.commit()
 
     assert find_candidates(point.id) == {"exact": [], "nearby": []}
+
+
+def _detached_with_digest(db, tmp_path, *, original_path="/m/old/Show.mkv"):
+    point, media, path = _setup(db, tmp_path)
+    point.file_id = None
+    point.detached_at = point.created_at
+    point.original_path = original_path
+    db.commit()
+    _with_digest(db, point, path)
+    return point, media, path
+
+
+def test_a_renamed_file_whose_date_moved_is_found_exactly(db, tmp_path):
+    from app.core.revert_match import find_candidates
+
+    point, media, path = _detached_with_digest(db, tmp_path)
+    _move_date(db, media, path)
+
+    assert find_candidates(point.id)["exact"] == [
+        {"id": media.id, "path": str(path), "filename": path.name,
+         "size": media.size}]
+
+
+def test_other_content_of_the_same_size_is_not_found_exactly(db, tmp_path):
+    """
+    The mirror of the test above. Only the content tells these apart: same
+    size as the point, another date, and different bytes.
+    """
+    from app.core.revert_match import find_candidates
+
+    point, media, path = _detached_with_digest(db, tmp_path)
+    other = tmp_path / "Other - S01E02.mkv"
+    other.write_bytes(b"different bytes")
+    assert other.stat().st_size == media.size
+    _extra_file(db, str(other), size=media.size, mtime=media.mtime - _MOVED)
+
+    assert [c["id"] for c in find_candidates(point.id)["exact"]] == [media.id]
+
+
+def test_a_file_found_by_its_content_is_not_repeated_as_a_guess(db, tmp_path):
+    from app.core.revert_match import find_candidates
+
+    point, media, path = _detached_with_digest(
+        db, tmp_path, original_path=str(tmp_path / "Show.mkv"))
+    _move_date(db, media, path)
+
+    found = find_candidates(point.id)
+
+    assert [c["id"] for c in found["exact"]] == [media.id]
+    assert media.id not in [c["id"] for c in found["nearby"]]
+
+
+def test_a_file_matching_on_its_date_is_listed_once(db, tmp_path):
+    """
+    A file whose date never moved matches on its date and on its content.
+    It is the same file, and listed twice the UI would offer it twice.
+    """
+    from app.core.revert_match import find_candidates
+
+    point, media, _path = _detached_with_digest(db, tmp_path)
+
+    assert [c["id"] for c in find_candidates(point.id)["exact"]] == [media.id]
 
 
 # ── Listing ──────────────────────────────────────────────────────────────────

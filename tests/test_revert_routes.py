@@ -71,6 +71,11 @@ surviving the suite as it stood first:
   • The coroutine left open when it cannot be
     scheduled                                       → killed
 
+Two for whether a point stores tracks, each surviving this file and
+test_revert_match.py first: the attached listing, and the unmatched one,
+always saying it does. Both killed by
+test_the_listing_says_whether_each_point_stores_tracks.
+
 No equivalent mutants.
 """
 import json
@@ -183,6 +188,26 @@ def test_attached_and_detached_are_returned_separately(client):
     assert len(body["attached"]) == 1
     assert len(body["detached"]) == 1
     assert body["attached"][0]["current_path"].startswith("/m/Show")
+
+
+def test_the_listing_says_whether_each_point_stores_tracks(client):
+    """
+    A point that stores no tracks (a conversion or a retag that removed
+    none) has no sidecar, and the Recycle Bin says so in place of a size of
+    0 B, which read as a point with nothing left in it. Attached and
+    unmatched points come from two places (list_detached), each saying so.
+    """
+    api, db, recycle = client
+    for detached in (False, True):
+        _seed(db, recycle, detached=detached)
+        _media, empty, _sidecar = _seed(db, recycle, detached=detached, with_sidecar=False)
+        empty.sidecar_path, empty.sidecar_size = None, 0
+    db.commit()
+
+    body = api.get("/api/revert/").json()
+
+    for kind in ("attached", "detached"):
+        assert sorted(p["stores_tracks"] for p in body[kind]) == [False, True], kind
 
 
 def test_listing_reports_whether_the_recycle_volume_is_mounted(client,

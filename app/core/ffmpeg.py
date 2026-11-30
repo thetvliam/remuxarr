@@ -11,6 +11,7 @@ determine_output_path()       — decides where to write the output file
 import asyncio
 import logging
 import os
+import re
 import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from app.config import settings as app_settings
+from app.core import mkvtoolnix
 from app.core.decision import ProcessingDecision
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, DolbyVision, ProbeError,
                             dolby_vision, probe_file)
@@ -116,6 +118,10 @@ class ExtractionResult:
 
 
 # ── Command builder — main remux ────────────────────────────────────────────────
+
+
+# A codec tag a restore writes back into an AVI (build_restore_command).
+_FOURCC = re.compile(r"[0-9A-Za-z]{4}")
 
 
 # Normalised container name (probe._normalise_container) → FFmpeg muxer.
@@ -278,9 +284,17 @@ def build_ffmpeg_command(
     data_streams: Sequence[int] = (),
     creation_time: str | None = None,
     dolby_vision: Mapping[int, DolbyVision] | None = None,
+    mp4_tags: Mapping[str, str] | None = None,
+    chapter_titles: Mapping[int, str] | None = None,
 ) -> list[str]:
     """
     Return the full FFmpeg argv for this decision.
+
+    mp4_tags are the MP4 metadata a Matroska's tags call for
+    (mkvtoolnix.mp4_tags: show, season, episode, title, date), which
+    _prepare_extra_streams hands over only for an MP4 output. chapter_titles
+    are the names chapters named in several languages get, by their place
+    among the chapters FFmpeg writes (mkvtoolnix.chapter_titles).
 
     covers are Matroska cover images already copied out of the source by
     _prepare_extra_streams, which hands over none unless the output is Matroska.
@@ -444,6 +458,15 @@ def build_ffmpeg_command(
     # date given for a single track changed nothing (tested).
     if creation_time:
         cmd += ["-metadata", f"creation_time={creation_time}"]
+    # A Matroska's show, season, episode, title and release date, under the
+    # MP4's own names, written after FFmpeg's own copy of the file's tags so
+    # they replace what it made of them (mkvtoolnix.mp4_tags says what).
+    for key, value in (mp4_tags or {}).items():
+        cmd += ["-metadata", f"{key}={value}"]
+    # A chapter named in several languages, under the name in the language
+    # the user keeps, rather than the last, which FFmpeg takes.
+    for index, title in sorted((chapter_titles or {}).items()):
+        cmd += [f"-metadata:c:{index}", f"title={title}"]
 
     # ── Output format & flags ──────────────────────────────────────────────
     # Always pass -f explicitly: the temp file ends in .remuxarr_tmp which
@@ -589,6 +612,21 @@ def build_extract_subtitle_command(
 
 class SidecarUnsupported(Exception):
     """Raised when the destroyed streams cannot be stored in a sidecar."""
+
+
+def sidecar_placeholder() -> dict:
+    """
+    A source for build_sidecar_command that is no stream of any file: a
+    track of a millisecond of silence, from FFmpeg's own anullsrc, for a
+    sidecar that would otherwise hold attachments alone, which Matroska
+    cannot (see build_sidecar_command). Put first, it is counted like any
+    track, so the sidecar's layout check and the indices recorded for the
+    attachments after it hold as for any sidecar. No manifest stream names
+    it, so no restore and no later sidecar maps it: a later job that loses
+    a track writes a sidecar without one. A sidecar of one font and the
+    placeholder came to about 2 KB, measured with FFmpeg 8.1.3.
+    """
+    return {"type": "audio", "placeholder": True}
 
 
 # Matroska cannot store MP4's mov_text. Copying one in fails at header
@@ -836,8 +874,9 @@ def build_sidecar_command(
     are still in the processed file and storing a second copy here would
     only invite the two disagreeing.
 
-    Raises SidecarUnsupported if the only losses are attachments. That
-    is not a fussy guard: Matroska has no concept of a file with zero
+    Raises SidecarUnsupported if the only losses are attachments and no
+    placeholder track (sidecar_placeholder) comes with them. That is not a
+    fussy guard: Matroska has no concept of a file with zero
     tracks, and FFmpeg writes one anyway and EXITS ZERO. The result is a
     file that looks written, has a plausible size, and cannot be opened —
     verified directly, ffmpeg rc=0 and ffprobe rc=1 on the same file. A
@@ -855,8 +894,8 @@ def build_sidecar_command(
     # A sidecar read from one file is read in that file's own order and
     # comes out in order. One read from two — a later job adding to a
     # revert point — is a mix, and gets the same treatment as a restore.
-    openings = (_sparse_openings(inputs, [(s, n) for s, n, _i in sources])
-                if len(inputs) > 1 else {})
+    files = [(s, n) for s, n, _i in sources if not s.get("placeholder")]
+    openings = _sparse_openings(inputs, files) if len(inputs) > 1 else {}
 
     cmd = [app_settings.FFMPEG_PATH]
     # offsets (alignment_offsets) only for a mix, like the start time: a
@@ -864,6 +903,10 @@ def build_sidecar_command(
     cmd += _input_args(inputs, openings,
                        first_input_start if len(inputs) > 1 else None,
                        offsets if len(inputs) > 1 else None)
+    # The placeholder's input, after every file and second opening.
+    placeholder_input = len(inputs) + len(openings)
+    if any(s.get("placeholder") for s, _n, _i in sources):
+        cmd += ["-f", "lavfi", "-t", "0.001", "-i", "anullsrc=r=8000:cl=mono"]
     cmd += ["-y", "-v", "error"]
 
     # Output-side subtitle ordinal, which is what -c:s:N addresses. It
@@ -873,6 +916,9 @@ def build_sidecar_command(
     overrides: list[str] = []
 
     for stream, input_number, stream_index in sources:
+        if stream.get("placeholder"):
+            cmd += ["-map", f"{placeholder_input}:0"]
+            continue
         read_from = (openings.get(input_number, input_number)
                      if _is_sparse(stream) else input_number)
         cmd += ["-map", f"{read_from}:{stream_index}"]
@@ -900,52 +946,50 @@ class RestoreUnsupported(Exception):
     """Raised when a manifest cannot be turned into a restore command."""
 
 
-def build_restore_command(
-    processed_path: str,
-    sidecar_path: str,
-    output_path: str,
-    manifest: dict,
-    rebuilt_tracks: Sequence[int] = (),
-    dolby_vision: Mapping[int, DolbyVision] | None = None,
-    processed_start: float | None = None,
-    stream_times: Mapping[tuple[int, int], float] | None = None,
-) -> list[str]:
+class RestoreLayout(NamedTuple):
     """
-    Return the FFmpeg argv to rebuild the original file from the processed
-    one plus its sidecar.
+    What build_restore_command writes: out_fmt, the original's muxer;
+    mapped, each stream it maps, in output order, with where it comes from
+    (input 0 the processed file, 1 the sidecar, and the stream's index
+    there); covers, the Matroska covers it attaches again instead, after
+    every mapped stream, in the same form.
+    """
+    out_fmt: str
+    mapped: list[tuple[dict, tuple[int, int]]]
+    covers: list[tuple[dict, tuple[int, int]]]
 
-    rebuilt_tracks are the processed file's chapter and timecode tracks
-    (probe.rebuilt_track_indices), which are never copied: -map_chapters
-    writes the chapters, and the muxer a chapter track for them, and the
-    muxer writes the timecode track from the video's timecode.
-    dolby_vision is the processed file's Dolby Vision streams
-    (probe.dolby_vision), whose way back is written after the loop below.
-    processed_start is the processed file's start time (probe.start_time),
-    which keeps the sidecar's streams in time with its own (_input_args);
-    None when it could not be probed. stream_times is the first packet
-    time of each stream of the two files, keyed (input number, stream
-    index) (probe.first_packet_times), which with the times the manifest
-    recorded puts every stream back where it was (alignment_offsets).
 
-    Input 0 is the processed file, input 1 the sidecar. Every stream in
-    the manifest is mapped from whichever holds it, in the manifest's own
-    order — which is the ORIGINAL order, not the processed one. Getting
-    that wrong produces a file that plays but whose track order has
-    silently changed, which is the kind of difference nobody notices until
-    a player picks the wrong default.
+def is_matroska_cover(stream: dict) -> bool:
+    """A manifest stream that is a Matroska cover: an image attachment,
+    which FFmpeg's demuxer reports as a video stream with the attached_pic
+    disposition and its filename and mimetype as tags (find_matroska_covers
+    reads a probe the same way)."""
+    tags = stream.get("tags") or {}
+    return (stream.get("type") == "video"
+            and "attached_pic" in (stream.get("disposition") or [])
+            and bool(tags.get("filename")) and bool(tags.get("mimetype")))
 
-    Metadata is written back explicitly rather than left to stream copy.
-    Copying preserves whatever the processed file happens to carry, and
-    for any track a re-tagging job touched that is precisely the value
-    being reverted. Language, title and dispositions therefore all come
-    from the manifest, and are CLEARED where the manifest recorded none —
-    an absent tag is a value, and leaving the job's version in place would
-    make revert a partial undo that looks complete.
 
-    Raises RestoreUnsupported if the manifest predates the index
-    annotations or is internally inconsistent. Refusing is the only safe
-    response: a restore built on guesses would write a plausible file with
-    the wrong tracks in it.
+def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = (),
+                   has_sidecar: bool = True) -> RestoreLayout:
+    """
+    Where each stream of a restore comes from, and which are mapped and
+    which attached again (RestoreLayout). Raises RestoreUnsupported as
+    build_restore_command says, and when has_sidecar is False, for a point
+    that stores no tracks, and the manifest still places a stream in a
+    sidecar: the restore would have nowhere to read it from.
+
+    A Matroska original's covers are attached again. Mapped, FFmpeg wrote
+    one back as a still-image video track (V_MJPEG, measured with 8.1.3),
+    which a player can offer as a second video, and the original's
+    attachment was gone. Attached from a copy of the image, it comes back
+    as the attachment it was, the same bytes, name and type, as a job keeps
+    it (_prepare_extra_streams). -attach adds it after every mapped stream,
+    so a cover that came before another attachment, a font, comes back
+    after it: the order of a file's attachments plays no part in playback.
+    Covers always follow the tracks, so no track moves. An MP4 or
+    QuickTime file keeps a cover as a mapped stream (find_mp4_covers), so
+    only a Matroska original's are attached.
     """
     streams = manifest.get("streams") or []
     if not streams:
@@ -978,6 +1022,11 @@ def build_restore_command(
         sidecar_index = stream.get("sidecar_index")
         processed_index = stream.get("processed_index")
         if sidecar_index is not None:
+            if not has_sidecar:
+                raise RestoreUnsupported(
+                    f"Stream {stream.get('index')} is recorded as stored, but this "
+                    f"revert point stores no tracks."
+                )
             located.append((1, sidecar_index))
         elif processed_index is not None:
             located.append((0, processed_index))
@@ -1010,7 +1059,78 @@ def build_restore_command(
         streams = [stream for stream, _ in kept]
         located = [where for _, where in kept]
 
-    paths = [processed_path, sidecar_path]
+    pairs = list(zip(streams, located))
+    if out_fmt != "matroska":
+        return RestoreLayout(out_fmt, pairs, [])
+    return RestoreLayout(out_fmt,
+                         [p for p in pairs if not is_matroska_cover(p[0])],
+                         [p for p in pairs if is_matroska_cover(p[0])])
+
+
+def build_restore_command(
+    processed_path: str,
+    sidecar_path: str | None,
+    output_path: str,
+    manifest: dict,
+    rebuilt_tracks: Sequence[int] = (),
+    dolby_vision: Mapping[int, DolbyVision] | None = None,
+    processed_start: float | None = None,
+    stream_times: Mapping[tuple[int, int], float] | None = None,
+    cover_paths: Sequence[str] = (),
+) -> list[str]:
+    """
+    Return the FFmpeg argv to rebuild the original file from the processed
+    one plus its sidecar.
+
+    cover_paths are the Matroska covers restore_layout lists, copied out to
+    files in its order (revert_restore), which the command attaches again
+    rather than maps: see restore_layout.
+
+    rebuilt_tracks are the processed file's chapter and timecode tracks
+    (probe.rebuilt_track_indices), which are never copied: -map_chapters
+    writes the chapters, and the muxer a chapter track for them, and the
+    muxer writes the timecode track from the video's timecode.
+    dolby_vision is the processed file's Dolby Vision streams
+    (probe.dolby_vision), whose way back is written after the loop below.
+    processed_start is the processed file's start time (probe.start_time),
+    which keeps the sidecar's streams in time with its own (_input_args);
+    None when it could not be probed. stream_times is the first packet
+    time of each stream of the two files, keyed (input number, stream
+    index) (probe.first_packet_times), which with the times the manifest
+    recorded puts every stream back where it was (alignment_offsets).
+
+    Input 0 is the processed file, input 1 the sidecar, which a point that
+    stores no tracks does not have (sidecar_path None): every stream then
+    comes from the processed file, and the command is a remux of it with
+    the original's container and metadata. Every stream in
+    the manifest is mapped from whichever holds it, in the manifest's own
+    order — which is the ORIGINAL order, not the processed one. Getting
+    that wrong produces a file that plays but whose track order has
+    silently changed, which is the kind of difference nobody notices until
+    a player picks the wrong default.
+
+    Metadata is written back explicitly rather than left to stream copy.
+    Copying preserves whatever the processed file happens to carry, and
+    for any track a re-tagging job touched that is precisely the value
+    being reverted. Language, title and dispositions therefore all come
+    from the manifest, and are CLEARED where the manifest recorded none —
+    an absent tag is a value, and leaving the job's version in place would
+    make revert a partial undo that looks complete.
+
+    Raises RestoreUnsupported if the manifest predates the index
+    annotations or is internally inconsistent. Refusing is the only safe
+    response: a restore built on guesses would write a plausible file with
+    the wrong tracks in it.
+    """
+    layout = restore_layout(manifest, rebuilt_tracks, has_sidecar=sidecar_path is not None)
+    out_fmt = layout.out_fmt
+    streams = [stream for stream, _ in layout.mapped]
+    located = [where for _, where in layout.mapped]
+    if len(cover_paths) != len(layout.covers):
+        raise RestoreUnsupported(
+            f"{len(layout.covers)} cover(s) to attach again, {len(cover_paths)} copied out.")
+
+    paths = [processed_path] if sidecar_path is None else [processed_path, sidecar_path]
     openings = _sparse_openings(
         paths, [(stream, n) for stream, (n, _i) in zip(streams, located)])
 
@@ -1121,8 +1241,8 @@ def build_restore_command(
     # a copied tag; hvc1 passes the check, and Matroska stores no tag for
     # HEVC, so the stream comes back as the original had it, the same
     # packets and record. Whether or not it has its record, as a copy can
-    # lose that and leave the tag (probe.dolby_vision). By output index: a
-    # cover coming back as a video stream fails the mux given hvc1 too.
+    # lose that and leave the tag (probe.dolby_vision). By output index, so
+    # no other video stream is given it.
     #
     # Back into an MP4 the record needs -strict unofficial, as it did on
     # the way in. A QuickTime original is left alone: that muxer never
@@ -1135,7 +1255,30 @@ def build_restore_command(
                 cmd += [f"-tag:{out_index}", "hvc1"]
     elif out_fmt == "mp4" and any(dv.profile is not None for _, dv in dovi_streams):
         cmd += ["-strict", "unofficial"]
+    # An AVI's video by the codec tag its original had. Converted to MP4,
+    # Xvid's XVID became mp4v, which a copy back into an AVI kept: the same
+    # packets under another label, which some players pick their decoder by
+    # (measured with FFmpeg 8.1.3, test library file 18). Only a tag of four
+    # letters or digits, as a video FourCC is: an AVI's audio is tagged with
+    # a number, which ffprobe shows as U[0][0][0] for MP3, and the copy
+    # keeps it. A point recorded before tags were has none, and its video
+    # keeps what the copy gives it.
+    elif out_fmt == "avi":
+        for out_index, stream in enumerate(streams):
+            tag = stream.get("codec_tag") or ""
+            if _FOURCC.fullmatch(tag):
+                cmd += [f"-tag:{out_index}", tag]
     cmd += meta
+    # Each cover again, with every tag the original's had: -metadata:s:t:N
+    # counts attachments, and FFmpeg numbers an attached file after every
+    # attachment the command maps (restore_layout says why covers come back
+    # this way).
+    ordinal = sum(1 for stream in streams if stream.get("type") == "attachment")
+    for (stream, _where), path in zip(layout.covers, cover_paths):
+        cmd += ["-attach", path]
+        for key, value in (stream.get("tags") or {}).items():
+            cmd += [f"-metadata:s:t:{ordinal}", f"{key}={value}"]
+        ordinal += 1
     cmd += _format_tag_args(manifest)
     # Chapters survive a remux, so the processed file still has them. For
     # an MP4 the muxer writes their chapter track (see above).
@@ -1234,6 +1377,17 @@ async def execute_ffmpeg(
     duration = await probe_duration(input_path)
     current_action = _describe_action(decision)
 
+    # mkvmerge first, for a Matroska job it keeps more of; FFmpeg below for
+    # every other job, and for this one if mkvmerge's attempt is thrown away.
+    plan = await plan_mkvmerge(input_path, decision, all_tracks, job_id)
+    if plan is not None:
+        attempt = await _run_mkvmerge(
+            plan, input_path, output_path, temp_output, decision, all_tracks, job_id,
+            current_action, progress_callback, timeout_seconds, before_staging,
+            before_swap, on_swap_ready)
+        if attempt is not None:
+            return attempt
+
     extra = await _prepare_extra_streams(input_path, decision, tmp_dir, job_id)
     covers = extra.covers
     if extra.error:
@@ -1244,7 +1398,9 @@ async def execute_ffmpeg(
                                mp4_covers=extra.mp4_covers,
                                data_streams=extra.data_streams,
                                creation_time=extra.creation_time,
-                               dolby_vision=extra.dolby_vision)
+                               dolby_vision=extra.dolby_vision,
+                               mp4_tags=extra.mp4_tags,
+                               chapter_titles=extra.chapter_titles)
 
     logger.info("FFmpeg command:\n  %s", " ".join(cmd))
 
@@ -1560,6 +1716,18 @@ async def execute_ffmpeg_combined(
     duration       = await probe_duration(input_path)
     current_action = _describe_action(decision)
 
+    # mkvmerge for the main file of a Matroska job it keeps more of, with
+    # the subtitles extracted by one FFmpeg pass first; the combined run
+    # below for every other job, and for this one if that is thrown away.
+    plan = await plan_mkvmerge(input_path, decision, all_tracks, job_id)
+    if plan is not None:
+        attempt = await _combined_through_mkvmerge(
+            plan, input_path, output_path, temp_main, tmp_dir, decision, all_tracks,
+            subtitle_extractions, job_id, duration, current_action, progress_callback,
+            timeout_seconds, before_staging, before_swap, on_swap_ready)
+        if attempt is not None:
+            return attempt
+
     extra = await _prepare_extra_streams(input_path, decision, tmp_dir, job_id)
     covers = extra.covers
     if extra.error:
@@ -1575,7 +1743,9 @@ async def execute_ffmpeg_combined(
                                     mp4_covers=extra.mp4_covers,
                                     data_streams=extra.data_streams,
                                     creation_time=extra.creation_time,
-                                    dolby_vision=extra.dolby_vision)
+                                    dolby_vision=extra.dolby_vision,
+                                    mp4_tags=extra.mp4_tags,
+                                    chapter_titles=extra.chapter_titles)
 
     # Append subtitle output specs after the main output.
     # Each gets its own temp path in the same tmp_dir. stream_idx is
@@ -1681,6 +1851,337 @@ async def execute_ffmpeg_combined(
         srt_results.append(ExtractionResult(success=True, output_path=srt_dest, error=None))
 
     return main_result, srt_results
+
+
+# ── mkvmerge, for the Matroska jobs FFmpeg would strip ───────────────────────
+#
+# mkvtoolnix.py says what FFmpeg drops from a Matroska file and why mkvmerge
+# is not used for every one. A job keeping a file Matroska goes to mkvmerge
+# only when its output would hold something FFmpeg drops and nothing
+# measured to change under mkvmerge can reach it (plan_mkvmerge). Then:
+#
+#   1. mkvmerge writes the temp file;
+#   2. the source's date goes back onto it as stored (mkvmerge writes the
+#      time it ran), and the output is checked against the source for what
+#      mkvmerge could have done differently from FFmpeg (_finish_mkvmerge_output);
+#   3. the job's own checks run as after FFmpeg: tags, Dolby Vision, the
+#      revert point's capture (the worker's before_staging), and staging.
+#
+# A non-zero exit (1 is warnings: a text subtitle that is not UTF-8, whose
+# bytes it replaced), a temp file missing, or a failed check in step 2
+# throws the output away and runs the job through FFmpeg as before, so a
+# job is never worse than it was. A refusal by the job's own checks is not
+# retried: it can mean the source changed, and FFmpeg would be refused too.
+
+
+@dataclass(frozen=True)
+class MkvmergePlan:
+    reasons: list[str]          # what mkvmerge keeps here, for the log
+    info: "mkvtoolnix.MatroskaInfo"
+    probe: dict                 # ffprobe's own output for the source
+    date_utc: int | None        # the source's DateUTC as stored, None for none
+    kept: list[int]
+    retagged: dict[int, str]
+
+
+async def plan_mkvmerge(input_path: str, decision: ProcessingDecision,
+                        all_tracks: list[dict], job_id: int) -> MkvmergePlan | None:
+    """
+    Whether this job goes to mkvmerge: a Matroska kept Matroska, with
+    MKVToolNix there, whose output would hold something FFmpeg drops
+    (mkvtoolnix.benefits) and nothing that keeps it with FFmpeg
+    (mkvtoolnix.blockers). None for FFmpeg. Logs why, whenever mkvmerge
+    would have kept something.
+    """
+    if decision.source_container != "mkv" or decision.target_container != "mkv":
+        return None
+    if not mkvtoolnix.available():
+        return None
+    loop = asyncio.get_running_loop()
+    info = await loop.run_in_executor(None, mkvtoolnix.read_matroska, input_path)
+    if info is None:
+        logger.info("Job %d: MKVToolNix could not read %s; remuxing with FFmpeg",
+                    job_id, input_path)
+        return None
+    kept = mkvtoolnix.kept_track_ids(decision, all_tracks)
+    retagged = mkvtoolnix.retagged_languages(decision)
+    reasons = mkvtoolnix.benefits(info, kept, retagged)
+    if not reasons:
+        return None
+    try:
+        probe = await loop.run_in_executor(None, probe_file, input_path,
+                                           app_settings.FFPROBE_PATH)
+        date_utc = await loop.run_in_executor(None, mkvtoolnix.read_date_utc, input_path)
+    except (ProbeError, mkvtoolnix.DateUnreadable, OSError) as exc:
+        logger.info("Job %d: remuxing with FFmpeg, though mkvmerge would keep %s: "
+                    "%s", job_id, "; ".join(reasons), exc)
+        return None
+    stopped = mkvtoolnix.blockers(info, probe, kept, retagged, input_path)
+    if stopped:
+        logger.info("Job %d: remuxing with FFmpeg, though mkvmerge would keep %s: %s",
+                    job_id, "; ".join(reasons), "; ".join(stopped))
+        return None
+    logger.info("Job %d: remuxing with mkvmerge, which keeps %s", job_id, "; ".join(reasons))
+    return MkvmergePlan(reasons, info, probe, date_utc, kept, retagged)
+
+
+def _tracks_of(probe: dict) -> dict[int, dict]:
+    return {s.get("index"): s for s in probe.get("streams", [])
+            if s.get("codec_type") in ("video", "audio", "subtitle")
+            and not (s.get("disposition") or {}).get("attached_pic")}
+
+
+def _finish_mkvmerge_output(plan: MkvmergePlan, produced: str) -> str | None:
+    """
+    Put the source's date on mkvmerge's output, then check the output for
+    what mkvmerge could have written differently from FFmpeg. None when it
+    holds what the job planned; otherwise what is wrong, and the job runs
+    through FFmpeg instead. Synchronous: it probes, so run it off the loop.
+
+    Checked: the tracks the plan keeps, in its order, each with the
+    language tag the source wrote (or the one the job gives it) and the
+    same default and forced flags; the date, exactly; and every region a
+    kept track had, which is the point of using mkvmerge at all. The job's
+    own checks of the file's tags and Dolby Vision follow in the worker.
+    """
+    try:
+        if plan.date_utc is not None:
+            mkvtoolnix.write_date_utc(produced, plan.date_utc)
+        out = probe_file(produced, app_settings.FFPROBE_PATH)
+    except (ProbeError, mkvtoolnix.DateUnreadable, OSError) as exc:
+        return f"could not be finished: {exc}"
+    source, now = _tracks_of(plan.probe), list(_tracks_of(out).values())
+    if [source[i].get("codec_type") for i in plan.kept] != [s.get("codec_type") for s in now]:
+        return "does not hold the tracks the job keeps, in its order"
+    for index, s in zip(plan.kept, now):
+        want = plan.retagged.get(index) or (source[index].get("tags") or {}).get("language")
+        got = (s.get("tags") or {}).get("language")
+        if (want or "und") != (got or "und"):
+            return f"writes track {index}'s language as {got}, not {want}"
+        for flag in ("default", "forced"):
+            if (source[index].get("disposition") or {}).get(flag) != (s.get("disposition") or {}).get(flag):
+                return f"changes track {index}'s {flag} flag"
+    made = ((plan.probe.get("format") or {}).get("tags") or {}).get("creation_time")
+    now_made = ((out.get("format") or {}).get("tags") or {}).get("creation_time")
+    if made != now_made:
+        return f"is dated {now_made}, not {made}"
+    regions = {t.id: t.language_ietf for t in plan.info.tracks
+               if t.id in plan.kept and t.id not in plan.retagged
+               and t.language_ietf and "-" in t.language_ietf}
+    if regions:
+        info = mkvtoolnix.read_matroska(produced)
+        written = [t.language_ietf for t in info.tracks] if info else []
+        position = {index: n for n, index in enumerate(plan.kept)}
+        for index, tag in regions.items():
+            n = position[index]
+            if n >= len(written) or written[n] != tag:
+                return f"loses track {index}'s language {tag}"
+    return None
+
+
+def _from(start: float, pct: float) -> float:
+    """A run's own percentage as a percentage of a job that had already
+    done `start` of its work before the run began."""
+    return min(100.0, start + pct * (100.0 - start) / 100.0)
+
+
+async def _run_mkvmerge(
+    plan: MkvmergePlan,
+    input_path: str,
+    output_path: str,
+    temp_output: str,
+    decision: ProcessingDecision,
+    all_tracks: list[dict],
+    job_id: int,
+    current_action: str,
+    progress_callback: Callable[[FFmpegProgress], Awaitable[None]] | None,
+    timeout_seconds: float | None,
+    before_staging: Callable[[str], Awaitable[str | None]] | None,
+    before_swap: Callable[[], Awaitable[str | None]] | None,
+    on_swap_ready: Callable[[list[tuple[str, str]]], Awaitable[str | None]] | None,
+    sidecars: Sequence[StagedOutput] = (),
+    progress_from: float = 0.0,
+) -> FFmpegResult | None:
+    """
+    Run the job through mkvmerge (plan_mkvmerge said it goes there). The
+    result, or None when the job should run through FFmpeg instead.
+
+    sidecars are subtitles already extracted by FFmpeg (execute_ffmpeg_combined),
+    staged with the main file as one set, all or nothing, as a combined run
+    stages them. progress_from is where this run's progress starts, as a
+    percentage of the job.
+    """
+    cmd = mkvtoolnix.build_mkvmerge_command(input_path, temp_output, decision, all_tracks,
+                                            keep_date=plan.date_utc is not None)
+    logger.info("mkvmerge command:\n  %s", " ".join(cmd))
+    loop = asyncio.get_running_loop()
+    messages: list[str] = []
+    rejected: list[str] = []
+    refused: list[str] = []
+
+    def parse(line: str) -> dict[str, str] | None:
+        if line.startswith(("#GUI#warning", "#GUI#error")):
+            messages.append(line[len("#GUI#"):])
+        pct = mkvtoolnix.parse_gui_progress(line)
+        return None if pct is None else {"percent": str(pct)}
+
+    async def on_progress_line(kv: dict[str, str]) -> None:
+        if progress_callback:
+            pct = _from(progress_from, float(kv["percent"]))
+            await progress_callback(FFmpegProgress(percent=subprocess_percent(pct),
+                                                   current_action=current_action))
+
+    async def finish_then_check() -> str | None:
+        problem = await loop.run_in_executor(None, _finish_mkvmerge_output, plan, temp_output)
+        if problem:
+            rejected.append(problem)
+            return f"mkvmerge's output {problem}"
+        if before_staging is None:
+            return None
+        error = await before_staging(temp_output)
+        if error:
+            refused.append(error)
+        return error
+
+    try:
+        result = await run_staged_subprocess(
+            cmd,
+            [StagedOutput(temp_path=temp_output, final_path=output_path), *sidecars],
+            on_progress_line=on_progress_line,
+            progress_line_parser=parse,
+            stderr_tail_lines=30,
+            timeout_seconds=timeout_seconds,
+            before_staging=finish_then_check,
+            on_staging_progress=_staging_progress(progress_callback),
+            before_swap=before_swap,
+            on_swap_ready=on_swap_ready,
+            ownership_from=input_path,
+        )
+    except OSError as exc:
+        # mkvmerge could not start, though available() found it moments ago.
+        logger.warning("Job %d: mkvmerge could not run (%s); remuxing with FFmpeg instead",
+                       job_id, exc)
+        return None
+
+    if result.success:
+        output_size = os.path.getsize(output_path)
+        logger.info("mkvmerge success → %s (%.1f MB)", output_path, output_size / 1024 / 1024)
+        return FFmpegResult(success=True, output_path=output_path, error=None,
+                            output_size=output_size)
+    if refused or result.returncode is None:
+        # The job's own checks refused it, or it ran out of time: as after FFmpeg.
+        return FFmpegResult(success=False, output_path=None, error=result.error,
+                            output_size=None)
+    if rejected:
+        why = rejected[0]
+    elif result.returncode != 0:
+        why = f"exited {result.returncode}" + (f" ({'; '.join(messages[:3])})" if messages else "")
+    else:
+        why = result.error or "failed"
+    logger.warning("Job %d: mkvmerge %s; remuxing with FFmpeg instead", job_id, why)
+    return None
+
+
+async def _combined_through_mkvmerge(
+    plan: MkvmergePlan,
+    input_path: str,
+    output_path: str,
+    temp_main: str,
+    tmp_dir: str,
+    decision: ProcessingDecision,
+    all_tracks: list[dict],
+    subtitle_extractions: list[tuple[int, str]],
+    job_id: int,
+    duration: float | None,
+    current_action: str,
+    progress_callback: Callable[[FFmpegProgress], Awaitable[None]] | None,
+    timeout_seconds: float | None,
+    before_staging: Callable[[str], Awaitable[str | None]] | None,
+    before_swap: Callable[[], Awaitable[str | None]] | None,
+    on_swap_ready: Callable[[list[tuple[str, str]]], Awaitable[str | None]] | None,
+) -> tuple[FFmpegResult, list[ExtractionResult]] | None:
+    """
+    execute_ffmpeg_combined's job with mkvmerge writing the main file: one
+    FFmpeg pass writes every subtitle to its temp file (_sidecar_command),
+    then _run_mkvmerge writes the main file and stages it with them as one
+    set, all or nothing, as a combined run does. The first pass is half the
+    job's progress.
+
+    A failed first pass ends the job as a failed combined run would, with
+    FFmpeg's own error, so a subtitle that cannot be decoded goes to review
+    the same way (worker._is_subtitle_encoding_failure). None when mkvmerge's
+    attempt is thrown away: the combined run then does the whole job.
+    """
+    temps = [(index, os.path.join(tmp_dir, f"job_{job_id}_srt_{index}.remuxarr_tmp"))
+             for index, _ in subtitle_extractions]
+
+    def discard() -> None:
+        for _, temp in temps:
+            cleanup_temp_file(temp)
+
+    def failed(error: str) -> tuple[FFmpegResult, list[ExtractionResult]]:
+        return (FFmpegResult(success=False, output_path=None, error=error, output_size=None),
+                [ExtractionResult(success=False, output_path=None, error=error)
+                 for _ in subtitle_extractions])
+
+    async def on_sidecar_progress(kv: dict[str, str]) -> None:
+        if progress_callback and duration:
+            pct = min(100.0, parse_out_time_seconds(kv) / duration * 100) / 2
+            await progress_callback(FFmpegProgress(percent=subprocess_percent(pct),
+                                                   current_action=current_action))
+
+    cmd = _sidecar_command(input_path, temps)
+    logger.info("FFmpeg command (subtitles for mkvmerge):\n  %s", " ".join(cmd))
+    try:
+        # No outputs to stage: these temps are staged with the main file
+        # below. The runner gives the run its time limit and its abort.
+        sidecar_run = await run_staged_subprocess(
+            cmd, [], on_progress_line=on_sidecar_progress, stderr_tail_lines=30,
+            timeout_seconds=timeout_seconds)
+    except BaseException:
+        discard()
+        raise
+    if not sidecar_run.success:
+        discard()
+        logger.error("FFmpeg (subtitles for mkvmerge) failed: %s", sidecar_run.error)
+        return failed(sidecar_run.error)
+    missing = [temp for _, temp in temps if not os.path.exists(temp)]
+    if missing:
+        discard()
+        return failed(f"Temp file(s) missing after command completed: {', '.join(missing)}")
+
+    sidecars = [StagedOutput(temp_path=temp, final_path=dest)
+                for (_, temp), (_, dest) in zip(temps, subtitle_extractions)]
+    # From here the subtitles' temps are outputs of the mkvmerge run, which
+    # removes every one of them on any failure, as it does the main file's.
+    result = await _run_mkvmerge(
+        plan, input_path, output_path, temp_main, decision, all_tracks, job_id,
+        current_action, progress_callback, timeout_seconds, before_staging,
+        before_swap, on_swap_ready, sidecars=sidecars, progress_from=50.0)
+    if result is None:
+        return None
+    if not result.success:
+        return result, [ExtractionResult(success=False, output_path=None, error=result.error)
+                        for _ in subtitle_extractions]
+    for _, dest in subtitle_extractions:
+        logger.info("Subtitle extracted → %s", dest)
+    return result, [ExtractionResult(success=True, output_path=dest, error=None)
+                    for _, dest in subtitle_extractions]
+
+
+def _sidecar_command(input_path: str, subtitle_extractions: list[tuple[int, str]]) -> list[str]:
+    """
+    One FFmpeg pass that writes every subtitle a job extracts and nothing
+    else, for a job whose main file mkvmerge writes: two reads of the source
+    rather than one per subtitle, as a combined run exists to read a file on
+    an array once. Each output is written as a combined run writes it
+    (execute_ffmpeg_combined).
+    """
+    cmd = [app_settings.FFMPEG_PATH, "-i", input_path, "-y", "-v", "error", "-nostats",
+           "-progress", "pipe:1"]
+    for stream_idx, temp in subtitle_extractions:
+        cmd += ["-map", f"0:{stream_idx}", "-c:s", "srt", "-f", "srt", temp]
+    return cmd
 
 
 # ── Internal helpers ───────────────────────────────────────────────────────────
@@ -1808,6 +2309,8 @@ class ExtraStreams(NamedTuple):
     error: str | None
     creation_time: str | None = None
     dolby_vision: dict[int, DolbyVision] | None = None
+    mp4_tags: dict[str, str] | None = None
+    chapter_titles: dict[int, str] | None = None
 
 
 async def copy_out_cover_art(
@@ -1899,14 +2402,29 @@ async def _prepare_extra_streams(
         return ExtraStreams([], [], [], None)
 
     made = source_creation_time(probe)
+    # A Matroska's tag levels and chapter names, which FFmpeg reads without
+    # (mkvtoolnix.mp4_tags, chapter_titles). Without MKVToolNix the job
+    # writes what FFmpeg makes of them, as before.
+    info = None
+    if ("matroska" in ((probe.get("format") or {}).get("format_name") or "")
+            and mkvtoolnix.available()):
+        info = await loop.run_in_executor(None, mkvtoolnix.read_matroska, input_path)
+    titles = mkvtoolnix.chapter_titles(info, probe.get("chapters") or [],
+                                       decision.preferred_languages)
     if fmt == "mp4":
         return ExtraStreams([], find_mp4_covers(probe), find_data_streams(probe), None, made,
-                            dolby_vision(probe))
+                            dolby_vision(probe), mkvtoolnix.mp4_tags(info).metadata, titles)
     found, attachments = find_matroska_covers(probe)
     covers, error = await copy_out_cover_art(
         input_path, found, attachments, tmp_dir,
         f"job_{job_id}", ".remuxarr_tmp", f"Job {job_id}")
-    return ExtraStreams(covers, [], [], error, made)
+    return ExtraStreams(covers, [], [], error, made, chapter_titles=titles)
+
+
+async def copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:
+    """Copy one cover's image out of a file, byte for byte (a revert's
+    covers, restore_layout); None on success, otherwise what went wrong."""
+    return await _copy_cover_out(input_path, stream_index, dest)
 
 
 async def _copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:

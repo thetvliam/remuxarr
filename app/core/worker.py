@@ -25,11 +25,13 @@ from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
+from app.core.mkvtoolnix import bcp47_languages, with_bcp47
 from app.core.probe import lost_dolby_vision, lost_file_tags, mp4_lost_tags
-from app.core import revert_lock
+from app.core import mkvtoolnix, revert_lock
 from app.core.recycle import delete_sidecar
 from app.core import revert_capture
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
+from app.core.revert_fingerprint import content_digest
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, next_free_srt_name, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
@@ -395,11 +397,7 @@ def _recover_from_swap_record(job_id: int, file_id: int, record_json: str) -> bo
                 logger.warning("Job %d: could not remove the original %s: %s",
                                job_id, original, exc)
         if revert:
-            with SessionLocal() as db:
-                recorded = (db.query(RevertPoint.id)
-                              .filter(RevertPoint.sidecar_path == revert.get("sidecar_path"))
-                              .first())
-            if not recorded:
+            if not _revert_point_recorded(file_id, revert, main_entry):
                 try:
                     _record_revert_point(file_id, CapturedRevertPoint(**revert), main,
                                          record.get("created_files") or [])
@@ -896,7 +894,13 @@ async def _lost_tags_error(input_path: str, produced_path: str,
     lost = lost_dolby_vision(source, output)
     if lost:
         return f"{LOST_DOLBY_VISION} It would lose: {', '.join(lost)}."
-    lost = [tag for tag in lost_file_tags(source, output) if tag not in dropped]
+    # A Matroska written as an MP4 holds some of its tags under the MP4's
+    # names (mkvtoolnix.mp4_tags), which the job wrote there.
+    kept_as = {}
+    if ("matroska" in ((source.get("format") or {}).get("format_name") or "")
+            and "mp4" in ((output.get("format") or {}).get("format_name") or "")):
+        kept_as = (await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)).kept_as
+    lost = [tag for tag in lost_file_tags(source, output, kept_as) if tag not in dropped]
     if lost:
         return f"{LOST_TAGS} It would lose: {', '.join(lost)}."
     return None
@@ -2022,7 +2026,10 @@ def _load_job_data(job_id: int):
             )
         # Beside the probe, as it runs FFmpeg: the tags an MP4 would lose,
         # stored below (probe.mp4_lost_tags).
-        lost_in_mp4 = None if probe_data is None else mp4_lost_tags(probe_data)
+        lost_in_mp4 = None if probe_data is None else mp4_lost_tags(probe_data, path=media.path)
+        # And each track's BCP 47 language, which runs mkvmerge: stored
+        # below on the rows the check that follows finds unchanged.
+        regions = None if probe_data is None else bcp47_languages(media.path, probe_data)
         if probe_data is not None:
             stored = [_track_to_dict(t) for t in
                       db.query(Track).filter(Track.file_id == media.id)]
@@ -2066,6 +2073,12 @@ def _load_job_data(job_id: int):
         # the same reason. Left as stored when they could not be found out.
         if lost_in_mp4 is not None:
             media.mp4_lost_tags = json.dumps(lost_in_mp4)
+        # Each track's BCP 47 language, from the read above every time: a
+        # row stored before it was read holds none, and a normal scan skips
+        # an unchanged file. Left as stored when it could not be read.
+        if regions is not None:
+            for row in db.query(Track).filter(Track.file_id == media.id):
+                row.language_ietf = regions.get(row.stream_index, "")
 
         file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media)
         decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
@@ -2278,10 +2291,13 @@ def _record_revert_point(
     is not put at risk either way.
     """
     try:
-        size = mtime = None
+        size = mtime = digest = None
         if produced_path and os.path.exists(produced_path):
             stat = os.stat(produced_path)
             size, mtime = stat.st_size, stat.st_mtime
+            # What decides when only the mtime later moves, as Radarr and
+            # Sonarr move it (revert_fingerprint).
+            digest = content_digest(produced_path)
 
         # The files the job created alongside the media are recorded HERE,
         # not during capture. Capture runs inside the staging window and
@@ -2311,6 +2327,7 @@ def _record_revert_point(
             point.original_container = captured.original_container
             point.processed_size     = size
             point.processed_mtime    = mtime
+            point.processed_digest   = digest
             # Refreshed on every capture, including an extend.
             #
             # created_at is what retention ages against, and leaving it at
@@ -2343,7 +2360,10 @@ def _record_revert_point(
         # sidecar, and deleting it would leave a revert point whose stored
         # tracks are gone — along with the earlier jobs', since the sidecar
         # it replaced was the only other copy. So the database decides.
-        if _sidecar_is_recorded(captured.sidecar_path):
+        # A point that stores no tracks has no sidecar to keep or discard.
+        if captured.sidecar_path is None:
+            logger.exception("Could not record revert point for file %d", file_id)
+        elif _sidecar_is_recorded(captured.sidecar_path):
             logger.exception(
                 "Recording the revert point for file %d raised, but it was "
                 "recorded; keeping its sidecar", file_id,
@@ -2354,6 +2374,34 @@ def _record_revert_point(
                 "sidecar", file_id,
             )
             delete_sidecar(captured.sidecar_path)
+
+
+def _revert_point_recorded(file_id: int, revert: dict, main_entry: dict) -> bool:
+    """
+    Whether the revert point in a swap record was recorded before the crash
+    (_recover_from_swap_record), so that it is not recorded twice.
+
+    A point with a sidecar is found by it: sidecar_path_for names one per
+    job. A point that stores no tracks has none, and matching on its NULL
+    would find any other file's such point, so a crashed job's point would
+    never be recorded. It is found instead by what _record_revert_point writes: this
+    file's point, fingerprinted as the main output the swap put in place.
+    A point this job only meant to extend still carries the fingerprint of
+    the file the job replaced.
+    """
+    with SessionLocal() as db:
+        if revert.get("sidecar_path"):
+            query = db.query(RevertPoint.id).filter(
+                RevertPoint.sidecar_path == revert["sidecar_path"])
+        else:
+            size, mtime = main_entry.get("size"), main_entry.get("mtime")
+            if size is None or mtime is None:
+                return False
+            query = db.query(RevertPoint.id).filter(
+                RevertPoint.file_id == file_id,
+                RevertPoint.processed_size == size,
+                RevertPoint.processed_mtime.between(mtime - 0.001, mtime + 0.001))
+        return query.first() is not None
 
 
 def _sidecar_is_recorded(sidecar_path: str) -> bool:
@@ -2509,7 +2557,8 @@ def _finish_job(
                     try:
                         probe_data = probe_file(final_path, app_settings.FFPROBE_PATH)
                         fmt_info   = extract_format_info(probe_data)
-                        track_list = extract_tracks(probe_data)
+                        track_list = with_bcp47(extract_tracks(probe_data),
+                                                bcp47_languages(final_path, probe_data))
 
                         # The rows about to be replaced are what the stored
                         # answers and the Language Review questions are

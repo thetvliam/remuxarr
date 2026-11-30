@@ -1,7 +1,7 @@
 """
 A scan does not queue a file again whose last job failed because its audio
-cannot be copied, while neither the file nor its plan has changed
-(scanner._held_back).
+cannot be copied, while neither the file's size nor its plan has changed
+(scanner._held_back). Its date may move: Sonarr and Radarr move it.
 
 A full scan or a re-check decides every file again, so it queued a failed
 one again too, which is how a scan retries a failure. Since the audio retry
@@ -10,8 +10,8 @@ is the same, nothing re-encodes it, and the job fails again, at the cost of
 an FFmpeg run and another failed entry in History, on every such scan. The
 testlib explorer's files 10 and 11 were queued again by every full scan.
 
-Anything that changes is worth another try: a new file, or a plan that now
-differs. Nothing but a scan holds a file back: Retry, Ask Again, a webhook
+Anything that changes is worth another try: a new file, one of another
+size, or a plan that now differs. Nothing but a scan holds a file back: Retry, Ask Again, a webhook
 and the other callers of _process_file queue it as before.
 
 These drive the real scan_library and _process_file against a real database
@@ -125,6 +125,42 @@ def test_a_routine_scan_leaves_it_as_before(lib):
 
     assert lib.items() == ["failed"]
     assert stats.held == 0 and stats.unchanged == 1
+
+
+# ── Held: only the date moved ────────────────────────────────────────────────
+#
+# Sonarr and Radarr's Change File Date sets a file's date to its air or
+# release date on their next scan, and a failed job does not stop it. The
+# size alone decides (same_size_on_disk in _process_file): with the mtime
+# counted, every kind of scan queued the file again once after each move,
+# to fail again.
+#
+# Verified by mutation, 4 applied, 4 killed. The hold-back asking whether
+# the mtime matched as well (the old code) survived the suite before these
+# tests and is killed by all three cases. Killed by the suite already: the
+# size check dropped and the size comparison inverted
+# (test_a_changed_file_is_queued and the held tests above), and the scan's
+# own flag dropped (the tests under "Queued: not a scan").
+
+@pytest.mark.parametrize("kind", [
+    pytest.param({"force_probe": True}, id="full scan"),
+    pytest.param({"recheck": True}, id="re-check"),
+    pytest.param({}, id="routine scan"),
+])
+def test_a_moved_date_alone_does_not_queue_it_again(lib, kind):
+    import os
+
+    stat = os.stat(lib.path)
+    os.utime(lib.path, (stat.st_atime, stat.st_mtime - 86400 * 400))
+
+    stats = lib.scan(**kind)
+
+    assert lib.items() == ["failed"]
+    assert stats.held == 1 and stats.queued == 0
+    # Decided again on a fresh probe, not skipped as unchanged: a routine
+    # scan that skipped it would pass the assertions above for the wrong
+    # reason.
+    assert stats.unchanged == 0
 
 
 # ── Kept ─────────────────────────────────────────────────────────────────────

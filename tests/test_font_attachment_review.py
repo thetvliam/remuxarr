@@ -21,8 +21,7 @@ enough because of machinery that already existed:
   * a "keep" override emits copy_track and skips extraction, so the styling
     survives
   * the track then sits in kept_subs
-  * ass and ssa are in MP4_INCOMPATIBLE_SUBS, so kept_subs makes
-    subs_block_mp4 true
+  * any kept subtitle makes subs_block_mp4 true
   * which makes the container gate decline to convert, and the file stays
     MKV, and the fonts survive
 
@@ -238,7 +237,7 @@ def test_always_keep_keeps_the_file_as_mkv(settings):
     This is what actually saves the fonts — MP4 has no attachment stream,
     so any conversion loses them however the subtitles are handled. It
     follows from the kept ASS tracks rather than from a rule of its own:
-    ass is in MP4_INCOMPATIBLE_SUBS, so a kept one blocks the conversion.
+    any kept subtitle blocks the conversion, ASS among them.
     """
     settings["font_attachment_handling"] = "always_keep"
 

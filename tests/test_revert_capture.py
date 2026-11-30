@@ -41,7 +41,12 @@ The rest, killed on the first run:
   • require flag ignored, never blocks          → killed
   • require flag inverted, always blocks        → killed
   • SidecarUnsupported treated as UNAVAILABLE   → killed (blocks a job it
-                                                   must not)
+                                                   must not); unreachable
+                                                   through capture since a
+                                                   loss of attachments alone
+                                                   is stored behind a
+                                                   placeholder track, see
+                                                   below
   • "nothing lost" treated as UNAVAILABLE       → killed
   • sidecar name drops the job_id               → killed (collision
                                                    overwrites a live point)
@@ -77,6 +82,22 @@ unreachable and expected the sidecar gone, which the new rule keeps
 instead. It now fails the commit without writing, which still has to
 discard; "never discarding" was the mutant it killed before the rewrite
 and is the one it kills after.
+
+When a loss of attachments alone came to be stored behind a placeholder
+track, test_attachment_only_loss_does_not_block_even_when_required, which
+expected no point at all, became
+test_attachment_only_loss_is_kept_behind_a_placeholder_track; it still
+expects no job blocked. The fake FFmpeg learned anullsrc, the placeholder's
+source, as one silent stream (_PLACEHOLDER), a mechanical fix: it
+answered any input it did not know as a missing stream. Three mutants
+survived the suite as it stood, that test deselected and the fake fixed,
+and are killed by the rewritten test: no placeholder, the placeholder put
+last (the font's sidecar index left at 0) and the placeholder taken from
+the original file. Two more were already killed: a placeholder in every
+sidecar, by test_the_manifest_records_where_every_stream_ended_up and two
+others, whose stored stream moves to the sidecar's second place; and
+build_sidecar_command's refusal of attachments alone removed, by
+test_revert_manifest's test_attachment_only_loss_is_refused.
 """
 import asyncio
 import gc
@@ -196,6 +217,11 @@ _MOCK_STATE = {"commands": [], "sidecars": {}}
 SIDECAR_SUFFIX = ".remuxarr_revert"
 
 
+# What FFmpeg's anullsrc gives a sidecar's placeholder track
+# (ffmpeg.sidecar_placeholder): one stream of silence.
+_PLACEHOLDER = {"streams": [{"index": 0, "codec_type": "audio", "codec_name": "pcm_u8"}]}
+
+
 def _sidecar_probe(cmd, by_path, state):
     """The streams a sidecar command maps, in the order it maps them."""
     inputs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-i"]
@@ -207,6 +233,7 @@ def _sidecar_probe(cmd, by_path, state):
         source_path = inputs[int(input_n)]
         source = (by_path.get(source_path)
                   or state["sidecars"].get(source_path)
+                  or (_PLACEHOLDER if source_path.startswith("anullsrc") else None)
                   or {"streams": []})
         match = next((st for st in source["streams"]
                       if st["index"] == int(index)), None)
@@ -405,12 +432,14 @@ def test_a_job_that_destroyed_nothing_records_nothing(recycle, monkeypatch):
     assert error is None, "blocked a job that had nothing to revert"
 
 
-def test_attachment_only_loss_does_not_block_even_when_required(recycle,
-                                                                monkeypatch):
+def test_attachment_only_loss_is_kept_behind_a_placeholder_track(recycle, monkeypatch):
     """
-    Matroska cannot hold a file whose only stream is an attachment, so no
-    sidecar is possible. Failing the job over that would mean a library
-    with fonts could not be processed at all.
+    Matroska cannot hold a file whose only stream is an attachment, so the
+    font goes into the sidecar after a placeholder track of silence
+    (ffmpeg.sidecar_placeholder), which no restore maps: the manifest gives
+    the font the sidecar's second place. Before, no point was made, and the
+    fonts of a Matroska made an MP4 could not be got back. Required or not,
+    such a job is not blocked.
     """
     original = _probe(
         _s(0, "video", "h264"),
@@ -418,14 +447,18 @@ def test_attachment_only_loss_does_not_block_even_when_required(recycle,
     )
     produced = _probe(_s(0, "video", "h264"))
     _patch_probes(monkeypatch, original, produced)
-    _patch_ffmpeg(monkeypatch)
+    commands = _patch_ffmpeg(monkeypatch)
 
     captured, error = _capture(
         app_cfg={"revert_enabled": True, "revert_require_point": True},
     )
 
-    assert captured is None
-    assert error is None, "blocked a job whose only loss was unstoreable"
+    assert error is None
+    assert captured is not None
+    font = next(s for s in json.loads(captured.manifest_json)["streams"]
+                if s["type"] == "attachment")
+    assert font["sidecar_index"] == 1
+    assert "anullsrc=r=8000:cl=mono" in commands[-1]
 
 
 # ── UNAVAILABLE: governed by the setting ─────────────────────────────────────

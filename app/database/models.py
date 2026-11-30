@@ -193,6 +193,12 @@ class Track(Base):
     track_type     = Column(String,  nullable=False)  # video | audio | subtitle
     codec          = Column(String)
     language       = Column(String)   # ISO 639-2/B  ("eng", "fre", "und", …)
+    # The track's BCP 47 language as mkvmerge reads it ("es-419", "zh-Hans",
+    # "en"), which ffprobe does not report: two tracks with one old code can
+    # differ only here. "" for none (every track of a file that is not
+    # Matroska); NULL for not known, as for every row stored before it was
+    # read (mkvtoolnix.bcp47_languages). A job refreshes it when it starts.
+    language_ietf  = Column(String, nullable=True)
     channels       = Column(Integer)  # audio only
     channel_layout = Column(String)   # "5.1", "stereo", …
     is_default     = Column(Boolean, default=False)
@@ -740,6 +746,12 @@ class RevertPoint(Base):
     as MediaFile.size/mtime, which are reset to the -1/-1.0 dismissal
     sentinels by several routes and so cannot be trusted for this.
 
+    processed_digest samples the same file's content
+    (revert_fingerprint.content_digest), and decides when only the mtime
+    moved, as Radarr and Sonarr move it to a release date when they scan.
+    NULL on a point made before it existed, until settle_fingerprint gives
+    it one.
+
     Lifecycle
     ---------
     Rows are removed by the retention sweep (age or size cap), by an
@@ -784,8 +796,16 @@ class RevertPoint(Base):
     # and how long it has been that way.
     detached_at = Column(DateTime, index=True)
 
-    # Absolute path of the sidecar inside RECYCLE_DIR.
-    sidecar_path = Column(String, nullable=False)
+    # Absolute path of the sidecar inside RECYCLE_DIR, or NULL for a point
+    # that stores no tracks. Such a point can still give something back
+    # that the manifest describes, its record above all: a conversion to MP4
+    # that drops no track still loses the original's container, its chapter
+    # editions, its tags' levels and its tracks' regions. Capture makes one
+    # when a job removed no track but changed something a restore puts back
+    # (revert_capture.restorable_changes).
+    #
+    # NULLABLE since it was relaxed (session._relax_revert_point_sidecar_path).
+    sidecar_path = Column(String, nullable=True)
     # Stored rather than stat()ed so the size-cap sweep can order and sum
     # candidates in one query instead of touching the filesystem per row.
     sidecar_size = Column(BigInteger, default=0)
@@ -802,6 +822,7 @@ class RevertPoint(Base):
     # Fingerprint of the file as the job left it — see "Staleness" above.
     processed_size  = Column(BigInteger)
     processed_mtime = Column(Float)
+    processed_digest = Column(Text)
 
     created_at = Column(DateTime, default=utcnow, index=True)
 

@@ -12,7 +12,7 @@ from sqlalchemy import and_, create_engine, inspect, or_, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
-from app.core.langcodes import canonical
+from app.core.langcodes import canonical, keep_entry
 from app.core.timeutil import utcnow
 from app.database.models import (AppSetting, AudioLanguageFlag, Base, MediaFile,
                                   PlannedAction, QueueItem, Track)
@@ -338,6 +338,7 @@ def init_db() -> None:
     apply_pending_import()
     Base.metadata.create_all(bind=engine)
     _relax_revert_point_file_id()
+    _relax_revert_point_sidecar_path()
     # Runs BEFORE _migrate_schema, like the rebuild above: a rebuilt table
     # already has every current column, so the ADD COLUMN pass then finds
     # nothing to do rather than failing on a column it just created.
@@ -787,6 +788,32 @@ def _relax_revert_point_file_id() -> None:
     _rebuild_table(RevertPoint.__table__, set(columns))
 
 
+def _relax_revert_point_sidecar_path() -> None:
+    """
+    Drop the NOT NULL constraint on revert_points.sidecar_path, so a point
+    can store no tracks (models.RevertPoint.sidecar_path says when).
+
+    The same rebuild as _relax_revert_point_file_id, run after it: a
+    database that needed that one was rebuilt from the current model, which
+    already has this column nullable, so this finds nothing to do. No-op on
+    a database already relaxed and on a fresh install.
+    """
+    inspector = inspect(engine)
+    if "revert_points" not in set(inspector.get_table_names()):
+        return
+
+    columns = {c["name"]: c for c in inspector.get_columns("revert_points")}
+    sidecar_path = columns.get("sidecar_path")
+    if sidecar_path is None or sidecar_path.get("nullable", True):
+        return
+
+    logger.info("Migrating database: making revert_points.sidecar_path nullable")
+
+    from app.database.models import RevertPoint
+
+    _rebuild_table(RevertPoint.__table__, set(columns))
+
+
 def _rebuild_table(table, live_columns: set[str]) -> None:
     """
     Recreate `table` from the model, carrying its rows across.
@@ -913,6 +940,10 @@ def _migrate_schema() -> None:
          "ALTER TABLE tracks ADD COLUMN is_hearing_impaired BOOLEAN DEFAULT 0"),
         ("tracks", "is_dub",
          "ALTER TABLE tracks ADD COLUMN is_dub BOOLEAN DEFAULT 0"),
+        # No DEFAULT: null is "never read", which a job refreshes when it
+        # starts and the next scan that probes the file fills in.
+        ("tracks", "language_ietf",
+         "ALTER TABLE tracks ADD COLUMN language_ietf TEXT"),
         ("media_files", "subtitle_overrides",
          "ALTER TABLE media_files ADD COLUMN subtitle_overrides TEXT"),
         ("media_files", "audio_language_overrides",
@@ -967,6 +998,8 @@ def _migrate_schema() -> None:
          "ALTER TABLE plex_analyze_backlog ADD COLUMN expected_audio_languages TEXT"),
         ("revert_points", "detached_at",
          "ALTER TABLE revert_points ADD COLUMN detached_at DATETIME"),
+        ("revert_points", "processed_digest",
+         "ALTER TABLE revert_points ADD COLUMN processed_digest TEXT"),
         ("subtitle_language_flags", "extracted_path",
          "ALTER TABLE subtitle_language_flags ADD COLUMN extracted_path TEXT"),
         # No DEFAULT: null is "not told", which is what every existing row is.
@@ -1119,9 +1152,11 @@ def _stored_value_fits(key: str, value: Any) -> bool:
 
 
 # Saved in one form, ISO 639-2/B (app.core.langcodes), whichever of en, eng,
-# de, deu or ger was typed. The decision engine compares that form, so a
-# setting saved before this still works; saving it again shows the stored
-# form on the Settings page, which reloads from here after a save.
+# de, deu or ger was typed, and a keep-list entry with a region or script in
+# BCP 47's (langcodes.keep_entry: pt-br is saved pt-BR). The decision engine
+# compares those forms, so a setting saved before this still works; saving
+# it again shows the stored form on the Settings page, which reloads from
+# here after a save.
 _LANGUAGE_LIST_SETTINGS = {"keep_audio_languages", "keep_subtitle_languages"}
 _LANGUAGE_SETTINGS = {"undefined_language_value"}
 
@@ -1130,7 +1165,8 @@ def _canonical_setting(key: str, value: Any) -> Any:
     if key in _LANGUAGE_LIST_SETTINGS and isinstance(value, list):
         out = []
         for code in value:
-            code = canonical(code) if isinstance(code, str) else code
+            if isinstance(code, str):
+                code = keep_entry(code) or canonical(code)
             if code not in out:
                 out.append(code)
         return out

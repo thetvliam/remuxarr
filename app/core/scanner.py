@@ -34,6 +34,7 @@ from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
+from app.core.mkvtoolnix import bcp47_languages, with_bcp47
 from app.core.probe import (
     ProbeError,
     extract_format_info,
@@ -79,6 +80,7 @@ class Probed(NamedTuple):
     mtime:  float
     result: dict | ProbeError
     mp4_lost_tags: list[str] | None = None
+    bcp47: dict[int, str] | None = None
 
 
 def probe_ahead(path: str) -> Probed | None:
@@ -95,7 +97,8 @@ def probe_ahead(path: str) -> Probed | None:
     stat'ed: _process_file then stats it itself and reports that.
 
     The tags an MP4 would lose are found here too, for the same reason:
-    finding them runs FFmpeg (probe.mp4_lost_tags).
+    finding them runs FFmpeg (probe.mp4_lost_tags). So are the tracks' BCP
+    47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages).
     """
     try:
         st = os.stat(path)
@@ -105,7 +108,8 @@ def probe_ahead(path: str) -> Probed | None:
         result = probe_file(path, app_settings.FFPROBE_PATH)
     except ProbeError as exc:
         return Probed(st.st_size, st.st_mtime, exc)
-    return Probed(st.st_size, st.st_mtime, result, mp4_lost_tags(result))
+    return Probed(st.st_size, st.st_mtime, result, mp4_lost_tags(result, path=path),
+                  bcp47_languages(path, result))
 
 
 def _as_json(tags: list[str] | None) -> str | None:
@@ -1236,8 +1240,9 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     its audio cannot be copied, or because the output would have lost some
     of the file's own tags, and the plan now is the plan that job ran.
 
-    The caller has already checked that the file is unchanged on disk and
-    that the call is a scan's.
+    The caller has already checked that the file's size is unchanged on
+    disk and that the call is a scan's. Its date is not asked: Sonarr and
+    Radarr move it (see same_size_on_disk in _process_file).
 
     A full scan or a re-check decides every file again, so it queued a
     failed one again too, which is how a scan retries a failure. For this
@@ -1247,8 +1252,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     Nor for lost tags: the same plan writes the same container, which can
     hold the same tags as before (worker._lost_tags_error).
 
-    Any change is worth another try, so it is queued after one: a new file
-    (the caller's check), or a plan that differs, such as a keep list that
+    Any change is worth another try, so it is queued after one: a new file,
+    one whose size differs (the caller's check), or a plan that differs, such as a keep list that
     now drops the track that would not copy, or Prefer MP4 turned off, so
     that a Matroska is left a Matroska. Retry and Retry All delete the
     failed job before deciding the file again, so there is no failed job
@@ -1343,12 +1348,21 @@ def _process_file(
 
     # Read before the record is brought up to date below, which overwrites
     # the stored size and mtime: whether the file is as it was when last
-    # seen. The delta check below uses it, and a force_probe scan, which
-    # never reaches that check, still needs to know (_held_back).
+    # seen. The delta check below uses it.
     unchanged_on_disk = (
         existing is not None and existing.size == current_size
         and abs(existing.mtime - current_mtime) < 1.0
     )
+    # What _held_back asks instead, for every kind of scan: the size alone.
+    # Sonarr and Radarr's Change File Date moves a file's date on their next
+    # scan, which a failed job does not stop, so with the mtime counted a
+    # held file was queued again once after each move, to fail again. The
+    # plan must still be the one the failed job ran, and a moved date still
+    # makes the delta check above probe the file again, so the hold-back
+    # decides on a fresh probe. Only a file replaced by another of exactly
+    # the same size, with exactly the same plan, is held back wrongly, and
+    # Retry in History still queues it.
+    same_size_on_disk = existing is not None and existing.size == current_size
 
     from_record = False
     if existing and not force_probe:
@@ -1438,10 +1452,12 @@ def _process_file(
         # Beside the probe, before anything below writes, since it runs
         # FFmpeg (probe.mp4_lost_tags); probe_ahead found it with its probe,
         # for callers that hold a write open.
-        lost_in_mp4 = probed.mp4_lost_tags if ahead else mp4_lost_tags(probe_data)
+        lost_in_mp4 = probed.mp4_lost_tags if ahead else mp4_lost_tags(probe_data, path=path)
+        # And each track's BCP 47 language, which runs mkvmerge.
+        regions = probed.bcp47 if ahead else bcp47_languages(path, probe_data)
 
         fmt_info  = extract_format_info(probe_data)
-        track_list = extract_tracks(probe_data)
+        track_list = with_bcp47(extract_tracks(probe_data), regions)
 
         # ── A file replaced by something other than Remuxarr ──────────────
         # Read before replace_track_rows below overwrites what is compared.
@@ -1778,7 +1794,7 @@ def _process_file(
         db.commit()
         return
 
-    if (from_scan and unchanged_on_disk and not reevaluate
+    if (from_scan and same_size_on_disk and not reevaluate
             and _held_back(db, media_file.id, decision)):
         stats.held += 1
         logger.info(
@@ -2318,6 +2334,7 @@ def _track_to_dict(t: Track) -> dict:
         "track_type":          t.track_type,
         "codec":               t.codec,
         "language":            t.language,
+        "language_ietf":       t.language_ietf,
         "channels":            t.channels,
         "channel_layout":      t.channel_layout or "",
         "is_default":          t.is_default,
@@ -2347,6 +2364,7 @@ def replace_track_rows(db: Session, file_id: int, track_list: list[dict]) -> Non
             track_type     = td["track_type"],
             codec          = td["codec"],
             language       = td["language"],
+            language_ietf  = td.get("language_ietf"),
             channels       = td.get("channels"),
             channel_layout = td.get("channel_layout"),
             is_default          = td.get("is_default", False),
