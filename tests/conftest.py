@@ -84,6 +84,40 @@ from tests import engine_disposal
 
 
 @pytest.fixture(autouse=True)
+def _the_revert_lock_is_released_when_a_test_ends():
+    """
+    Fail a test that leaves app.core.revert_lock held, and release it.
+
+    The lock is process-wide: it tells the worker and AC3 Forge which file
+    a revert is rewriting, and they step round that file's jobs. A test
+    that took it and never let go left the next test's file 1 unclaimable,
+    since every test database numbers its files from 1, and in a serial run
+    that never showed because the next test came from the same module and
+    cleared it. Under pytest-xdist the failures turned up in whichever
+    tests in other modules ran next (test_revert_routes' client fixture,
+    until it released on the way out as well as in).
+
+    Released before failing, so the failure stays with the test that
+    caused it. Not a fixture that only releases: that would hide the next
+    leak instead of naming it. tests/test_revert_lock_guard.py runs a
+    leaking test through this file to show it fails.
+    """
+    yield
+    from app.core import revert_lock
+
+    held = revert_lock.status()
+    held["file_id"] = revert_lock.reverting_file_id()
+    revert_lock.release()
+    if held["point_id"] is not None or held["file_id"] is not None:
+        pytest.fail(
+            f"the test left the revert lock held ({held}); release it "
+            f"when the test ends, or every later test in this process "
+            f"steps round that file's jobs",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(autouse=True)
 def _dispose_the_engines_the_test_made():
     """See tests/engine_disposal.py."""
     engine_disposal.begin()
