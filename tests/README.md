@@ -1,11 +1,11 @@
 # Remuxarr test suite
 
-3271 tests across 150 test files, plus 810 frontend tests under
+3277 tests across 151 test files, plus 810 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
-`tests/`: `conftest.py`, `engine_disposal.py` and
+`tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
 `sample_library/parse_ffprobe_dump.py` are fixtures and helpers, contain no
 tests, and are not counted. Both readings were in use at once until this was
 written down.
@@ -22,8 +22,11 @@ directory of its own for the database and for `TEMP_DIR`, removed when it ends,
 unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
 set is shared by every process, so run serially with either one set. A test
 that leaves the revert lock held fails (conftest's guard): in a parallel run
-the next test in a worker can come from any module. Tests that look for their
-own processes match on an argument unique to the run.
+the next test in a worker can come from any module. So does a test that leaves
+a new attribute on an app module: keep a fake's state there with
+`monkeypatch.setattr(module, name, value, raising=False)`, which removes it
+when the test ends. Tests that look for their own processes match on an
+argument unique to the run.
 
 ## What's here
 

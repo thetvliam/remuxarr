@@ -11,6 +11,7 @@ time — pass only the fields that matter for a given test.
 import atexit
 import os
 import shutil
+import sys
 import tempfile
 
 # Must be set before ANY test module first imports app.database.session
@@ -80,7 +81,10 @@ if os.path.exists(_db_path):
 
 import pytest
 
-from tests import engine_disposal
+from tests import app_module_names, engine_disposal
+
+# Before any test module imports the app: see tests/app_module_names.py.
+app_module_names.install()
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +117,68 @@ def _the_revert_lock_is_released_when_a_test_ends():
             f"the test left the revert lock held ({held}); release it "
             f"when the test ends, or every later test in this process "
             f"steps round that file's jobs",
+            pytrace=False,
+        )
+
+
+def _app_module_names():
+    """The names in each imported app.* module, by module name."""
+    # A copy of each namespace taken in one step: a worker thread a test
+    # left running can bind a name while this reads.
+    return {name: set(module.__dict__.copy())
+            for name, module in list(sys.modules.items())
+            if module is not None and app_module_names.is_app_module(name)}
+
+
+@pytest.fixture(autouse=True)
+def _no_attribute_is_left_on_an_app_module():
+    """
+    Fail a test that leaves a new attribute on an app module, and remove it.
+
+    Five fixtures kept their recorded calls on the real modules
+    (plex._calls, scheduler._cfg and others), and every one stayed there
+    for the rest of the run. Nothing in the app read them, but a module is
+    shared by every later test in the process, and a name a test invents
+    there is the start of state another test can trip over. Set it with
+    monkeypatch.setattr(module, name, value, raising=False), which removes
+    it when the test ends.
+
+    An autouse fixture here is set up before monkeypatch, so its check runs
+    after monkeypatch has undone its changes. A module the test imported
+    for the first time is compared with its names when its import finished
+    (tests/app_module_names.py). Not counted as left: a submodule's name,
+    which its first import binds in its package, and dunder names, since a
+    warning raised from app code adds __warningregistry__.
+    A name that already existed and was rebound is not seen here (the
+    worker's and the scan route's own flags; PARKED item 35).
+
+    Removed before failing, as the revert lock guard releases first, so the
+    failure stays with the test that caused it.
+    tests/test_module_attribute_guard.py runs a leaking test through this
+    file to show it fails.
+    """
+    before = _app_module_names()
+    yield
+    left = []
+    for name, module in list(sys.modules.items()):
+        if module is None or not app_module_names.is_app_module(name):
+            continue
+        names = before[name] if name in before else app_module_names.AT_IMPORT[name]
+        namespace = module.__dict__.copy()
+        for attr in sorted(set(namespace) - names):
+            if attr.startswith("__") and attr.endswith("__"):
+                continue
+            if sys.modules.get(f"{name}.{attr}") is namespace[attr]:
+                continue
+            left.append((module, attr))
+    for module, attr in left:
+        delattr(module, attr)
+    if left:
+        pytest.fail(
+            "the test left "
+            + ", ".join(f"{module.__name__}.{attr}" for module, attr in left)
+            + " on the module; set it with monkeypatch.setattr(..., "
+            "raising=False) so it goes when the test ends",
             pytrace=False,
         )
 
