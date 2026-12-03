@@ -56,6 +56,10 @@ def http(monkeypatch):
     Fake urllib.request.urlopen at the arr_client module. Records the Request
     object so headers, method and body can be asserted, and returns a
     configurable JSON payload.
+
+    _state is set on the module through monkeypatch, which removes it when
+    the test ends; assigned directly, it stayed on the real
+    app.core.arr_client for the rest of the run.
     """
     import app.core.arr_client as arr_client
 
@@ -78,7 +82,7 @@ def http(monkeypatch):
         return _Resp()
 
     monkeypatch.setattr(arr_client.urllib.request, "urlopen", _urlopen)
-    arr_client._state = state
+    monkeypatch.setattr(arr_client, "_state", state, raising=False)
     return arr_client
 
 

@@ -80,7 +80,14 @@ def _reset_guard():
 
 @pytest.fixture
 def sched(monkeypatch):
-    """scheduler with its session factory stubbed; settings set per test."""
+    """
+    scheduler with its session factory stubbed; settings set per test.
+
+    _cfg is set on the module through monkeypatch, which removes it when
+    the test ends, even after a test assigns its own settings to it;
+    assigned directly, it stayed on the real app.core.scheduler for the
+    rest of the run.
+    """
     import app.core.scheduler as scheduler
 
     class _DB:
@@ -88,7 +95,7 @@ def sched(monkeypatch):
             pass
 
     monkeypatch.setattr(scheduler, "SessionLocal", lambda: _DB())
-    scheduler._cfg = {}
+    monkeypatch.setattr(scheduler, "_cfg", {}, raising=False)
     monkeypatch.setattr(scheduler, "get_app_settings", lambda _db: scheduler._cfg)
     return scheduler
 
