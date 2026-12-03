@@ -175,9 +175,13 @@ def test_not_taken_as_primary_language_in_a_film_made_in_another(settings):
 
 
 def test_not_taken_as_primary_language_once_answered(settings):
-    """A Language Review answer is the user's, and is applied as a retag."""
+    """
+    A Language Review answer is the user's, and is applied as a retag.
+    Japanese is in the keep list: an answer goes by the keep list, and this
+    test is about the retag, not about whether the track is kept.
+    """
     info, tracks = _webdl()
-    d = analyze_file(info, tracks, _settings(settings),
+    d = analyze_file(info, tracks, _settings(settings, keep_audio_languages=["fre", "jpn"]),
                      audio_language_overrides={3: "jpn"})
     assert _audio(d)[3] == ("copy_track", "jpn")
 

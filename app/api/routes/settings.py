@@ -736,7 +736,10 @@ SETTINGS_SCHEMA = [
                        "audio track there, without touching the file until "
                        "resolved. Always "
                        "Leave keeps them untagged: an undefined audio track "
-                       "is kept either way. Video tracks are "
+                       "is kept either way. A track answered in Audio "
+                       "Language Review counts as tagged with the answer, "
+                       "and is kept or removed by Keep Audio Languages, like "
+                       "any tagged track. Video tracks are "
                        "never affected.",
     },
     {

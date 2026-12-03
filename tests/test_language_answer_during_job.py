@@ -86,6 +86,23 @@ of an unreadable file, as they stood:
 
   • no rollback                               → both ways
   • a rollback only when the probe failed     → cannot be stat'ed
+
+test_an_answer_outside_the_keep_list_removes_the_track and
+test_a_keep_list_changed_after_answering_decides_at_the_next_recheck run
+item 32 for real: an audio answer goes by the keep list, and an answered
+track outside it is removed. test_answering_one_of_two_untagged_tracks_
+tags_the_other_in_the_same_job is the real re-check of what Always Fix
+does once an answer counts as a tag. Their mutation record is in
+test_language_answers_keep.py.
+
+Since then the lib fixture, and the re-key test, keep Japanese as well as
+English, so the Japanese answers the other tests give are kept rather than
+dropped. When that changed, the six mark mutants, the three re-key ones,
+the four probe_ahead ones and the two rollback ones were rebuilt from the
+records above and run against this file before the change and after: each
+is killed by the same tests both times. The claim and lock mutants were
+not run again; their tests assert on claims, job rows and the log, not on
+the tracks a job leaves, and passed with either fixture.
 """
 import asyncio
 import json
@@ -156,6 +173,11 @@ def lib(database):
     Movie.mkv with two untagged audio tracks, scanned under Ask for audio:
     a job is queued to convert it to MP4, and each track is a question in
     Audio Language Review. The default, Leave, asks nothing.
+
+    Japanese is kept as well as English. The tests here answer Japanese,
+    and an answered track goes by the keep list, so with English alone the
+    answered tracks would be dropped (the fallback keeping one) and the
+    tests would be about the keep list rather than when an answer applies.
     """
     from app.core import scanner
     from app.database.models import AppSetting, AudioLanguageFlag, QueueItem
@@ -174,6 +196,7 @@ def lib(database):
     with factory() as db:
         db.merge(AppSetting(key="fix_undefined_language_audio",
                             value=json.dumps("always_ask")))
+        db.merge(AppSetting(key="keep_audio_languages", value=json.dumps(["eng", "jpn"])))
         db.commit()
         scanner.scan_library(db, [str(library)], force_probe=True)
         assert [q.status for q in db.query(QueueItem)] == ["pending"], "no job queued"
@@ -781,6 +804,9 @@ def test_an_answer_after_a_job_lands_on_the_track_it_was_asked_about(database):
     answer was stored against English and the follow-up job retagged it,
     leaving [und, jpn] where [jpn, eng] was asked for. Reproduced with real
     FFmpeg before scanner.rekey_language_flags existed.
+
+    Japanese is kept as well as English, as in the lib fixture and for the
+    same reason: this test is about where the answer lands.
     """
     from app.api.routes._language_review import ApplyRequest
     from app.api.routes.audio_language import apply_language
@@ -801,7 +827,8 @@ def test_an_answer_after_a_job_lands_on_the_track_it_was_asked_about(database):
         "-f", "matroska", str(video)], check=True)
 
     with factory() as db:
-        for key, value in (("fix_undefined_language_audio", "always_ask"),):
+        for key, value in (("fix_undefined_language_audio", "always_ask"),
+                           ("keep_audio_languages", ["eng", "jpn"])):
             db.merge(AppSetting(key=key, value=json.dumps(value)))
         db.commit()
         scanner.scan_library(db, [str(library)], force_probe=True)
@@ -821,20 +848,24 @@ def test_an_answer_after_a_job_lands_on_the_track_it_was_asked_about(database):
     assert _audio_languages(path) == ["jpn", "eng"]
 
 
-def test_answering_one_of_two_untagged_tracks_leaves_the_other_asked_about(database):
+def test_answering_one_of_two_untagged_tracks_tags_the_other_in_the_same_job(database):
     """
     Always Fix on audio, and two untagged audio tracks: neither is the
-    file's only one, so both are asked about. One is answered Japanese, a
-    job writes it, and a Re-check then decides the file again from the
-    tracks the job left: one untagged track beside one tagged by an answer.
-    The answer is counted with its track, so the file still has two to ask
-    about, and the untagged one is not taken as Primary Language.
+    file's only one, so both are asked about. One is answered Japanese.
+    An answered audio track counts as tagged with its answer, so the other
+    is now the file's one untagged track: the job the answer queues writes
+    Japanese on the first and Primary Language (English) on the second, the
+    second's question goes, and a Re-check finds nothing to do.
 
-    Counted from the file's tags alone, the re-check saw a lone untagged
-    track and queued a job tagging it English. Mutation-verified; see the
-    Fix-rule section of test_decision.
+    This used to leave the second asked about: the answer was counted as
+    an untagged track, as a subtitle's still is (the Fix-rule section of
+    test_decision). Once an answered audio track could be dropped by the
+    keep list, that count was no longer stable: the job dropping it made
+    the other the lone one, and the next scan tagged it in a second job.
 
-    Prefer MP4 is off so the only job is the one the answer asks for.
+    Japanese is kept as well as English, so the answered track stays and
+    the file ends with both. Prefer MP4 is off so the only job is the one
+    the answer asks for.
     """
     from app.api.routes._language_review import ApplyRequest
     from app.api.routes.audio_language import apply_language
@@ -862,7 +893,8 @@ def test_answering_one_of_two_untagged_tracks_leaves_the_other_asked_about(datab
 
     with factory() as db:
         for key, value in (("fix_undefined_language_audio", "always_fix"),
-                           ("prefer_mp4_container", False)):
+                           ("prefer_mp4_container", False),
+                           ("keep_audio_languages", ["eng", "jpn"])):
             db.merge(AppSetting(key=key, value=json.dumps(value)))
         db.commit()
         scanner.scan_library(db, [str(library)], force_probe=True)
@@ -874,11 +906,92 @@ def test_answering_one_of_two_untagged_tracks_leaves_the_other_asked_about(datab
         apply_language(ApplyRequest(flag_ids=[first], target_language="jpn"), db)
     assert pending() == 1, "the answer queued no job"
     _run_next(database)
-    assert _audio_languages(video) == ["jpn", None]
+    assert _audio_languages(video) == ["jpn", "eng"]
+    assert flagged() == []
 
     with factory() as db:
         scanner.scan_library(db, [str(library)], recheck=True)
 
-    assert pending() == 0, "the re-check queued a job for the untagged track"
-    assert flagged() == [2]
-    assert _audio_languages(video) == ["jpn", None]
+    assert pending() == 0, "the re-check queued another job"
+    assert flagged() == []
+    assert _audio_languages(video) == ["jpn", "eng"]
+
+
+def _answer_stream(lib, stream, language):
+    """Answer one audio question, by its stream, as a row of the Review
+    page is answered."""
+    from app.api.routes._language_review import ApplyRequest
+    from app.api.routes.audio_language import apply_language
+    from app.database.models import AudioLanguageFlag
+
+    with lib.Session() as db:
+        flag = db.query(AudioLanguageFlag).filter(AudioLanguageFlag.stream_index == stream).one()
+        return apply_language(ApplyRequest(flag_ids=[flag.id], target_language=language), db)
+
+
+def _set(lib, key, value):
+    from app.database.models import AppSetting
+
+    with lib.Session() as db:
+        db.merge(AppSetting(key=key, value=json.dumps(value)))
+        db.commit()
+
+
+def _recheck(lib):
+    """Re-check Scanned Files: every file decided again from its stored tracks."""
+    from app.core import scanner
+
+    with lib.Session() as db:
+        scanner.scan_library(db, [str(lib.library)], recheck=True)
+
+
+def _pending(lib):
+    return [j for j in _state(lib).jobs if j[0] == "pending"]
+
+
+def test_an_answer_outside_the_keep_list_removes_the_track(lib):
+    """
+    Item 32, as reported: two untagged tracks, Ask for audio, English kept.
+    The file is converted to MP4, then the second track is answered English
+    and the first German, one at a time. The German track goes in the job
+    the second answer queues. It used to be tagged German and kept, and
+    Re-process and Re-check Scanned Files kept it too.
+    """
+    _set(lib, "keep_audio_languages", ["eng"])
+    _run_next(lib)                                   # the MP4 conversion
+
+    _answer_stream(lib, 2, "eng")
+    _run_next(lib)
+    assert _audio_languages(_state(lib).path) == ["und", "eng"]
+
+    _answer_stream(lib, 1, "ger")
+    _run_next(lib)
+    assert _audio_languages(_state(lib).path) == ["eng"]
+
+    _recheck(lib)
+    assert not _pending(lib), "the re-check queued another job"
+
+
+def test_a_keep_list_changed_after_answering_decides_at_the_next_recheck(lib):
+    """
+    Both answers given while German is kept: both tracks are tagged and
+    kept. German is then taken out of the keep list, and Re-check Scanned
+    Files removes the German track. The answer said what the track is; the
+    settings at the time decide whether it stays.
+    """
+    _set(lib, "keep_audio_languages", ["eng", "ger"])
+    _run_next(lib)                                   # the MP4 conversion
+    _answer_stream(lib, 2, "eng")
+    _run_next(lib)
+    _answer_stream(lib, 1, "ger")
+    _run_next(lib)
+    assert _audio_languages(_state(lib).path) == ["ger", "eng"]
+
+    _set(lib, "keep_audio_languages", ["eng"])
+    _recheck(lib)
+    assert len(_pending(lib)) == 1, "the re-check queued no job"
+    _run_next(lib)
+    assert _audio_languages(_state(lib).path) == ["eng"]
+
+    _recheck(lib)
+    assert not _pending(lib), "the second re-check queued another job"
