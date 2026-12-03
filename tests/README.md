@@ -16,11 +16,14 @@ An engine a test builds for itself is disposed when the test ends: use
 why. Under Python 3.13 a connection left for the garbage collector fails the
 run (`pytest.ini`).
 
-Two runs can go side by side, a mutation run beside the suite, say:
-`conftest.py` gives each run a directory of its own for the database and for
-`TEMP_DIR`, removed when it ends, unless `REMUXARR_DATABASE_PATH` or
-`REMUXARR_TEMP_DIR` is set. Tests that look for their own processes match on an
-argument unique to the run.
+Two runs can go side by side, a mutation run beside the suite, say, and so
+can the workers of one parallel run: `conftest.py` gives each process a
+directory of its own for the database and for `TEMP_DIR`, removed when it ends,
+unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
+set is shared by every process, so run serially with either one set. A test
+that leaves the revert lock held fails (conftest's guard): in a parallel run
+the next test in a worker can come from any module. Tests that look for their
+own processes match on an argument unique to the run.
 
 ## What's here
 
@@ -532,6 +535,11 @@ pytest
 
 cd frontend && npm ci && npm test
 ```
+
+`pytest -n auto` runs the backend suite across one process per CPU, as CI
+does, in about half the time on two CPUs. A plain `pytest` stays in one
+process, which suits a single file and which `-s` and `--pdb` need, so `-n`
+is not in `pytest.ini`.
 
 The suite runs from a checkout only. The image holds the app and its built
 frontend, not `tests/`, so there is nothing to run inside a deployed

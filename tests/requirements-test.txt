@@ -1,5 +1,11 @@
 pytest>=8.0
 pytest-cov>=7.0
+# Runs the suite across processes with `pytest -n auto`, as CI does: a full
+# run takes about half as long on two CPUs. conftest.py gives every worker a
+# database and TEMP_DIR of its own (tests/test_run_directories.py). Not in
+# pytest.ini's addopts, so a plain `pytest`, a single file and a run under
+# -s or --pdb stay in one process.
+pytest-xdist>=3.8
 # starlette.testclient's HTTP backend. httpx2, not httpx: current Starlette
 # imports httpx2 first and only falls back to httpx with a deprecation
 # warning, and pytest.ini sets filterwarnings=default so that warning is
