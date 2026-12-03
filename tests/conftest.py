@@ -30,10 +30,32 @@ import tempfile
 # copies of test_revert_multiple_jobs run together failed three tests
 # between them. It also kept tests out of the folder a Remuxarr running on
 # the same machine uses.
+#
+# "A run" means each process, not each pytest command. A process started
+# from a test run inherits the environment this file has just written, and
+# setdefault would take those paths for configured ones: every pytest-xdist
+# worker shared the controller's database, deleting it as each one
+# started, and staged its first revert as the same revert_1.remuxarr_tmp
+# as the others, so revert and job tests failed whenever the suite ran
+# with -n. The collect-only run in test_deployment_config deleted the
+# parent run's database the same way. So the process that makes a
+# directory records itself in _RUN_OWNER, and a different process drops a
+# path that points into that directory before taking its own. A path
+# configured in the environment is kept, and so is the first import's
+# directory when this file is imported again in the same process, as
+# tests.conftest.
+_RUN_OWNER = "PYTEST_REMUXARR_RUN_DIR"
+_RUN_PATHS = (("REMUXARR_DATABASE_PATH", "remuxarr.db"), ("REMUXARR_TEMP_DIR", "tmp"))
 _run_dir = tempfile.mkdtemp(prefix="remuxarr-test-")
 atexit.register(shutil.rmtree, _run_dir, ignore_errors=True)
-os.environ.setdefault("REMUXARR_DATABASE_PATH", os.path.join(_run_dir, "remuxarr.db"))
-os.environ.setdefault("REMUXARR_TEMP_DIR", os.path.join(_run_dir, "tmp"))
+_owner_pid, _, _owner_dir = os.environ.get(_RUN_OWNER, "").partition(":")
+if _owner_pid != str(os.getpid()):
+    for _name, _leaf in _RUN_PATHS:
+        if _owner_dir and os.environ.get(_name) == os.path.join(_owner_dir, _leaf):
+            del os.environ[_name]
+    os.environ[_RUN_OWNER] = f"{os.getpid()}:{_run_dir}"
+for _name, _leaf in _RUN_PATHS:
+    os.environ.setdefault(_name, os.path.join(_run_dir, _leaf))
 
 # Start every run from an empty database, so a local run is the same run CI
 # gets.

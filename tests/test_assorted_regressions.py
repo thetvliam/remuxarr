@@ -473,8 +473,9 @@ def test_the_clear_database_fixture_does_not_leak_its_session_factory(tmp_path):
     single node from test_scan_and_cancellation.py rather than the whole
     module, so this test is never collected inside its own child. And it
     gets its own REMUXARR_DATABASE_PATH, because conftest deletes that
-    file on import and the child would otherwise delete the database the
-    parent run is still using.
+    file on import. conftest gives a child process a directory of its own
+    unless the parent's path was configured in the environment, and then
+    the child would delete the database the parent run is still using.
     """
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     result = subprocess.run(
