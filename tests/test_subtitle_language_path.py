@@ -574,6 +574,6 @@ def test_a_kept_subtitle_always_fix_tags_is_written_with_the_tag(tmp_path):
         ("copy_track", 4, "eng")], "fixture changed"
 
     result = asyncio.run(execute_ffmpeg(str(source), str(source), decision, tracks, job_id=1))
-    assert result.success, result.error_message
+    assert result.success, result.error
     assert _languages(result.output_path) == [
         ("video", None), ("audio", "jpn"), ("subtitle", "fre"), ("subtitle", "eng")]
