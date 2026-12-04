@@ -48,7 +48,8 @@ from app.core.langcodes import canonical, two_letter
 from app.core.plex import refresh_in_background
 from app.core import revert_lock
 from app.core.revert_capture import repoint_created_file
-from app.database.models import MediaFile, QueueItem, Track
+from app.core.sidecar_names import other_code, pending_original
+from app.database.models import MediaFile, QueueItem, RenamedSidecar, Track
 from app.database.session import get_app_settings, get_db
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,23 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
     if new_path == old_path:
         return old_path
 
+    # A name another subtitle of this file was renamed away from when the
+    # video's path changed, and which waits to be put back, is still the
+    # path Sonarr or Radarr hold for the old video until they scan again:
+    # a file put there now is recycled at that scan (sidecar_names). This
+    # one takes the other form of the code instead and is recorded the same
+    # way, so the scheduled restore gives it the two-letter name later.
+    held_for = None
+    if db is not None:
+        held_for = pending_original(db, flag.file_id, new_path)
+        swapped = other_code(lang_tag) if held_for is not None else None
+        if swapped:
+            wanted = new_path
+            parts[index] = swapped
+            new_path = os.path.join(directory, ".".join(parts))
+        else:
+            held_for = None
+
     # (old name, new name) of a file embedded_first moved out of the way.
     moved_aside = None
     if os.path.exists(new_path):
@@ -242,6 +260,13 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
     # only appears once someone adds that caller.
     flag.extracted_path = new_path
     logger.info("Renamed %s → %s", old_path, new_path)
+    if held_for is not None:
+        stat = os.stat(new_path)
+        db.add(RenamedSidecar(
+            file_id=flag.file_id, original_path=wanted, renamed_path=new_path,
+            from_video_path=held_for.from_video_path,
+            video_path=held_for.video_path,
+            size=stat.st_size, mtime=stat.st_mtime))
 
     if db is not None:
         if moved_aside is not None:

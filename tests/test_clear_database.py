@@ -77,7 +77,8 @@ def _populate(db, recycle):
     """One media file with a row in every table that references it."""
     from app.database.models import (
         Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction,
-        PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track,
+        PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint,
+        SubtitleLanguageFlag, Track,
     )
 
     media = MediaFile(path="/m/Show.mkv", filename="Show.mkv", directory="/m",
@@ -106,6 +107,9 @@ def _populate(db, recycle):
                     manifest=json.dumps({"version": 2, "streams": []}),
                     original_path=media.path,
                     processed_size=100, processed_mtime=1.0),
+        RenamedSidecar(file_id=media.id, original_path="/m/Show.en.srt",
+                       renamed_path="/m/Show.eng.srt",
+                       from_video_path=media.path, video_path="/m/Show.mp4"),
     ])
     db.commit()
     return media, sidecar

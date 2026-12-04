@@ -324,6 +324,10 @@ def clear_database(db: Session = Depends(get_db)):
     the rows are gone, so skipping that leaks the recycle volume until the
     retention sweep's orphan pass ages them out.
 
+    RenamedSidecar (a subtitle renamed at a path change, waiting to have
+    its name put back) is deleted too: like the flags above, a row left
+    with a stale file_id would follow id reuse to an unrelated file.
+
     Refused with 409 while a job or an AC3 Forge run is processing, a
     revert is running or a scan is in progress. Each went on writing after
     a wipe: a job finishing afterwards recorded its revert point under the
@@ -343,7 +347,8 @@ def clear_database(db: Session = Depends(get_db)):
     from app.core.recycle import delete_sidecar
     from app.database.models import (
         Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction,
-        PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track,
+        PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint,
+        SubtitleLanguageFlag, Track,
     )
 
     with revert_lock.CLAIM_LOCK:
@@ -380,6 +385,7 @@ def clear_database(db: Session = Depends(get_db)):
             "plex_analyze_backlog": db.query(PlexAnalyzeBacklog).delete(),
             "audio_language_flags": db.query(AudioLanguageFlag).delete(),
             "subtitle_language_flags": db.query(SubtitleLanguageFlag).delete(),
+            "renamed_sidecars":     db.query(RenamedSidecar).delete(),
             "revert_points":        db.query(RevertPoint).delete(),
             "tracks":               db.query(Track).delete(),
             "media_files":          db.query(MediaFile).delete(),

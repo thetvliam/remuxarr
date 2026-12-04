@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3277 tests across 151 test files, plus 810 frontend tests under
+3318 tests across 152 test files, plus 810 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 
@@ -175,8 +175,8 @@ acts on it.
 `test_subtitle_extraction_routing.py`,
 `test_subtitle_cascade_review.py`, `test_staging_progress.py`,
 `test_source_changed_mid_job.py`, `test_output_name_taken.py`,
-`test_existing_subtitle_files.py`, `test_timeout_logging.py`,
-`test_mp4_track_titles.py`, `test_stream_flags.py`,
+`test_existing_subtitle_files.py`, `test_sidecar_renames.py`,
+`test_timeout_logging.py`, `test_mp4_track_titles.py`, `test_stream_flags.py`,
 `test_quicktime_files.py`, `test_mp4_chapter_track.py`,
 `test_timecode_track.py`, `test_data_streams.py`,
 `test_recording_signs.py`, `test_creation_date.py`,
@@ -288,6 +288,11 @@ decides, and the default numbers past the file instead. It also covers a job
 that stops short of success after extracting some subtitles: numbering past
 its own leftovers gave every failed attempt another `Movie.en.N.srt`, so the
 job now removes them.
+`test_sidecar_renames.py` covers the subtitles beside a file whose path a
+job changes: Sonarr and Radarr recycled every one still at a name they had
+linked to the old file, at the rescan Remuxarr asked for after converting
+it, so each is renamed to the other form of its language code first. It
+lists the folder at the moment the rescan is asked for.
 `test_timeout_logging.py` covers what the container log says when a run hits
 the job time limit: the remux's log line raised instead and left a
 traceback, and the other three left the reason out.

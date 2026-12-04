@@ -263,6 +263,12 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
 38. A chapter named in several languages, in a file FFmpeg wrote, carries
     the name in the first language Keep Audio then Keep Subtitle Languages
     names that it has, or its first name. FFmpeg alone took the last.
+39. After a job that changed a file's path, no subtitle named after it is
+    at a name that held one before the job, if that name's language code
+    has another form (`sidecar_names.other_form`): Sonarr and Radarr send
+    a subtitle still at a name they linked to the old path to their
+    Recycle Bin. A name with no code, or `und`, has no other form and is
+    left. Its text is check 5's.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its

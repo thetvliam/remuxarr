@@ -100,6 +100,11 @@ Each profile is checked against invariants instead:
  38. A chapter named in several languages, in a file FFmpeg wrote, carries
      the name in the first language Keep Audio then Keep Subtitle Languages
      names that it has, or its first name. Worked out here.
+ 39. After a job that changed a file's path, no subtitle named after it is
+     at a name that held one before the job, if that name's language code
+     has another form: Sonarr and Radarr recycle a subtitle still at a
+     name they linked to the old path (sidecar_names). Its text is check
+     5's.
 
 Every question is answered as the profile's runner choices say, through
 the app's own route functions: after the scan and after each queue run,
@@ -2566,6 +2571,17 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
             find(8, source, "container changed but the source is still there")
     elif source != output:
         find(8, source, f"no container change, yet the output is {Path(output).name}")
+
+    # 39. The path changed, so a subtitle still at a name it held before
+    # (and linked to the source by Sonarr or Radarr) would be recycled at
+    # their next scan. Names with no other form (no code, und) are left
+    # there by design. Several jobs: the before is the first job's.
+    if not several and source != output and not os.path.exists(source):
+        from app.core.sidecar_names import other_form
+        for p in sorted(srt_before):
+            if p in after and other_form(str(lib / p), source) is not None:
+                find(39, source, f"{Path(p).name} is still at the name it had "
+                                 f"beside {Path(source).name}")
     if not os.path.exists(output):
         find(2, source, f"the output {Path(output).name} does not exist")
         return

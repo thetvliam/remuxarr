@@ -709,6 +709,35 @@ class SubtitleLanguageFlag(Base):
     media_file = relationship("MediaFile", backref="subtitle_language_flag")
 
 
+class RenamedSidecar(Base):
+    """
+    A subtitle file Remuxarr renamed when its video's path changed, waiting
+    for its original name to be put back. sidecar_names.py says why the
+    rename is made.
+
+    Recorded because nothing else can tell these apart afterwards: a
+    Movie.eng.srt Remuxarr renamed and one the user or Bazarr wrote look
+    the same on disk.
+
+    from_video_path is the video's path before the change, the one the
+    original name can still be linked to in Sonarr or Radarr; video_path is
+    where the video went. size and mtime are the renamed file's, which a
+    rename keeps, so a file replaced or edited since is told apart.
+    """
+    __tablename__ = "renamed_sidecars"
+
+    id              = Column(Integer, primary_key=True, index=True)
+    file_id         = Column(Integer, ForeignKey("media_files.id", ondelete="CASCADE"),
+                             nullable=False, index=True)
+    original_path   = Column(String, nullable=False)
+    renamed_path    = Column(String, nullable=False)
+    from_video_path = Column(String, nullable=False)
+    video_path      = Column(String, nullable=False)
+    size            = Column(BigInteger)
+    mtime           = Column(Float)
+    renamed_at      = Column(DateTime, default=utcnow)
+
+
 class RevertPoint(Base):
     """
     One row per processed file that can still be reverted to its original
