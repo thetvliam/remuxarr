@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3340 tests across 153 test files, plus 817 frontend tests under
+3350 tests across 153 test files, plus 817 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 
@@ -23,9 +23,11 @@ unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
 set is shared by every process, so run serially with either one set. A test
 that leaves the revert lock held fails (conftest's guard): in a parallel run
 the next test in a worker can come from any module. So does a test that leaves
-a new attribute on an app module: keep a fake's state there with
-`monkeypatch.setattr(module, name, value, raising=False)`, which removes it
-when the test ends. Tests that look for their own processes match on an
+an app module different from how it found it: a new name, a name holding a
+different object (even an equal one), or a set, dict, list or deque with
+different contents. Change module state with `monkeypatch.setattr` (with
+`raising=False` for a new name) or `monkeypatch.setitem`, which undo it when
+the test ends. Tests that look for their own processes match on an
 argument unique to the run.
 
 ## What's here
@@ -588,7 +590,9 @@ release nobody was told about is the one that renamed their settings.
 - No inter-file ordering dependence: any file can be run alone.
 - Module-level state (caches, refresh keys, worker globals) is reset by an
   autouse fixture wherever it exists, since a leaked entry can make a broken
-  lookup look like it works.
+  lookup look like it works. The test must still end with the state it
+  found, which a reset through monkeypatch gives: conftest's guard fails one
+  that does not.
 - `pytest.ini` sets `filterwarnings = default`, so new warnings are visible
   rather than swallowed. **A clean run now prints no warnings at all**, which
   is what makes that setting worth having: anything in the summary is new and

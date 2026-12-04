@@ -121,64 +121,121 @@ def _the_revert_lock_is_released_when_a_test_ends():
         )
 
 
-def _app_module_names():
-    """The names in each imported app.* module, by module name."""
-    # A copy of each namespace taken in one step: a worker thread a test
-    # left running can bind a name while this reads.
-    return {name: set(module.__dict__.copy())
+def _app_module_state():
+    """The state of each imported app.* module (app_module_names.state_of)."""
+    return {name: app_module_names.state_of(module)
             for name, module in list(sys.modules.items())
             if module is not None and app_module_names.is_app_module(name)}
 
 
-@pytest.fixture(autouse=True)
-def _no_attribute_is_left_on_an_app_module():
-    """
-    Fail a test that leaves a new attribute on an app module, and remove it.
+def _put_back(value, contents):
+    """Give a set, dict, list or deque the contents it had, in place."""
+    value.clear()
+    if isinstance(value, (dict, set)):
+        value.update(contents)
+    else:
+        value.extend(contents)
 
-    Five fixtures kept their recorded calls on the real modules
-    (plex._calls, scheduler._cfg and others), and every one stayed there
-    for the rest of the run. Nothing in the app read them, but a module is
-    shared by every later test in the process, and a name a test invents
-    there is the start of state another test can trip over. Set it with
-    monkeypatch.setattr(module, name, value, raising=False), which removes
-    it when the test ends.
+
+# Its name decides when it runs. pytest sets up the autouse fixtures of one
+# file in the order of their names, not the order they are written, and
+# tears them down in reverse, so this guard, sorting before
+# _the_revert_lock_is_released_when_a_test_ends, is checked after it: that
+# guard has already released the lock and named the leak, and the lock's
+# state is as the test found it by the time this one looks. A name sorting
+# after it would put the lock back here first, under a message about module
+# state; tests/test_revert_lock_guard.py fails if that happens.
+@pytest.fixture(autouse=True)
+def _app_modules_are_left_as_the_test_found_them():
+    """
+    Fail a test that leaves an app module different from how it found it,
+    and put the module back.
+
+    Three kinds of difference are counted:
+
+      • a new name. Five fixtures kept their recorded calls on the real
+        modules (plex._calls, scheduler._cfg and others), and every one
+        stayed there for the rest of the run;
+      • a name that holds a different object. The scan route's progress
+        counters, the worker's task and running flag, its forge run and
+        the scheduler's last check were left changed by 37 tests, through
+        the route fixture's own reset, start_worker, _loop and the app's
+        lifespan. The same object, not an equal value: 17 of the 19 that
+        left the scan route's counters left an equal dict, and code that
+        imported the name holds the old one;
+      • a set, dict, list or deque whose contents changed. None did when
+        this was added, which is the reason to keep it so: a worker set
+        left holding a job id makes that id look active to every later
+        test in the process.
+
+    Nothing in the app read any of them in a way another test saw, but a
+    module is shared by every later test in the process, and what one test
+    leaves there is state another can trip over. Change it with
+    monkeypatch (setattr, with raising=False for a new name, or setitem),
+    which puts it back when the test ends.
 
     An autouse fixture here is set up before monkeypatch, so its check runs
     after monkeypatch has undone its changes. A module the test imported
-    for the first time is compared with its names when its import finished
-    (tests/app_module_names.py). Not counted as left: a submodule's name,
-    which its first import binds in its package, and dunder names, since a
-    warning raised from app code adds __warningregistry__.
-    A name that already existed and was rebound is not seen here (the
-    worker's and the scan route's own flags; PARKED item 35).
+    for the first time is compared with its state when its import finished,
+    and what an import changed in the modules already imported is taken as
+    it left them (tests/app_module_names.py). Not counted: a submodule's
+    name, which its first import binds in its package, and dunder names,
+    since a warning raised from app code adds or fills __warningregistry__.
 
-    Removed before failing, as the revert lock guard releases first, so the
-    failure stays with the test that caused it.
-    tests/test_module_attribute_guard.py runs a leaking test through this
+    Not seen: what an object held by a module holds (an attribute of
+    app.config.settings, the WebSocket manager's connections), contents
+    below the first level, and a change made later by a thread an earlier
+    test left running, which would be blamed on the test running then.
+
+    Put back before failing, as the revert lock guard releases first, so
+    the failure stays with the test that caused it.
+    tests/test_module_attribute_guard.py runs leaking tests through this
     file to show it fails.
     """
-    before = _app_module_names()
+    before = _app_module_state()
+    app_module_names.SET_BY_IMPORT.clear()
     yield
-    left = []
+    by_import = dict(app_module_names.SET_BY_IMPORT)
+    left, rebound, changed = [], [], []
     for name, module in list(sys.modules.items()):
         if module is None or not app_module_names.is_app_module(name):
             continue
-        names = before[name] if name in before else app_module_names.AT_IMPORT[name]
+        then = dict(before[name] if name in before else app_module_names.AT_IMPORT[name])
+        # What a module's first import did here is not the test's doing,
+        # and is not undone (tests/app_module_names.py).
+        then.update({attr: state for (owner, attr), state in by_import.items()
+                     if owner == name})
         namespace = module.__dict__.copy()
-        for attr in sorted(set(namespace) - names):
+        for attr in sorted(namespace):
             if attr.startswith("__") and attr.endswith("__"):
                 continue
-            if sys.modules.get(f"{name}.{attr}") is namespace[attr]:
+            if attr not in then:
+                if sys.modules.get(f"{name}.{attr}") is namespace[attr]:
+                    continue
+                left.append((module, attr))
                 continue
-            left.append((module, attr))
+            value, contents = then[attr]
+            if namespace[attr] is not value:
+                rebound.append((module, attr, value))
+            elif contents is not None and contents != value:
+                changed.append((module, attr, value, contents))
     for module, attr in left:
         delattr(module, attr)
-    if left:
+    for module, attr, value in rebound:
+        setattr(module, attr, value)
+    for module, attr, value, contents in changed:
+        _put_back(value, contents)
+    found = (
+        [f"left {module.__name__}.{attr} on the module" for module, attr in left]
+        + [f"rebound {module.__name__}.{attr}" for module, attr, _ in rebound]
+        + [f"changed what {module.__name__}.{attr} holds"
+           for module, attr, _, _ in changed]
+    )
+    if found:
         pytest.fail(
-            "the test left "
-            + ", ".join(f"{module.__name__}.{attr}" for module, attr in left)
-            + " on the module; set it with monkeypatch.setattr(..., "
-            "raising=False) so it goes when the test ends",
+            "the test " + ", ".join(found) + "; make the change with "
+            "monkeypatch (setattr, with raising=False for a new name, or "
+            "setitem) so it is undone when the test ends",
             pytrace=False,
         )
 
