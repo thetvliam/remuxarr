@@ -262,6 +262,142 @@ describe("MaintenanceSection — orphaned removal", () => {
 
 
 /**
+ * Check for Orphaned Files used to check again on every press, so once shown
+ * the list (or the line saying there is nothing) could not be put away. Once
+ * something is shown the button reads HIDE and clears it without asking the
+ * server, as Show Excluded Files does.
+ *
+ * Verified by mutation, 5 applied, 5 killed. Run first against the whole
+ * unchanged frontend suite, each survived: the label never turning to HIDE,
+ * HIDE checking again rather than hiding, HIDE offered only for a non-empty
+ * list, hiding leaving a waiting removal armed, and the button left enabled
+ * while a removal runs.
+ */
+describe("MaintenanceSection — hiding the orphaned-files result", () => {
+  beforeEach(() => { vi.unstubAllGlobals(); });
+
+  const checkButton = () => screen.getByRole("button", { name: /ORPHANED FILES|CHECKING/i });
+  const checkCalls = () => fetch.mock.calls
+    .filter(([url]) => String(url).endsWith("/api/scan/orphaned")).length;
+
+  /** Hand removal requests to the test to answer, and fail every check
+   *  after the first when failLaterChecks is set; everything else goes to
+   *  mockApi's fake. */
+  const holdingApi = ({ failLaterChecks = false } = {}) => {
+    const { removeCalls } = mockApi();
+    const inner = global.fetch;
+    const held = [];
+    let checks = 0;
+    vi.stubGlobal("fetch", vi.fn((url, opts) => {
+      const u = String(url);
+      if (u.includes("/api/scan/orphaned/remove")) {
+        removeCalls.push(JSON.parse(opts.body));
+        return new Promise((resolve) => held.push(
+          () => resolve({ ok: true, json: async () => ({ removed: 1 }) })));
+      }
+      if (u.endsWith("/api/scan/orphaned") && failLaterChecks && checks++ > 0)
+        return Promise.resolve({ ok: false, json: async () => ({ detail: "refused" }) });
+      return inner(url, opts);
+    }));
+    return { removeCalls, held };
+  };
+
+  it("hides the list without asking the server, and checks afresh after", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(checkButton());
+    await screen.findByText(ORPHAN.filename);
+    expect(checkButton()).toHaveTextContent("HIDE ORPHANED FILES");
+
+    await user.click(checkButton());
+    expect(screen.queryByText(ORPHAN.filename)).not.toBeInTheDocument();
+    expect(checkButton()).toHaveTextContent("CHECK FOR ORPHANED FILES");
+    expect(checkCalls()).toBe(1);
+
+    await user.click(checkButton());
+    await screen.findByText(ORPHAN.filename);
+    expect(checkCalls()).toBe(2);
+  });
+
+  it("hides the line saying nothing was found", async () => {
+    mockApi({ orphaned: [] });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(checkButton());
+    await screen.findByText(/No orphaned entries found/);
+    expect(checkButton()).toHaveTextContent("HIDE ORPHANED FILES");
+
+    await user.click(checkButton());
+    expect(screen.queryByText(/No orphaned entries found/)).not.toBeInTheDocument();
+    expect(checkCalls()).toBe(1);
+  });
+
+  it("stays on CHECK when a check after hiding fails", async () => {
+    holdingApi({ failLaterChecks: true });
+    const user = userEvent.setup();
+    const { toast } = setup();
+
+    await user.click(checkButton());
+    await screen.findByText(ORPHAN.filename);
+    await user.click(checkButton());
+    await user.click(checkButton());
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("refused", "error"));
+    expect(checkButton()).toHaveTextContent("CHECK FOR ORPHANED FILES");
+    expect(screen.queryByText(ORPHAN.filename)).not.toBeInTheDocument();
+  });
+
+  it("cancels a removal waiting for its second click", async () => {
+    /* The armed window belongs to the section and outlives the list. All of
+       this happens well inside CONFIRM_MS, so without the disarm the single
+       click at the end would remove the row. */
+    const { removeCalls } = mockApi();
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(checkButton());
+    await screen.findByText(ORPHAN.filename);
+    await user.click(screen.getByText(ORPHAN.filename));
+    await user.click(removeButton());
+    expect(removeButton()).toHaveTextContent(/CONFIRM/i);
+
+    await user.click(checkButton());
+    await user.click(checkButton());
+    await screen.findByText(ORPHAN.filename);
+    await user.click(screen.getByText(ORPHAN.filename));
+    await user.click(removeButton());
+
+    expect(removeCalls).toHaveLength(0);
+    expect(removeButton()).toHaveTextContent(/CONFIRM/i);
+  });
+
+  it("cannot be hidden while a removal runs", async () => {
+    /* The removal ends by checking again, so a list hidden while it ran
+       would come straight back. Whether the button is disabled is the only
+       difference: clicking an enabled HIDE here ends with the list showing
+       too, put back by that check. */
+    const { removeCalls, held } = holdingApi();
+    const user = userEvent.setup();
+    const { toast } = setup();
+
+    await removeOrphans(user);
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(removeCalls).toHaveLength(1);
+    expect(removeButton()).toHaveTextContent("REMOVING");
+    expect(checkButton()).toHaveTextContent("HIDE ORPHANED FILES");
+    expect(checkButton()).toBeDisabled();
+
+    await act(async () => { held[0](); });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Removed 1 orphaned entry", "info"));
+    await waitFor(() => expect(checkButton()).toBeEnabled());
+  });
+});
+
+
+/**
  * Placed here rather than with the SettingsPage tests because the subject is
  * the same one this file exists for: whether a removal actually reaches the
  * dashboard. The tests above prove MaintenanceSection calls its callback;

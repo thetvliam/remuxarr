@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3340 tests across 153 test files, plus 812 frontend tests under
+3340 tests across 153 test files, plus 817 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 

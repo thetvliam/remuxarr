@@ -27,8 +27,12 @@ import { startRecheck } from "./startRecheck";
  * 4. Force Full Rescan — clears the fingerprint cache so the next scan
  *    re-probes every file rather than skipping unchanged ones.
  *
- * 5. Orphaned Files — find and remove DB rows whose file is gone.
+ * 5. Orphaned Files — find and remove DB rows whose file is gone. Once a
+ *    check has shown something, the list or the line saying there is
+ *    nothing, its button hides it again, as Show Excluded Files does; it
+ *    used to check again on every press, with no way to put the list away.
  *
+
  * Each toggle/tag saves immediately via PUT /api/settings/{key} so there's
  * no separate Save button needed. There is no PATCH route on that endpoint,
  * only GET and PUT.
@@ -356,6 +360,16 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     }
   };
 
+  // Hiding also cancels a removal waiting for its second click. The armed
+  // window belongs to the section, not to the list, so it outlives the
+  // list: hide, check again and tick a row, and one click within the window
+  // would remove it. Checking is reachable only through hiding now (the
+  // button is HIDE while anything is shown), so disarming here covers it.
+  const hideOrphaned = () => {
+    disarmOrphanedRemove();
+    setOrphanedChecked(false);
+  };
+
   const toggleOrphaned = (id) => {
     setOrphanedSelected(prev => {
       const next = new Set(prev);
@@ -616,10 +630,14 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     action={
       <Btn
       size="md"
-      label={orphanedLoading ? "CHECKING…" : "CHECK FOR ORPHANED FILES"}
+      label={orphanedLoading
+        ? "CHECKING…"
+        : orphanedChecked ? "HIDE ORPHANED FILES" : "CHECK FOR ORPHANED FILES"}
       color={orphanedLoading ? palette.muted : palette.blue}
-      onClick={checkOrphaned}
-      disabled={orphanedLoading}
+      onClick={orphanedChecked ? hideOrphaned : checkOrphaned}
+      // A removal ends by checking again, which would bring back a list
+      // hidden while it ran.
+      disabled={orphanedLoading || orphanedRemoving}
       />
     }
     />
