@@ -49,6 +49,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+import sys
 import time
 from xml.etree import ElementTree
 
@@ -549,12 +550,23 @@ def _run_child_pytest(root, workdir, nodes):
     recorded: one (case, failed) pair per test case, where case is
     "module.path::name" and failed covers a failure or error in any phase.
     A collection error is recorded as a case named after the module alone.
+
+    sys.executable rather than "python3", so the child runs on the
+    interpreter and packages running this test: with a PATH whose python3
+    was another install, the child failed on a missing fastapi. And
+    -p no:randomly, because the leak shows only when test_clear_database.py
+    runs before the scan node: with pytest-randomly installed (not a
+    project dependency, but used deliberately), the child of a leaking
+    fixture passed on 4 of 8 seeds. -p no:randomly is accepted when the
+    plugin is not installed. A randomly option in PYTEST_ADDOPTS (which
+    the child inherits) would then be refused, and the child records no
+    results: that is reported above as could not be checked, not passed.
     """
     workdir.mkdir()
     report = workdir / "report.xml"
     result = subprocess.run(
-        ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-         f"--junitxml={report}", *nodes],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "-p", "no:randomly", f"--junitxml={report}", *nodes],
         cwd=root, capture_output=True, text=True,
         env={**os.environ, "REMUXARR_DATABASE_PATH": str(workdir / "child.db")},
     )
