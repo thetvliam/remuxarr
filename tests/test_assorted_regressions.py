@@ -50,6 +50,7 @@ import os
 import shutil
 import subprocess
 import time
+from xml.etree import ElementTree
 
 import pytest
 
@@ -476,18 +477,92 @@ def test_the_clear_database_fixture_does_not_leak_its_session_factory(tmp_path):
     file on import. conftest gives a child process a directory of its own
     unless the parent's path was configured in the environment, and then
     the child would delete the database the parent run is still using.
+
+    Only one shape of failure in the child is the leak: every
+    test_clear_database.py test passes and the scan node fails, as it did
+    (no such table: queue_items) before 2fdd615. Anything else used to be
+    reported as the leak too, so the child writes junitxml and the message
+    follows what failed there. A test_clear_database.py failure or error
+    (its own assertion, conftest's guard at teardown, a collection error)
+    means the leak could not be checked; the test still fails, because a
+    skip would read as cover it does not give. A non-zero exit with no
+    test failing is said as such. When the scan node fails, a second child
+    runs it alone: failing there too, it fails for a reason of its own.
+    That run costs nothing while the pair passes.
+
+    Each case was built in a scratch copy and the test run against it,
+    first unchanged (all six gave the leak message) and then as written,
+    where each gives its own: the fixture's import moved back under its
+    patch (the leak), an assertion failing in a test_clear_database.py
+    test, a test there leaving a new name on app.core.worker (guard), a
+    syntax error in it, the scan node failing outright, and a
+    pytest_sessionfinish hook setting exit status 1 with every test
+    passed. Four mutants of this test, each checked against all six cases,
+    each turned at least one message wrong: the control run removed, the
+    test_clear_database.py branch removed, the no-test-failed branch
+    removed, and the control's condition inverted. Nothing in the suite
+    can see these; this record is their protection.
     """
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    result = subprocess.run(
-        ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-         "tests/test_clear_database.py",
-         "tests/test_scan_and_cancellation.py"
-         "::test_abort_job_resets_delta_sentinels"],
-        cwd=root, capture_output=True, text=True,
-        env={**os.environ, "REMUXARR_DATABASE_PATH": str(tmp_path / "child.db")},
-    )
-    assert result.returncode == 0, (
+    scan_node = ("tests/test_scan_and_cancellation.py"
+                 "::test_abort_job_resets_delta_sentinels")
+    pair, cases = _run_child_pytest(
+        root, tmp_path / "pair", ["tests/test_clear_database.py", scan_node])
+    if pair.returncode == 0:
+        return
+
+    wipe_failed = [case for case, failed in cases
+                   if failed and case.startswith("tests.test_clear_database")]
+    if wipe_failed or not cases:
+        pytest.fail(
+            "test_clear_database.py did not pass in the child process, so "
+            "whether its client fixture leaks its session factory could not "
+            f"be checked (child exit {pair.returncode}). Failed or errored "
+            "there: " + (", ".join(wipe_failed) or "no test results recorded")
+            + "\n" + pair.stdout[-3000:])
+
+    scan_failed = any(failed for case, failed in cases
+                      if case.startswith("tests.test_scan_and_cancellation"))
+    if not scan_failed:
+        pytest.fail(
+            f"the child process exited {pair.returncode} although no test "
+            "in it failed, so this is not the session-factory leak; its "
+            "output:\n" + pair.stdout[-3000:])
+
+    alone, _ = _run_child_pytest(root, tmp_path / "alone", [scan_node])
+    if alone.returncode != 0:
+        pytest.fail(
+            f"{scan_node} fails when run on its own as well, so its failure "
+            "after test_clear_database.py says nothing about a leaked "
+            "session factory; run alone:\n" + alone.stdout[-3000:])
+
+    pytest.fail(
         "test_clear_database.py's client fixture leaked its in-memory "
         "session factory into a module-level SessionLocal copy:\n"
-        + result.stdout[-3000:]
+        + pair.stdout[-3000:])
+
+
+def _run_child_pytest(root, workdir, nodes):
+    """
+    Run `nodes` in a child pytest with a database of its own (see the
+    docstring above for why), and return the result with what junitxml
+    recorded: one (case, failed) pair per test case, where case is
+    "module.path::name" and failed covers a failure or error in any phase.
+    A collection error is recorded as a case named after the module alone.
+    """
+    workdir.mkdir()
+    report = workdir / "report.xml"
+    result = subprocess.run(
+        ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         f"--junitxml={report}", *nodes],
+        cwd=root, capture_output=True, text=True,
+        env={**os.environ, "REMUXARR_DATABASE_PATH": str(workdir / "child.db")},
     )
+    cases = []
+    if report.exists():
+        for case in ElementTree.parse(report).iter("testcase"):
+            classname, name = case.get("classname", ""), case.get("name", "")
+            label = f"{classname}::{name}" if classname else name
+            failed = any(child.tag in ("failure", "error") for child in case)
+            cases.append((label, failed))
+    return result, cases
