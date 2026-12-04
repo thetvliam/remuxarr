@@ -348,8 +348,10 @@ def test_a_real_job_leaves_the_existing_subtitle_alone(lib):
 
     assert outcome.success, outcome.error
     assert not extracted.exists(), "the job's own subtitle file was left behind"
-    # A revert does not rename anything yet, so it stays where the job put it.
-    assert hashlib.sha256(renamed.read_bytes()).hexdigest() == lib.bazarr_sha
+    # The revert brings back the MKV its old name was linked to, so the
+    # name comes back too.
+    assert not renamed.exists()
+    assert hashlib.sha256(lib.bazarr.read_bytes()).hexdigest() == lib.bazarr_sha
 
 
 # ── Embedded first ───────────────────────────────────────────────────────────
@@ -449,7 +451,11 @@ def test_the_embedded_subtitle_takes_the_name_and_the_old_file_is_kept(lib):
     assert outcome.success, outcome.error
     assert not lib.bazarr.exists() and not renamed.exists(), (
         "the extracted file was left behind")
-    assert hashlib.sha256(moved.read_bytes()).hexdigest() == lib.bazarr_sha
+    # The moved file keeps its number, but the revert changed the video's
+    # path back, and that name is linked to the MP4 by now: renamed too.
+    assert not moved.exists()
+    assert hashlib.sha256((lib.library / "Movie.eng.2.srt").read_bytes()).hexdigest() \
+        == lib.bazarr_sha
 
 
 @needs_ffmpeg

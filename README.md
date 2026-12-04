@@ -298,7 +298,7 @@ Imports are ignored until **Media Library Paths** are set (**Settings → Librar
 
 **Enable Sonarr Integration** (with Sonarr's URL and API key) is separate: after each job, Remuxarr asks Sonarr to rescan the series, so Sonarr picks up a file whose name or extension changed. Webhooks are accepted whether it is on or not. Radarr's works the same way.
 
-**Subtitle files when a conversion changes a file's name.** Sonarr and Radarr record each subtitle file beside an episode or movie by its path alone. When a conversion changes the video's name (`Movie.mkv` to `Movie.mp4`), their next scan, the one Remuxarr asks for or their own, finds the old name gone and sends every subtitle still at a name they linked to it to their Recycle Bin, or deletes it if no Recycle Bin is set. So at a conversion Remuxarr renames each subtitle file that was beside the video before the job to the other form of its language code: `Movie.en.srt` becomes `Movie.eng.srt` (`Movie.de.srt` becomes `Movie.ger.srt`, the ISO 639-2/B code Plex's documentation names), and a `Movie.eng.srt` becomes `Movie.en.srt`. Sonarr then drops its old record without recycling anything and links the renamed file to the new video. A subtitle the job extracts keeps its name, as Sonarr has never seen it. Not covered: a subtitle whose name has no language code, or `und`, or a language with no two-letter code, which keeps its name (the container log names it); a subtitle not named after the video; and other files Sonarr links the same way, such as an `.nfo` or a thumbnail, whose names players read exactly.
+**Subtitle files when a conversion changes a file's name.** Sonarr and Radarr record each subtitle file beside an episode or movie by its path alone. When a conversion changes the video's name (`Movie.mkv` to `Movie.mp4`), their next scan, the one Remuxarr asks for or their own, finds the old name gone and sends every subtitle still at a name they linked to it to their Recycle Bin, or deletes it if no Recycle Bin is set. So at a conversion, and at a revert that changes the extension back, Remuxarr renames each subtitle file that was beside the video before it to the other form of its language code: `Movie.en.srt` becomes `Movie.eng.srt` (`Movie.de.srt` becomes `Movie.ger.srt`, the ISO 639-2/B code Plex's documentation names), and a `Movie.eng.srt` becomes `Movie.en.srt`. Sonarr then drops its old record without recycling anything and links the renamed file to the new video. A subtitle the job extracts keeps its name, as Sonarr has never seen it, and a revert gives a renamed subtitle its own name back, as it restores the file that name belonged to. Not covered: a subtitle whose name has no language code, or `und`, or a language with no two-letter code, which keeps its name (the container log names it); a subtitle not named after the video; and other files Sonarr links the same way, such as an `.nfo` or a thumbnail, whose names players read exactly.
 
 ## Reverting a processed file
 
@@ -380,7 +380,9 @@ or that arrives while the job runs, is not overwritten in the first place: the
 extracted one is saved under the next free number, such as `Movie.en.2.srt`.
 The **Existing Subtitle Files** setting can make extraction replace it instead,
 which a revert cannot undo, or give the extracted subtitle the name and move
-the existing file to the next free number, where a revert leaves it. Setting
+the existing file to the next free number, where a revert leaves it (with the
+other form of its language code, if the revert changes the file's extension:
+see Connecting Sonarr and Radarr). Setting
 an extracted subtitle's language in Subtitle Language Review renames it by the
 same rule, except that a rename never replaces a file: under Replace it takes
 the next free number too, because the name can belong to another subtitle

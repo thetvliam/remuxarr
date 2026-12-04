@@ -104,7 +104,8 @@ Each profile is checked against invariants instead:
      at a name that held one before the job, if that name's language code
      has another form: Sonarr and Radarr recycle a subtitle still at a
      name they linked to the old path (sidecar_names). Its text is check
-     5's.
+     5's. The same goes after each revert below that changes the path
+     back, reported under this number too.
 
 Every question is answered as the profile's runner choices say, through
 the app's own route functions: after the scan and after each queue run,
@@ -151,6 +152,8 @@ revert route refuses one), and:
      the file's own, as check 30 compares them, with none added.
  12. The restored file probes and decodes cleanly.
  13. The job's other files are back as they were, and nothing else moved.
+     A subtitle the revert renamed (check 39) counts at the name the job
+     recorded, when that is the other form of its own.
  14. A revert leaves no answer or confirmation stored for the file, and a
      full rescan then decides the restored file exactly as the first scan
      decided the original, before any question was answered: the same
@@ -2270,6 +2273,17 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         if output != source and os.path.exists(output):
             find(10, source, f"the processed {e['output']} is still there after the revert")
 
+        # 39. The revert changed the path back, so no subtitle may be left
+        # at a name it held beside the processed file (sidecar_names).
+        if output != source and not os.path.exists(output):
+            from app.core.sidecar_names import other_form
+            prefix = Path(e["output"]).with_suffix("").as_posix() + "."
+            for p in sorted(pre_revert):
+                if (p.startswith(prefix) and p.endswith(".srt") and (lib / p).exists()
+                        and other_form(str(lib / p), output) is not None):
+                    find(39, source, f"{Path(p).name} is still at the name it had "
+                                     f"beside {Path(output).name} after the revert")
+
         # 15. The point is spent.
         with S.SessionLocal() as db:
             left = db.query(RevertPoint).filter(RevertPoint.file_id == file_id).count()
@@ -2432,6 +2446,24 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
     now = inventory(lib)
     mode = cfg.get("existing_srt_handling")
     mine: set[str] = set()
+    # A revert that changed the path renames the subtitles beside it to the
+    # other form of their code (check 39). Each is read back here at the
+    # name the job recorded for it when that is its other form, so the
+    # rules below judge it as the file it is: under embedded_first the file
+    # moved aside to Movie.en.2.srt is at Movie.eng.2.srt now, and still
+    # "stays moved".
+    from app.core.sidecar_names import other_form
+    for e in reverted:
+        if e["output"] == rel(e["source"]):
+            continue
+        touched = set(e.get("touched", []))
+        prefix = Path(e["output"]).with_suffix("").as_posix() + "."
+        for p in [p for p in now if p.startswith(prefix) and p not in touched]:
+            back = next((q for q in touched if q not in now and
+                         other_form(str(lib / q), e["source"]) == str(lib / p)), None)
+            if back is not None:
+                now[back] = now.pop(p)
+                mine.add(p)
     for e in reverted:
         source_rel = rel(e["source"])
         mine.update(e.get("touched", []))

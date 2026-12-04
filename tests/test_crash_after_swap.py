@@ -380,7 +380,9 @@ def test_a_point_finished_at_startup_finds_a_renamed_extraction(lib, monkeypatch
 
     _revert_the_point(lib)
 
-    assert sorted(os.listdir(lib.library)) == ["Movie.en.2.srt", "Movie.mkv"]
+    # The file moved aside keeps its number, and takes the other form of
+    # its code as the revert changes the path back (sidecar_names).
+    assert sorted(os.listdir(lib.library)) == ["Movie.eng.2.srt", "Movie.mkv"]
 
 
 @needs_ffmpeg

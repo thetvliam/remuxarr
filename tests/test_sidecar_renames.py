@@ -69,6 +69,22 @@ Not run: the rename moved after the rescan. The rescan is sent by
 _after_job, which runs only once complete() has returned, and there is
 nothing there to rename with; the at-rescan assertions pin the order as it
 stands.
+
+Then a revert that changes the path back, which renames the same way.
+Verified by mutation, 6 applied, 5 killed, 1 equivalent. Baseline: the
+tests before these (the commit above's), with the three that pinned a
+revert leaving the names alone deselected, over the same scope plus
+test_revert_execution.py, test_revert_no_sidecar.py and
+test_revert_multiple_jobs.py. The revert not renaming, and renaming beside
+a processed file it could not remove, survived it and are killed here
+(the revert tests; could not remove the processed file). Three were
+already killed by the tests of the commit above and are claimed by none
+here: renaming before the files the job created are removed (a revert
+still removes an extraction a later job renamed), and in the shared code a
+pending rename going back but keeping its record, or not going back at all
+(goes back when the video returns). Equivalent: listing the subtitles
+beside the destination rather than the processed file, as
+restore_destination keeps the processed file's folder and stem.
 """
 import asyncio
 import json
@@ -284,6 +300,103 @@ def test_a_revert_still_removes_an_extraction_a_later_job_renamed(lib):
 
     assert outcome.success, outcome.error
     assert sorted(os.listdir(lib.library)) == ["Show - S01E01.mkv"]
+
+
+# ── A revert ─────────────────────────────────────────────────────────────────
+
+def _revert(lib):
+    """The real revert, then what the revert route runs after it
+    (notify_after_revert), waiting for the rescan task it leaves."""
+    from app.core.revert_restore import restore_revert_point
+    from app.database.models import RevertPoint
+
+    with lib.Session() as db:
+        point = db.query(RevertPoint).one()
+        point_id, file_id = point.id, point.file_id
+
+    async def go():
+        outcome = await restore_revert_point(point_id)
+        assert outcome.success, outcome.error
+        await lib.worker.notify_after_revert(file_id, outcome.restored_path)
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        await asyncio.gather(*pending)
+    asyncio.run(go())
+
+
+@needs_ffmpeg
+def test_a_revert_that_changes_the_path_renames_the_sidecars(lib):
+    """The revert puts the MKV back and removes the MP4, and a subtitle
+    downloaded after the job is linked to the MP4 by then. Written against
+    06a8f17 with the others, and failing there the same way."""
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=[])
+    _run(lib, video)
+    assert (lib.library / "Show - S01E01.mp4").exists()
+    (lib.library / "Show - S01E01.fr.srt").write_text(SRT.format("BONJOUR"))
+
+    _revert(lib)
+
+    at_rescan = lib.rescans[-1]
+    assert "Show - S01E01.mkv" in at_rescan and "Show - S01E01.mp4" not in at_rescan
+    assert "Show - S01E01.fr.srt" not in at_rescan, (
+        "the sidecar is still at the name Sonarr linked to the MP4 when the "
+        f"revert's rescan is asked for: {at_rescan}")
+    assert "BONJOUR" in (lib.library / "Show - S01E01.fre.srt").read_text()
+    assert _records(lib) == [("Show - S01E01.fr.srt", "Show - S01E01.fre.srt",
+                              "Show - S01E01.mp4", "Show - S01E01.mkv")]
+
+
+@needs_ffmpeg
+def test_a_revert_gives_a_renamed_sidecar_its_name_back(lib):
+    """The conversion renamed the downloaded subtitle; the revert brings back
+    the MKV that name was linked to, so the name comes back with it, and
+    nothing is left to put back later."""
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=[])
+    (lib.library / "Show - S01E01.en.srt").write_text(SRT.format("DOWNLOADED"))
+    _run(lib, video)
+    assert (lib.library / "Show - S01E01.eng.srt").exists()
+
+    _revert(lib)
+
+    assert lib.rescans[-1] == ["Show - S01E01.en.srt", "Show - S01E01.mkv"]
+    assert "DOWNLOADED" in (lib.library / "Show - S01E01.en.srt").read_text()
+    assert _records(lib) == []
+
+
+@needs_ffmpeg
+def test_a_revert_that_keeps_the_path_renames_nothing(lib):
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=["EXTRACTED"])
+    (lib.library / "Show - S01E01.fr.srt").write_text(SRT.format("DOWNLOADED"))
+    lib.setting("prefer_mp4_container", False)
+    _run(lib, video)
+
+    _revert(lib)
+
+    assert lib.rescans[-1] == ["Show - S01E01.fr.srt", "Show - S01E01.mkv"]
+    assert _records(lib) == []
+
+
+@needs_ffmpeg
+def test_a_revert_that_could_not_remove_the_processed_file_renames_nothing(lib, monkeypatch):
+    """Something replaced the MP4 between the revert's swap and its removal
+    (Sonarr importing an upgrade, say), so it stays, and with it the record
+    Sonarr links the subtitle to."""
+    import app.core.revert_restore as revert_restore
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=[])
+    _run(lib, video)
+    (lib.library / "Show - S01E01.fr.srt").write_text(SRT.format("BONJOUR"))
+    real = revert_restore.run_staged_subprocess
+
+    async def run(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        (lib.library / "Show - S01E01.mp4").write_bytes(b"an upgrade")
+        return result
+    monkeypatch.setattr(revert_restore, "run_staged_subprocess", run)
+
+    _revert(lib)
+
+    assert lib.rescans[-1] == ["Show - S01E01.fr.srt", "Show - S01E01.mkv",
+                               "Show - S01E01.mp4"]
+    assert _records(lib) == []
 
 
 # ── The names ────────────────────────────────────────────────────────────────

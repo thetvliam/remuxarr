@@ -268,7 +268,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     has another form (`sidecar_names.other_form`): Sonarr and Radarr send
     a subtitle still at a name they linked to the old path to their
     Recycle Bin. A name with no code, or `und`, has no other form and is
-    left. Its text is check 5's.
+    left. Its text is check 5's. The same goes after each revert that
+    changes the path back, reported under this number too.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -340,7 +341,9 @@ restored through the app's own `restore_revert_point`, and:
     frames pass, and the stream is listed as repackaged (below).
 12. The restored file probes and decodes cleanly.
 13. The job's other files are back as they were: extracted subtitle files
-    gone, everything else byte for byte, and nothing else touched.
+    gone, everything else byte for byte, and nothing else touched. A
+    subtitle a revert renamed (check 39) counts at the name the job
+    recorded, when that is the other form of its own.
 14. A full rescan plans the restored file exactly as it planned the original.
 15. The point is spent: no row left, its sidecar gone from the recycle
     folder, and no temp file left behind. No Forge job on the file is

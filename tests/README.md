@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3318 tests across 152 test files, plus 810 frontend tests under
+3322 tests across 152 test files, plus 810 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 
@@ -291,8 +291,9 @@ job now removes them.
 `test_sidecar_renames.py` covers the subtitles beside a file whose path a
 job changes: Sonarr and Radarr recycled every one still at a name they had
 linked to the old file, at the rescan Remuxarr asked for after converting
-it, so each is renamed to the other form of its language code first. It
-lists the folder at the moment the rescan is asked for.
+it, so each is renamed to the other form of its language code first, and the
+same at a revert that changes the path back. It lists the folder at the
+moment the rescan is asked for.
 `test_timeout_logging.py` covers what the container log says when a run hits
 the job time limit: the remux's log line raised instead and left a
 traceback, and the other three left the reason out.
