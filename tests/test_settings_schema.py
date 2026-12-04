@@ -20,7 +20,7 @@ another language's source with a regex is ugly and it is the only way to
 check this boundary from the backend suite — the alternative is the exact
 gap described above, which no amount of Python testing catches.
 
-UNRENDERED_KEYS is the sanctioned exception, deliberately small: three
+UNRENDERED_KEYS is the sanctioned exception, deliberately small: the
 keys with bespoke UI in MaintenanceSection.jsx. Adding to it is a claim
 that a setting is rendered somewhere else, and the test verifies that
 claim rather than taking it.
@@ -66,6 +66,7 @@ SETTINGS_PAGE = FRONTEND / "components" / "settings" / "SettingsPage.jsx"
 # directly — asserted below rather than trusted.
 UNRENDERED_KEYS = {
     "auto_cleanup_on_scan",
+    "restore_renamed_subtitles",
     "scheduled_scan_enabled",
     "scheduled_scan_times",
 }

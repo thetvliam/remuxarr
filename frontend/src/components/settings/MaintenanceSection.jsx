@@ -167,6 +167,7 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     scheduled_scan_enabled: false,
     scheduled_scan_times:   [],
     auto_cleanup_on_scan:   true,
+    restore_renamed_subtitles: false,
   });
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [cleanupResult,  setCleanupResult]  = useState(null); // null | number
@@ -196,12 +197,12 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
      * while the server had something else. The network-failure path already
      * behaved this way; only this one was unchecked.
      *
-     * The three fallbacks are deliberately not the same shape. Each matches
+     * The fallbacks are deliberately not all the same shape. Each matches
      * its own key's default in database/session.py — False for
-     * scheduled_scan_enabled, [] for scheduled_scan_times, True for
-     * auto_cleanup_on_scan — so a value the server omits reads the way the
-     * server would treat it. Normalising them to one form would put a wrong
-     * default on two of the three. */
+     * scheduled_scan_enabled and restore_renamed_subtitles, [] for
+     * scheduled_scan_times, True for auto_cleanup_on_scan — so a value the
+     * server omits reads the way the server would treat it. Normalising
+     * them to one form would put a wrong default on some of them. */
     const readSetting = async (key) => {
       const r = await fetch(`${api}/api/settings/${key}`);
       if (!r.ok) throw new Error(`HTTP ${r.status} from ${key}`);
@@ -211,19 +212,21 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
       readSetting("scheduled_scan_enabled"),
       readSetting("scheduled_scan_times"),
       readSetting("auto_cleanup_on_scan"),
+      readSetting("restore_renamed_subtitles"),
     ])
-    .then(([enabled, times, cleanup]) => {
+    .then(([enabled, times, cleanup, restore]) => {
       setSettings({
         scheduled_scan_enabled: !!enabled.value,
         scheduled_scan_times:   Array.isArray(times.value) ? times.value : [],
                   auto_cleanup_on_scan:   cleanup.value !== false,
+        restore_renamed_subtitles: restore.value === true,
       });
     })
     .catch(() => {
       // Keep whatever the toggles already show; a later reload retries.
     });
     // reloadKey: bumped by SettingsPage after a settings import, which changes
-    // these three keys server-side without this component knowing. Without it
+    // these keys server-side without this component knowing. Without it
     // the toggles kept rendering pre-import values indefinitely.
   }, [api, reloadKey]);
 
@@ -461,6 +464,13 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     onChange={v => saveSetting("scheduled_scan_times", v)}
     />
     </div>
+
+    <ToggleRow
+    label="Restore Renamed Subtitle Files"
+    description="When a conversion or a revert changes a file's name, Remuxarr renames its subtitle files (Movie.en.srt to Movie.eng.srt) so Sonarr and Radarr do not send them to their Recycle Bin. With this on, each scheduled scan puts the original names back once Sonarr or Radarr has rescanned the file. Needs Sonarr or Radarr connected under Integrations; files neither manages keep the new names."
+    checked={settings.restore_renamed_subtitles}
+    onChange={v => saveSetting("restore_renamed_subtitles", v)}
+    />
 
     <ToggleRow
     label="Auto-cleanup on Scan"

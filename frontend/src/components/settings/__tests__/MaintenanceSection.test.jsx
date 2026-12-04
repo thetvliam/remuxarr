@@ -35,7 +35,7 @@ const ORPHAN = {
 };
 
 /**
- * The three settings reads on mount, then whatever the test needs. Routed by
+ * The settings reads on mount, then whatever the test needs. Routed by
  * URL rather than by call order: the mount reads are a Promise.all, so their
  * order is not something a test should depend on.
  */
@@ -50,6 +50,8 @@ const mockApi = ({ orphaned = [ORPHAN], removeOk = true,
       return { ok: true, json: async () => ({ value: [] }) };
     if (u.includes("/api/settings/auto_cleanup_on_scan"))
       return { ok: true, json: async () => ({ value: true }) };
+    if (u.includes("/api/settings/restore_renamed_subtitles"))
+      return { ok: true, json: async () => ({ value: false }) };
     if (u.includes("/api/scan/orphaned/remove")) {
       removeCalls.push(JSON.parse(opts.body));
       return removeOk
@@ -83,8 +85,8 @@ const removeButton = () => screen.getByRole("button", { name: /REMOVE SELECTED|C
 const removeOrphans = async (user) => {
   await user.click(screen.getByRole("button", { name: /CHECK FOR ORPHANED FILES/i }));
   await screen.findByText(ORPHAN.filename);
-  // Click the row, not a checkbox by index: the card also renders the two
-  // scheduling toggles and a select-all, so an index would silently move.
+  // Click the row, not a checkbox by index: the page also renders the
+  // switches and a select-all, so an index would silently move.
   await user.click(screen.getByText(ORPHAN.filename));
   await user.click(removeButton());
   await user.click(removeButton());
@@ -355,14 +357,14 @@ describe("MaintenanceSection — wiring through SettingsPage", () => {
  * network-failure path was already right, its catch leaves the state alone,
  * so the two disagreed only because one of them was never checked.
  *
- * Note the three fallbacks are NOT interchangeable and the difference is not
- * a mistake: each matches its own key's server default in session.py, which
- * is False for scheduled_scan_enabled, [] for scheduled_scan_times, and True
- * for auto_cleanup_on_scan. Normalising them to one form would put a wrong
- * default on two of the three.
+ * Note the fallbacks are NOT interchangeable and the difference is not a
+ * mistake: each matches its own key's server default in session.py, which is
+ * False for scheduled_scan_enabled and restore_renamed_subtitles, [] for
+ * scheduled_scan_times, and True for auto_cleanup_on_scan. Normalising them
+ * to one form would put a wrong default on some of them.
  */
 describe("MaintenanceSection — settings load", () => {
-  /* The three settings reads are left pending so a test can resolve them at a
+  /* The settings reads are left pending so a test can resolve them at a
    * known point. The alternative, an immediately-resolving mock plus waitFor,
    * races here: the assertion for "nothing changed" passes against the state
    * from the PREVIOUS load before the reload has landed, so the test reports
@@ -373,7 +375,8 @@ describe("MaintenanceSection — settings load", () => {
     pending = [];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = String(url);
-      const key = ["scheduled_scan_enabled", "scheduled_scan_times", "auto_cleanup_on_scan"]
+      const key = ["scheduled_scan_enabled", "scheduled_scan_times", "auto_cleanup_on_scan",
+                   "restore_renamed_subtitles"]
         .find(k => u.includes(`/api/settings/${k}`));
       if (key) return new Promise((resolve) => { pending.push({ key, resolve }); });
       if (u.includes("/api/scan/orphaned"))
@@ -382,12 +385,12 @@ describe("MaintenanceSection — settings load", () => {
     }));
   };
 
-  /** Answer the three reads of one load, either with values or with errors. */
-  const settle = async ({ enabled, times, cleanup, ok = true }) => {
-    await waitFor(() => expect(pending).toHaveLength(3));
-    const batch = pending.splice(0, 3);
+  /** Answer the reads of one load, either with values or with errors. */
+  const settle = async ({ enabled, times, cleanup, restore, ok = true }) => {
+    await waitFor(() => expect(pending).toHaveLength(4));
+    const batch = pending.splice(0, 4);
     const value = { scheduled_scan_enabled: enabled, scheduled_scan_times: times,
-                    auto_cleanup_on_scan: cleanup };
+                    auto_cleanup_on_scan: cleanup, restore_renamed_subtitles: restore };
     await act(async () => {
       for (const { key, resolve } of batch) {
         resolve(ok
@@ -410,10 +413,11 @@ describe("MaintenanceSection — settings load", () => {
 
   const scans   = () => screen.getByRole("switch", { name: "Enable Scheduled Scans" });
   const cleanup = () => screen.getByRole("switch", { name: "Auto-cleanup on Scan" });
+  const restore = () => screen.getByRole("switch", { name: "Restore Renamed Subtitle Files" });
 
-  /* Non-default on every key, so a reset to defaults shows on all three
-   * rather than only on the one whose default differs. */
-  const LOADED = { enabled: true, times: ["03:00"], cleanup: false };
+  /* Non-default on every key, so a reset to defaults shows on each of
+   * them rather than only on the one whose default differs. */
+  const LOADED = { enabled: true, times: ["03:00"], cleanup: false, restore: true };
 
   it("shows what the server returned", async () => {
     mockSettings();
@@ -422,6 +426,7 @@ describe("MaintenanceSection — settings load", () => {
 
     expect(scans()).toHaveAttribute("aria-checked", "true");
     expect(cleanup()).toHaveAttribute("aria-checked", "false");
+    expect(restore()).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("03:00")).toBeInTheDocument();
   });
 
@@ -433,10 +438,11 @@ describe("MaintenanceSection — settings load", () => {
     reloadTo(rerender, 1);
     await settle({ ok: false });
 
-    // Each of the three would flip to its own default if the error body were
-    // read as data: scans off, times empty, auto-cleanup on.
+    // Each would flip to its own default if the error body were read as
+    // data: scans off, times empty, auto-cleanup on, restore off.
     expect(scans()).toHaveAttribute("aria-checked", "true");
     expect(cleanup()).toHaveAttribute("aria-checked", "false");
+    expect(restore()).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("03:00")).toBeInTheDocument();
   });
 
@@ -444,15 +450,16 @@ describe("MaintenanceSection — settings load", () => {
     /* The PUT body is typed Any, so a stored null comes back on a 200 and
      * every fallback is exercised at once. They are not interchangeable:
      * session.py defaults scheduled_scan_enabled False, scheduled_scan_times
-     * [] and auto_cleanup_on_scan True, so the right answer here is off,
-     * empty and ON. Writing all three the same way would get two of them
-     * wrong, and this is what says so. */
+     * [], auto_cleanup_on_scan True and restore_renamed_subtitles False, so
+     * the right answer here is off, empty, ON and off. Writing them all the
+     * same way would get some of them wrong, and this is what says so. */
     mockSettings();
     renderAt(0);
-    await settle({ enabled: null, times: null, cleanup: null });
+    await settle({ enabled: null, times: null, cleanup: null, restore: null });
 
     expect(scans()).toHaveAttribute("aria-checked", "false");
     expect(cleanup()).toHaveAttribute("aria-checked", "true");
+    expect(restore()).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByText("03:00")).not.toBeInTheDocument();
   });
 
@@ -462,7 +469,7 @@ describe("MaintenanceSection — settings load", () => {
      * this, and a bare string is truthy and would reach it. */
     mockSettings();
     renderAt(0);
-    await settle({ enabled: false, times: "03:00", cleanup: true });
+    await settle({ enabled: false, times: "03:00", cleanup: true, restore: false });
 
     expect(screen.queryByText("03:00")).not.toBeInTheDocument();
   });
@@ -474,16 +481,17 @@ describe("MaintenanceSection — settings load", () => {
     await settle(LOADED);
 
     reloadTo(rerender, 1);
-    await settle({ enabled: false, times: ["09:15"], cleanup: true });
+    await settle({ enabled: false, times: ["09:15"], cleanup: true, restore: false });
 
     expect(scans()).toHaveAttribute("aria-checked", "false");
     expect(cleanup()).toHaveAttribute("aria-checked", "true");
+    expect(restore()).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText("09:15")).toBeInTheDocument();
   });
 });
 
 describe("MaintenanceSection — on a phone and on a desktop", () => {
-  /* Every row here is an ActionRow, the two switches and the three cards'
+  /* Every row here is an ActionRow, the switches and the three cards'
    * buttons alike: on a phone the control goes below its description, on a
    * desktop beside it. The cards' rows used to wrap only when the button no
    * longer fitted beside a 220px description, and this pinned that wrap; the
@@ -492,6 +500,7 @@ describe("MaintenanceSection — on a phone and on a desktop", () => {
   it.each([
     ["switch", "Enable Scheduled Scans"],
     ["switch", "Auto-cleanup on Scan"],
+    ["switch", "Restore Renamed Subtitle Files"],
     ["button", "RUN CLEANUP NOW"],
     ["button", "FORCE FULL RESCAN"],
     ["button", "CHECK FOR ORPHANED FILES"],
@@ -510,17 +519,22 @@ describe("MaintenanceSection — on a phone and on a desktop", () => {
 });
 
 describe("MaintenanceSection — its switches", () => {
-  /* Both switches save the moment they are flipped, through PUT
+  /* The switches save the moment they are flipped, through PUT
    * /api/settings/{key}; there is no Save button for them. They are the
    * page's shared OnOffSwitch now, where they were sliding switches of their
    * own, and nothing tested that flipping one saved anything. The mock loads
    * scheduled scans off and auto-cleanup on, so each has to send the
    * opposite of what it loaded. Verified by mutation: Enable Scheduled Scans
    * no longer wired to saving survived the suite before these and is
-   * killed by them. */
+   * killed by them. Restore Renamed Subtitle Files came later, with four
+   * mutants that each survived the suite before its tests: not saved
+   * (killed here), its loaded value not applied, its fallback on rather
+   * than off, and the switch not showing its state (the settings-load
+   * tests). */
   it.each([
     ["Enable Scheduled Scans", "scheduled_scan_enabled", true],
     ["Auto-cleanup on Scan", "auto_cleanup_on_scan", false],
+    ["Restore Renamed Subtitle Files", "restore_renamed_subtitles", true],
   ])("saves %s as the opposite of what it loaded when clicked", async (name, key, sent) => {
     mockApi();
     setup();

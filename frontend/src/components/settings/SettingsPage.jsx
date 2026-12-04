@@ -682,9 +682,9 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
       useEffect(() => { loadSettings(); }, [loadSettings]);
 
       // Bumped alongside loadSettings so sibling sections that fetch their own
-      // settings independently (MaintenanceSection reads three keys directly) also
+      // settings independently (MaintenanceSection reads its own keys directly) also
       // refetch. Without it the main fields would update after an import while
-      // those three toggles kept showing pre-import state.
+      // those controls kept showing pre-import state.
       const [reloadKey, setReloadKey] = useState(0);
 
       const reloadAllSettings = useCallback(() => {

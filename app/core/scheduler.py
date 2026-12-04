@@ -287,6 +287,27 @@ def _due_time(scan_times: list[str], since: datetime | None,
     return None
 
 
+def _scheduled_scan(scan_paths: list[str], full: bool, loop) -> None:
+    """
+    A scheduled scan, then, with Restore Renamed Subtitle Files on, the
+    names of renamed subtitles given back where that is safe
+    (sidecar_restore). After the scan, on its thread, as it asks Sonarr or
+    Radarr once per file waiting; settings are read afresh for it, so
+    switching it on takes effect at the next scheduled scan.
+    """
+    from app.api.routes.scan import _run_scan
+    _run_scan(scan_paths, full, loop)
+
+    db = SessionLocal()
+    try:
+        cfg = get_app_settings(db)
+    finally:
+        db.close()
+    if cfg.get("restore_renamed_subtitles", False):
+        from app.core.sidecar_restore import restore_renamed_sidecars
+        restore_renamed_sidecars(SessionLocal, cfg)
+
+
 async def _tick(ws_manager) -> None:
     """
     Called about once a minute. Checks settings and fires a scan if a
@@ -336,7 +357,6 @@ async def _tick(ws_manager) -> None:
     # attribute is what actually shares the same underlying value across
     # both files.
     import app.api.routes.scan as scan_route
-    from app.api.routes.scan import _run_scan
 
     if scan_route._scan_running:
         logger.info("Scheduler: scan already running — skipping this trigger")
@@ -371,7 +391,7 @@ async def _tick(ws_manager) -> None:
         loop = asyncio.get_running_loop()
         import threading
         t = threading.Thread(
-            target  = _run_scan,
+            target  = _scheduled_scan,
             args    = (scan_paths, False, loop),
             name    = "remuxarr-scheduled-scanner",
             daemon  = True,

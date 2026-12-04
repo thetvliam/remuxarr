@@ -451,6 +451,7 @@ KNOWN_KEYS = {
     "auto_cleanup_on_scan",
     "scheduled_scan_enabled",
     "scheduled_scan_times",
+    "restore_renamed_subtitles",
     "revert_enabled",
     "revert_retention_days",
     "revert_retention_max_gb",
