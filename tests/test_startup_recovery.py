@@ -375,6 +375,9 @@ def test_start_worker_actually_performs_the_recovery(db, monkeypatch):
     monkeypatch.setattr(worker, "SessionLocal", _session)
     monkeypatch.setattr(worker, "get_app_settings", lambda _db: {})
     monkeypatch.setattr(worker, "_loop", _noop)
+    # start_worker sets both, and nothing here stops the worker again.
+    monkeypatch.setattr(worker, "_running", worker._running)
+    monkeypatch.setattr(worker, "_worker_task", worker._worker_task)
 
     asyncio.run(worker.start_worker())
     if worker._worker_task:

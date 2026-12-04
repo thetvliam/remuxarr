@@ -183,6 +183,8 @@ def rig(monkeypatch):
     monkeypatch.setattr(worker, "_run_and_broadcast", fake_run_and_broadcast)
     monkeypatch.setattr(worker, "_process_next_forge", fake_process_next_forge)
     monkeypatch.setattr(worker, "_paused", False)
+    # _loop records each forge run it starts here, for stop_worker.
+    monkeypatch.setattr(worker, "_forge_task", None)
     # What start_worker() would have seeded: the worker started with
     # auto-start on, as every test here did before the setting was read.
     monkeypatch.setattr(worker, "_auto_start_seen", True)

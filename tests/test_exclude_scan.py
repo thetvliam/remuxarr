@@ -192,6 +192,9 @@ def test_the_scan_summary_carries_the_count(lib, monkeypatch):
     sent = []
     monkeypatch.setattr(scan_routes, "broadcast_threadsafe",
                         lambda data, _loop: sent.append(data))
+    # _run_scan rebinds the route's progress counters, and the scan here
+    # leaves them at 1/1; monkeypatch puts back the dict the test found.
+    monkeypatch.setattr(scan_routes, "_scan_progress", {"scanned": 0, "total": 0})
 
     scan_routes._run_scan([str(lib.root)], True, object())
 

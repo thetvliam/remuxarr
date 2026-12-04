@@ -95,6 +95,10 @@ def lib(tmp_path, monkeypatch, request):
     monkeypatch.setattr(worker, "_load_forge_plex_notify_data", lambda _id: None)
     monkeypatch.setattr(worker, "_forge_task", None)
     monkeypatch.setattr(worker, "_active_task_registry", {})
+    # start_worker sets it. _running is left out on purpose: stop_worker
+    # turns it off again, and conftest's guard fails these tests if it
+    # stops doing so.
+    monkeypatch.setattr(worker, "_worker_task", None)
 
     library = tmp_path / "library"
     library.mkdir()

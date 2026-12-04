@@ -530,6 +530,9 @@ def test_start_worker_runs_the_after_job_steps_for_a_finished_job(lib, monkeypat
 
     monkeypatch.setattr(worker, "_after_job", record)
     monkeypatch.setattr(worker, "_loop", idle)
+    # start_worker sets both, and nothing here stops the worker again.
+    monkeypatch.setattr(worker, "_running", worker._running)
+    monkeypatch.setattr(worker, "_worker_task", worker._worker_task)
 
     async def boot():
         await worker.start_worker()
