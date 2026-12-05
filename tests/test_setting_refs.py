@@ -79,6 +79,23 @@ at each of the sixteen places a description names a setting, killed by the
 description test; and Media Library Paths renamed in the schema while
 Maintenance still names it, killed only by the frontend test. The places
 that draw those names are recorded with their components' tests.
+
+Help text also pointed at settings without naming them: "the primary
+language below", "the toggle above", "the next one". Twenty such places now
+name the setting, marked, and two tests pin them. Verified by mutation,
+20 applied, 20 killed: each puts one place's old wording back.
+Against the fourteen test files that read the settings schema (the ten
+above, test_arr_notifications, test_backup_restore, test_settings_export,
+test_worker_loop), with test_settings_schema's container-path example
+brought to the new wording, two were already killed by that example (the
+Sonarr and Radarr examples, "enter /tv above") and eighteen survived; the
+eighteen together also survived the whole suite. Run against the same
+fourteen files with the new tests, nineteen are killed by the pointing
+test. The twentieth, Always Include's "or an exclude pattern would leave
+them alone", points by no position, and is killed only by the Always
+Include test. Each of the pointing test's three alternatives is the only
+one that sees some of them ("below" the primary language, "above" the
+extraction setting, "the next one" in the two container-path pairs).
 """
 import ast
 import re
@@ -177,6 +194,38 @@ def test_a_settings_description_marks_every_setting_it_names():
                 if label in MARKED_NAME.sub("", entry.get("description") or "")]
 
     assert unmarked == []
+
+
+# Words that point at another setting by where it sits on the page.
+POINTING = re.compile(r"\b(?:above|below)\b|\bthe next one\b")
+
+
+def test_a_settings_description_names_a_setting_rather_than_pointing_at_it():
+    """
+    "The primary language below" or "the toggle above" holds only while the
+    page keeps its order, and a pointer cannot be marked, so help text that
+    marked every setting it named still left these as plain words. Each
+    names its setting now. An option's label is not checked, as above:
+    "Always fix (tag with the primary language below)" cannot hold a chip,
+    and stays true where it is shown.
+    """
+    pointing = [(entry["key"], found.group(0)) for entry in SETTINGS_SCHEMA
+                for found in POINTING.finditer(entry.get("description") or "")]
+
+    assert pointing == []
+
+
+def test_always_include_names_both_settings_it_overrides():
+    """
+    Its first sentence is what it overrides. Exclude Patterns was "an
+    exclude pattern" there, and named only in the next sentence, which says
+    how an entry is written.
+    """
+    entry = next(e for e in SETTINGS_SCHEMA if e["key"] == "include_patterns")
+    first_sentence = entry["description"].split(". ")[0]
+
+    assert mark("Skip Trailers and Extras") in first_sentence
+    assert mark("Exclude Patterns") in first_sentence
 
 
 def test_every_name_marked_in_the_frontend_is_a_settings_label():
