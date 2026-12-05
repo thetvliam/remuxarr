@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTheme } from "../../theme";
 import { Btn } from "../atoms/Btn";
+import { SettingText } from "../atoms/SettingText";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * EXCLUDED FILES
@@ -116,7 +117,7 @@ export const ExcludedFilesSection = ({ api, toast, included = [], onInclude }) =
           {item.filename}
           </div>
           <div style={{ color: palette.amber, fontSize: type.size.sm }}>
-          {item.reason}
+          <SettingText text={item.reason} />
           </div>
           <div title={item.path} style={{ color: palette.muted, fontSize: type.size.sm, ...ellipsis }}>
           {item.path}

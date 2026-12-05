@@ -4,6 +4,7 @@ import { useBreakpoint } from "../../hooks/useBreakpoint";
 import { fmtTime } from "../../utils";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 import { LED } from "../atoms/LED";
+import { SettingText } from "../atoms/SettingText";
 import { EmptyState } from "../atoms/EmptyState";
 import { PanelHeader } from "../layout/PanelHeader";
 
@@ -148,7 +149,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
             }}>
-            {item.reason || "—"}
+            <SettingText text={item.reason || "—"} />
             </div>
             </div>
     );

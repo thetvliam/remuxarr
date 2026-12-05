@@ -52,6 +52,11 @@
  * removed: a check can now start only while nothing is shown, so there is
  * no old list to keep. The test for it became the failed check after
  * hiding.
+ *
+ * The setting that excluded a file is shown as a chip, through SettingText,
+ * once the server marks it. The reason shown as it is survived the unchanged
+ * 817-test suite and is killed by the last test. Dropping the text after a
+ * marked name was already killed by the reason and placement tests above.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -341,5 +346,16 @@ describe("SettingsPage — the excluded-files list", () => {
     expect(JSON.parse(init.body)).toEqual({
       include_patterns: ["/Kept/Kept.mkv", TWO.items[0].include_as],
     });
+  });
+});
+
+describe("ExcludedFilesSection — setting names", () => {
+  it("shows the setting that excluded a file as a chip", async () => {
+    serve(ok({ total: 1, items: [{ ...TWO.items[1], reason: "⟦Exclude Patterns⟧: '* - 3D.mkv'" }] }));
+    renderSection();
+
+    show();
+
+    expect((await screen.findByText("Exclude Patterns")).style.whiteSpace).toBe("nowrap");
   });
 });

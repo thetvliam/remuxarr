@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { fmtRel, fmtCount, formatBytesSaved } from "../../utils";
 import { LED } from "../atoms/LED";
+import { SettingText } from "../atoms/SettingText";
 import { EmptyState } from "../atoms/EmptyState";
 import { PanelHeader } from "../layout/PanelHeader";
 import { SegmentedControl } from "../atoms/SegmentedControl";
@@ -76,7 +77,7 @@ const HistoryRow = ({ item, onSelect }) => {
         overflow: "hidden", textOverflow: "ellipsis",
         whiteSpace: "nowrap", display: "block",
       }}>
-      Would: {item.reason || "—"}
+      Would: <SettingText text={item.reason || "—"} />
       </span>
     )}
     {ok && bs ? (
@@ -98,7 +99,7 @@ const HistoryRow = ({ item, onSelect }) => {
         overflow: "hidden", textOverflow: "ellipsis",
         whiteSpace: "nowrap", display: "block",
       }}>
-      {item.reason || "No changes needed"}
+      <SettingText text={item.reason || "No changes needed"} />
       </span>
     )}
     {!ok && !dryRun && item.status !== "skipped" && (
