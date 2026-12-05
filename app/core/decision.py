@@ -1213,9 +1213,9 @@ def analyze_file(
         if not should_keep:
             # Keep original only narrows this file's keep set to the original
             # language, so a track can be dropped while its language is in
-            # Keep Audio Languages. "Not in keep list" would then send the
-            # user to a setting that already lists it; name the one that
-            # dropped it instead. Any other drop is outside both lists. The
+            # Keep Audio Languages. "Not in Keep Audio Languages" would then
+            # send the user to a setting that already lists it; name the one
+            # that dropped it instead. Any other drop is outside both lists. The
             # mode check is implied today, since no other mode drops a listed
             # language; it stays so that one which narrows the set later
             # does not borrow this wording.
@@ -1224,7 +1224,7 @@ def analyze_file(
                 f"({mark('Original Language Audio')}: Keep original only)"
                 if original_mode == "original_only"
                 and _in_audio_list(track, keep_audio_langs, keep_audio_regions)
-                else "not in keep list"
+                else f"not in {mark('Keep Audio Languages')}"
             )
             # The line shows the [und] the track has now, and an untagged
             # track was always kept before, so say what it was judged as.
@@ -1349,14 +1349,14 @@ def analyze_file(
             # A track still undefined never gets here. One that arrived
             # undefined has been taken as Primary Language by Fix Undefined
             # Subtitle Language Tags, and that is what the keep list did not
-            # match; saying only "not in keep list" would read as though the
-            # file had tagged it so.
+            # match; saying only "not in Keep Subtitle Languages" would read
+            # as though the file had tagged it so.
             why = (
-                f"not in keep list (undefined, taken as "
+                f"not in {mark('Keep Subtitle Languages')} (undefined, taken as "
                 f"{_effective_sub_lang(track)} by "
                 f"{mark('Fix Undefined Subtitle Language Tags')})"
                 if (track["language"] or "und") == "und"
-                else "not in keep list"
+                else f"not in {mark('Keep Subtitle Languages')}"
             )
             actions.append(Action(
                 action_type="drop_track",

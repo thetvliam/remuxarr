@@ -51,6 +51,19 @@ markers come from mark().
 The Queued line in the log is left as it was: only a file to be processed
 reaches it, and that reason is a summary of what the job will do, which
 never names a setting (decision.analyze_file's last return).
+
+A dropped track's line said "not in keep list", which named no setting; it
+names Keep Audio Languages or Keep Subtitle Languages, marked. Verified by
+mutation, 6 applied, 6 killed, against the unchanged suite with the four
+assertions on the old wording brought to the new (test_language_answers_keep,
+test_original_language_audio twice, test_undefined_audio_fix_keep). The
+audio line naming Keep Subtitle Languages, or its name unmarked, was already
+killed by those four. At each of the two subtitle lines (a track taken as
+Primary Language by Fix Undefined Subtitle Language Tags, and a tagged one)
+the line naming Keep Audio Languages, and its name unmarked, survived the
+whole suite: nothing pinned a dropped subtitle's wording past the
+parenthesis. test_subtitle_language_path's two dropped-subtitle tests kill
+them, one site each.
 """
 import ast
 from pathlib import Path

@@ -138,7 +138,7 @@ def test_a_track_answered_outside_the_keep_list_is_dropped_in_one_job(settings):
     d = _decide(tracks, cfg, audio=answers)
     assert _actions(d, "audio") == {1: ("drop_track", None), 2: ("copy_track", "eng")}
     drop = next(a for a in d.actions if a.stream_index == 1)
-    assert "answered ger in Audio Language Review: not in keep list" in drop.description
+    assert "answered ger in Audio Language Review: not in ⟦Keep Audio Languages⟧" in drop.description
     assert _settled(tracks, cfg, d, audio=answers) == [("audio", "eng")]
 
 

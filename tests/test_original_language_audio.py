@@ -199,17 +199,18 @@ def test_original_only_names_itself_for_a_language_in_the_list():
                           "(⟦Original Language Audio⟧: Keep original only)")
 
 
-def test_original_only_still_says_not_in_keep_list_for_other_languages():
-    """German is in neither list, so the old reason is still the true one."""
+def test_original_only_names_keep_audio_languages_for_other_languages():
+    """German is in neither list, so Keep Audio Languages is the setting to
+    name, as it is with the mode off."""
     reasons = _reasons(analyze_file(_film(), _miraculous(), _mode("original_only")))
 
-    assert reasons[3] == "not in keep list"
+    assert reasons[3] == "not in ⟦Keep Audio Languages⟧"
 
 
-def test_off_gives_the_reason_it_always_gave():
+def test_off_names_keep_audio_languages_for_each_drop():
     reasons = _reasons(analyze_file(_film(), _miraculous(), _mode("off")))
 
-    assert reasons == {2: "not in keep list", 3: "not in keep list"}
+    assert reasons == {2: "not in ⟦Keep Audio Languages⟧", 3: "not in ⟦Keep Audio Languages⟧"}
 
 
 def test_no_original_language_known_is_off():

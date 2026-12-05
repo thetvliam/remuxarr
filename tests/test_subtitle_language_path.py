@@ -29,6 +29,12 @@ What was broken, on a stock install:
     track Apply writes to.
 
 Every test below runs at production defaults unless it says otherwise.
+
+The two dropped-subtitle tests pin the setting a dropped subtitle's line
+names, Keep Subtitle Languages marked, where it used to say "not in keep
+list". Its two sites each named Keep Audio Languages, or unmarked, survived
+the whole suite and are killed, one test each; the record is in
+test_setting_refs.py.
 """
 
 import asyncio
@@ -498,8 +504,23 @@ def test_a_dropped_subtitle_says_what_fix_took_it_as():
     d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2)], cfg)
     action = _action_for(d, 2)
     assert action.action_type == "drop_track"
-    assert "(undefined, taken as eng by ⟦Fix Undefined Subtitle Language Tags⟧)" in \
-        action.description
+    assert action.description.endswith(
+        " — not in ⟦Keep Subtitle Languages⟧ "
+        "(undefined, taken as eng by ⟦Fix Undefined Subtitle Language Tags⟧)")
+
+
+def test_a_dropped_tagged_subtitle_names_keep_subtitle_languages():
+    """
+    A German subtitle, with Keep Subtitle Languages at Japanese. The line
+    said "not in keep list", which named no setting; it names the one that
+    dropped the track, marked so the page shows it as a setting.
+    """
+    cfg = _prod(keep_subtitle_languages=["jpn"], keep_forced_subtitles=False,
+                extract_text_subtitles_to_srt=False)
+    d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2, lang="ger")], cfg)
+    action = _action_for(d, 2)
+    assert action.action_type == "drop_track"
+    assert action.description.endswith(" — not in ⟦Keep Subtitle Languages⟧")
 
 
 # ── A kept subtitle, through to the file ─────────────────────────────────────
