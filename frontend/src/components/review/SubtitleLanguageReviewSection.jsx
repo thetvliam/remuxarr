@@ -6,7 +6,9 @@ import { SettingName } from "../atoms/SettingText";
  * SUBTITLE LANGUAGE REVIEW SECTION
  *
  * Every row here originates from an undefined ("und") tag rather than a
- * defined-but-wrong one — see fix_undefined_language's "always ask" mode.
+ * defined-but-wrong one: a track Fix Undefined Subtitle Language Tags left
+ * for a person (every untagged subtitle under Always ask, and under Always
+ * fix every one in a file with more than one), as the blurb below says.
  * That is the substantive difference from the audio list; the mechanics are
  * identical and live in LanguageReviewSection.
  ═══════════════════════════════════════════════════════════════════════════ */

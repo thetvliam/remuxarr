@@ -648,15 +648,17 @@ class AudioLanguageFlag(Base):
 
 class SubtitleLanguageFlag(Base):
     """
-    Subtitle-track counterpart to AudioLanguageFlag — one row per file with
-    a kept subtitle track flagged for language review, surfaced in the
-    Subtitle Language Review section.
+    Subtitle-track counterpart to AudioLanguageFlag — one row per kept
+    subtitle track flagged for language review (unique on file_id and
+    stream_index, below), surfaced in the Subtitle Language Review section.
 
     Unlike AudioLanguageFlag (which also flags a DEFINED but wrong
     language), this table's rows always originate from an UNDEFINED ("und")
-    tag — specifically, a track fix_undefined_language's "always_ask" mode
-    decided qualifies for tagging but left for a human to actually choose,
-    rather than auto-guessing. Same resolution mechanism either way though:
+    tag: a track Fix Undefined Subtitle Language Tags left for a person
+    rather than guessing. That is every untagged subtitle under
+    "always_ask", and under "always_fix" every one in a file with more than
+    one (a file's only untagged subtitle is tagged Primary Language
+    instead). Same resolution mechanism either way though:
     the user picks the correct language (persisted on
     MediaFile.subtitle_language_overrides) or confirms it's fine to leave
     undefined (via MediaFile.subtitle_language_ignored) — either action

@@ -166,8 +166,10 @@ class ProcessingDecision:
 
     # Subtitle-track counterpart to audio_language_mismatch above. Unlike
     # that field though, this one is ONLY ever populated by an undefined
-    # ("und") tag that fix_undefined_language's "always_ask" mode flagged
-    # for a human decision — there's no "defined but wrong subtitle
+    # ("und") tag that fix_undefined_language left for a human decision
+    # (every untagged subtitle under "always_ask", and under "always_fix"
+    # every one in a file with more than one: und_flagged_subtitle in the
+    # language fix pass) — there's no "defined but wrong subtitle
     # language" detection built (wasn't asked for, and subtitle tracks
     # don't have the same safety-net-survivor scenario audio does that
     # motivated that case for audio in the first place).
