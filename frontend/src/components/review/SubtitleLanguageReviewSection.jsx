@@ -1,5 +1,6 @@
 import { useTheme } from "../../theme";
 import { LanguageReviewSection } from "./LanguageReviewSection";
+import { SettingName } from "../atoms/SettingText";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * SUBTITLE LANGUAGE REVIEW SECTION
@@ -27,7 +28,9 @@ export const SubtitleLanguageReviewSection = (props) => {
       blurb={
         <>
           Files whose kept subtitle track has an undefined language tag,
-          flagged because Fix Undefined Language Tags is set to Always Ask.
+          flagged by <SettingName>Fix Undefined Subtitle Language Tags</SettingName>:
+          every untagged subtitle under Always ask, and under Always fix
+          when a file has more than one.
           These files are already fully processed and playable; this is
           optional. Search a show name to select every flagged episode at
           once, then either set the correct language and reprocess, or

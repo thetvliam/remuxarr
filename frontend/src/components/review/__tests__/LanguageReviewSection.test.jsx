@@ -46,6 +46,11 @@
  * no tests: `vitest run <path>` exits non-zero when it finds no test
  * files, which reads as every mutation dying. The numbers below are from
  * the suite that actually exists.
+ *
+ * Two tests pin the setting names this section shows: the dry-run toast
+ * marks Dry Run Mode, so the toast draws it as a chip, and the subtitle
+ * blurb names Fix Undefined Subtitle Language Tags as one. Each, unmarked,
+ * survived the unchanged 830-test suite and is killed by its own test.
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -301,6 +306,16 @@ describe("applying", () => {
     // The theme carries a `preview` tone for dry-run output, in its own
     // colour, rather than this borrowing the success green.
     expect(tone).toBe("preview");
+  });
+
+  it("names Dry Run Mode in that message as a setting", async () => {
+    /* Marked, so the toast draws it as a chip (SettingText). */
+    setup(ITEMS, 0, { applied: 1, errors: [], dry_run: true });
+
+    await applyOne();
+
+    expect(toasts[0][0]).toBe(
+      "Dry run — no files changed. ENG saved for 1 file, applied once ⟦Dry Run Mode⟧ is off");
   });
 
   it("reports a real apply as a success", async () => {
@@ -1198,5 +1213,14 @@ describe("infinite scroll", () => {
     unmount();
 
     expect(watching()).toBe(false);
+  });
+});
+
+describe("SubtitleLanguageReviewSection — the setting behind the list", () => {
+  it("names Fix Undefined Subtitle Language Tags as a chip", async () => {
+    setup();
+    await waitFor(() => expect(listFetches()).toBe(1));
+
+    expect(screen.getByText("Fix Undefined Subtitle Language Tags").style.whiteSpace).toBe("nowrap");
   });
 });

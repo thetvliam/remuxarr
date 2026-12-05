@@ -10,10 +10,12 @@ import { useTheme, alpha, ALPHA } from "../../theme";
  * The marked form is the label between U+27E6 and U+27E7:
  * "Turn on ⟦Prefer MP4 Container⟧ to convert it." It is written where the
  * sentence is written, so a name is marked because the sentence means the
- * setting, not because some words happen to match a label. Nothing on the
- * server writes it yet; until it does, every text shows as it did before.
- * Text stored before then stays as it was, with no brackets, and shows
- * plain.
+ * setting, not because some words happen to match a label. The server
+ * writes it through mark() in app/core/setting_refs.py; text stored before
+ * marking began has no brackets and shows plain. Text the page writes
+ * itself names a setting with SettingName, or with the marked form where it
+ * is a string such as a toast's message. tests/test_setting_refs.py fails
+ * when a name marked in either place is not a current setting label.
  *
  * Those brackets because nothing else in a reason uses them: square
  * brackets already hold language codes ("Drop audio [ger]"), and quotes

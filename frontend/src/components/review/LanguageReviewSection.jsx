@@ -338,7 +338,7 @@ export const LanguageReviewSection = ({
                     toast?.(
                         preview
                         ? `Dry run — no files changed. ${lang.toUpperCase()} saved for ` +
-                          `${applied} file${applied === 1 ? "" : "s"}, applied once Dry Run Mode is off`
+                          `${applied} file${applied === 1 ? "" : "s"}, applied once ⟦Dry Run Mode⟧ is off`
                         : `Set ${trackNoun} to ${lang.toUpperCase()} on ${applied} file${applied === 1 ? "" : "s"}`,
                         preview ? "preview" : "success",
                     );

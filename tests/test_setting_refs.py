@@ -64,8 +64,24 @@ the line naming Keep Audio Languages, and its name unmarked, survived the
 whole suite: nothing pinned a dropped subtitle's wording past the
 parenthesis. test_subtitle_language_path's two dropped-subtitle tests kill
 them, one site each.
+
+The settings' own help text marks every setting it names, and the page's
+own text names settings with SettingName (a card's blurb) or the marked form
+(a toast). The last two tests here pin both: no setting label stands
+unmarked in a description, and every name marked in the frontend is a
+current label. Verified by mutation, 17 applied, 17 killed, each surviving
+first against the ten test files that read the settings schema
+(test_arr_connection_check, test_deployment_config, test_exclude_rules,
+test_exclude_scan, test_mp4_tag_handling, test_regional_keep_lists,
+test_setting_refs, test_setting_values, test_settings_schema,
+test_sidecar_restore), and run against the same ten after: the mark left off
+at each of the sixteen places a description names a setting, killed by the
+description test; and Media Library Paths renamed in the schema while
+Maintenance still names it, killed only by the frontend test. The places
+that draw those names are recorded with their components' tests.
 """
 import ast
+import re
 from pathlib import Path
 
 from app.api.routes.settings import SETTINGS_SCHEMA
@@ -136,3 +152,50 @@ def test_plain_leaves_a_bracket_with_no_partner_and_an_empty_pair():
                  f"Turn on Prefer MP4 Container{CLOSE} to convert it.",
                  f"Turn on {OPEN}{CLOSE} to convert it."):
         assert plain(text) == text
+
+
+FRONTEND = APP.parent / "frontend" / "src"
+
+# What SettingText.jsx and plain() read as a marked name.
+MARKED_NAME = re.compile(f"{OPEN}([^{OPEN}{CLOSE}]+){CLOSE}")
+
+# A setting named in text the page writes itself, such as a card's blurb.
+SETTING_NAME = re.compile(r"<SettingName>([^<{]+)</SettingName>")
+
+
+def test_a_settings_description_marks_every_setting_it_names():
+    """
+    A name left plain in another setting's help text reads as part of the
+    sentence, which is what marking is for. Read from the schema as served,
+    the rescan note included. An option's label is not a description: a
+    select's option cannot hold a chip, so "Keep both (the original language
+    and Keep Audio Languages)" stays plain.
+    """
+    labels = [entry["label"] for entry in SETTINGS_SCHEMA]
+
+    unmarked = [(entry["key"], label) for entry in SETTINGS_SCHEMA for label in labels
+                if label in MARKED_NAME.sub("", entry.get("description") or "")]
+
+    assert unmarked == []
+
+
+def test_every_name_marked_in_the_frontend_is_a_settings_label():
+    """
+    A SettingName's text, and a marked name in a string such as a toast's
+    message. SettingText.jsx is left out: it is the reader, and its comments
+    show the form with an example that names no setting.
+    """
+    labels = {entry["label"] for entry in SETTINGS_SCHEMA}
+    marked = []
+    for path in sorted(FRONTEND.rglob("*")):
+        if (path.suffix not in (".js", ".jsx") or "__tests__" in path.parts
+                or "test" in path.relative_to(FRONTEND).parts or ".test." in path.name
+                or path.name == "SettingText.jsx"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        where = str(path.relative_to(APP.parent))
+        marked += [(where, m.group(1)) for m in MARKED_NAME.finditer(text)]
+        marked += [(where, " ".join(m.group(1).split())) for m in SETTING_NAME.finditer(text)]
+
+    assert marked, "no marked name found in the frontend: the check below would pass on nothing"
+    assert [m for m in marked if m[1] not in labels] == []

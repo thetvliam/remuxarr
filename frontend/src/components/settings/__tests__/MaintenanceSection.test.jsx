@@ -19,6 +19,11 @@
  * The component took { api, toast, reloadKey } and had no way to say
  * otherwise. The rest of the file covers the arming and the request itself,
  * since a removal fired on one click is not recoverable from the UI.
+ *
+ * The setting-names test at the end pins the three settings the cards name
+ * as chips: Dry Run Mode and Auto-Start Processing in Re-check Scanned
+ * Files, Media Library Paths in the orphaned-entries card. Each shown as
+ * plain text survived the unchanged 830-test suite and is killed by it.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -749,5 +754,21 @@ describe("MaintenanceSection — Re-check Scanned Files", () => {
     await act(async () => { fireEvent.click(recheckButton()); });
 
     expect(toast).toHaveBeenCalledWith("A scan is already in progress", "error");
+  });
+});
+
+/* The cards' descriptions name the settings they depend on as chips
+ * (SettingName), as server text does. */
+describe("MaintenanceSection — setting names", () => {
+  beforeEach(() => { vi.unstubAllGlobals(); });
+
+  it("names the settings Re-check Scanned Files follows, and the paths Manual Cleanup checks", async () => {
+    mockApi();
+    setup();
+    await act(async () => {});
+
+    for (const name of ["Dry Run Mode", "Auto-Start Processing", "Media Library Paths"]) {
+      expect(screen.getByText(name).style.whiteSpace).toBe("nowrap");
+    }
   });
 });

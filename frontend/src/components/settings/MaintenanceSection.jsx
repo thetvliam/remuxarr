@@ -5,6 +5,7 @@ import { SectionHeader } from "./SectionHeader";
 import { ActionRow } from "./ActionRow";
 import { OnOffSwitch } from "../atoms/OnOffSwitch";
 import { Btn } from "../atoms/Btn";
+import { SettingName } from "../atoms/SettingText";
 import { startRecheck } from "./startRecheck";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -552,7 +553,8 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
       decided again from the tracks stored for it, so only new or changed
       files are probed with ffprobe, where a Force Full Rescan probes every
       file. Files that now need processing are queued as a
-      scan would queue them, so Dry Run and Auto-Start apply. Use it after
+      scan would queue them, so <SettingName>Dry Run Mode</SettingName> and{" "}
+      <SettingName>Auto-Start Processing</SettingName> apply. Use it after
       changing audio, subtitle, language or container settings.
     </>}
     action={
@@ -618,7 +620,7 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     flush
     description={<>
       Manual Cleanup above only ever checks files inside your currently
-      configured Media Library Paths, by design — it never touches
+      configured <SettingName>Media Library Paths</SettingName>, by design — it never touches
       anything outside them. If a path is ever removed from that list
       after files under it were scanned, those database entries become
       permanently invisible to Manual Cleanup, even if the files are

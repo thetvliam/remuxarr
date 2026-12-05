@@ -12,6 +12,7 @@ import { ExcludedFilesSection } from "./ExcludedFilesSection";
 import { RecycleBinSection } from "./RecycleBinSection";
 import { BuildInfoSection } from "./BuildInfoSection";
 import { LogViewer } from "./LogViewer";
+import { SettingText } from "../atoms/SettingText";
 import { startRecheck } from "./startRecheck";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 
@@ -301,7 +302,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
             marginTop: space.sm,
             paddingRight: isMobile ? 0 : 14,
           }}>
-          {field.description}
+          <SettingText text={field.description} />
           </div>
         )}
 

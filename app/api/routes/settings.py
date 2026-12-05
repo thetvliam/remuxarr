@@ -26,6 +26,7 @@ import json
 import urllib.error
 import urllib.request
 from app.core.langcodes import keep_entry
+from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any
 
@@ -585,9 +586,10 @@ SETTINGS_SCHEMA = [
         "label":       "Always Include",
         "type":        "string_list",
         "placeholder": "Testing or Film-sample.mkv",
-        "description": "Files and folders to process even when Skip Trailers "
-                       "and Extras or an exclude pattern would leave them "
-                       "alone. Written the same way as Exclude Patterns. An "
+        "description": "Files and folders to process even when "
+                       + mark("Skip Trailers and Extras") + " or an exclude "
+                       "pattern would leave them alone. Written the same way "
+                       "as " + mark("Exclude Patterns") + ". An "
                        "entry naming a file also covers it after Remuxarr "
                        "changes its container, so Film-sample.mkv still "
                        "covers Film-sample.mp4. Files this brings back are "
@@ -604,21 +606,23 @@ SETTINGS_SCHEMA = [
                        "chapter named in the first language you keep where it has "
                        "several, and its show, season, episode, title and release "
                        "date, but not chapter editions after the first, nested "
-                       "chapters, its other tags (see Tags an MP4 Can't Hold), "
+                       "chapters, its other tags (see "
+                       + mark("Tags an MP4 Can't Hold") + "), "
                        "fonts and other attachments besides a cover, a language's "
                        "region (en-GB becomes English) or which track is the "
                        "default (players take the first of each kind). "
-                       "When the job also removes a track or a font and Keep "
-                       "Removed Tracks is on, reverting it gives the Matroska all "
-                       "of them back.",
+                       "When the job also removes a track or a font and "
+                       + mark("Keep Removed Tracks") + " is on, reverting it "
+                       "gives the Matroska all of them back.",
     },
     {
         "key":         "convert_dolby_vision_to_mp4",
         "group":       "Library",
         "label":       "Convert Dolby Vision Files to MP4",
         "type":        "boolean",
-        "description": "Also convert files with Dolby Vision video when Prefer "
-                       "MP4 Container would convert them. Off, they keep their "
+        "description": "Also convert files with Dolby Vision video when "
+                       + mark("Prefer MP4 Container") + " would convert them. "
+                       "Off, they keep their "
                        "container, and anything else planned for them, such as "
                        "removing a track, still happens. A converted file keeps "
                        "what marks it as Dolby Vision, and Profile 5 is written "
@@ -627,7 +631,8 @@ SETTINGS_SCHEMA = [
                        "Profile 5 has no HDR10 picture underneath, so a player "
                        "that does not recognise it shows green and purple; other "
                        "profiles fall back to their HDR10, HLG or SDR picture. "
-                       "Has no effect while Prefer MP4 Container is off.",
+                       "Has no effect while " + mark("Prefer MP4 Container")
+                       + " is off.",
     },
     {
         "key":     "mp4_lost_tag_handling",
@@ -639,15 +644,16 @@ SETTINGS_SCHEMA = [
             {"value": "drop_tags",      "label": "Convert to MP4 and drop them"},
             {"value": "keep_container", "label": "Keep its container, still remove tracks"},
         ],
-        "description": "What to do with a file Prefer MP4 Container would "
-                       "convert when an MP4 cannot hold some of its own tags, "
+        "description": "What to do with a file " + mark("Prefer MP4 Container")
+                       + " would convert when an MP4 cannot hold some of its own tags, "
                        "such as an IMDB or TMDB ID in a Matroska: FFmpeg writes "
                        "only a fixed list of tags into an MP4. Leave the file as "
                        "it is: nothing is done to it, and History says which "
                        "tags kept it. Convert to MP4 and drop them: the job "
                        "drops exactly those tags, and is refused as before if "
                        "anything else would be lost; when the job also "
-                       "removes a track and Keep Removed Tracks is on, "
+                       "removes a track and " + mark("Keep Removed Tracks")
+                       + " is on, "
                        "reverting it gives a Matroska its tags back. Keep its "
                        "container: it stays as it is, a Matroska for one, and "
                        "anything else planned for it, such as removing a "
@@ -655,7 +661,8 @@ SETTINGS_SCHEMA = [
                        "left as it is whatever this says, when rewriting it "
                        "would lose tags: the content rating and cast of an "
                        "iTunes-tagged file cannot be written back by a revert "
-                       "either. Has no effect while Prefer MP4 Container is off.",
+                       "either. Has no effect while "
+                       + mark("Prefer MP4 Container") + " is off.",
     },
     {
         "key":         "add_faststart_to_mp4",
@@ -708,7 +715,8 @@ SETTINGS_SCHEMA = [
                        "Leave keeps them untagged. An untagged "
                        "subtitle is never removed for having no language, "
                        "whichever is chosen; one that Always Fix tags is "
-                       "kept or removed by Keep Subtitle Languages, like any "
+                       "kept or removed by " + mark("Keep Subtitle Languages")
+                       + ", like any "
                        "tagged track. Extracted subtitles count as kept — "
                        "their language lives in the sidecar filename. Audio "
                        "is controlled separately by the setting below.",
@@ -745,7 +753,8 @@ SETTINGS_SCHEMA = [
                        "Leave keeps them untagged: an undefined audio track "
                        "is kept either way. A track answered in Audio "
                        "Language Review counts as tagged with the answer, "
-                       "and is kept or removed by Keep Audio Languages, like "
+                       "and is kept or removed by " + mark("Keep Audio Languages")
+                       + ", like "
                        "any tagged track. Video tracks are "
                        "never affected.",
     },
@@ -801,18 +810,19 @@ SETTINGS_SCHEMA = [
         ],
         "description": "Keep the audio in the language the film or series "
                        "was made in, as Sonarr or Radarr records it, even when "
-                       "it is not in Keep Audio Languages. Keep both keeps it "
+                       "it is not in " + mark("Keep Audio Languages")
+                       + ". Keep both keeps it "
                        "as well as those languages, and a default-flagged dub "
                        "is then not kept just because none of them is there. "
                        "Keep original only keeps just the original language "
-                       "when the file has a track in it, and Keep Audio "
-                       "Languages otherwise. Needs the Sonarr or Radarr "
-                       "integration: an import brings the original language "
+                       "when the file has a track in it, and "
+                       + mark("Keep Audio Languages") + " otherwise. Needs "
+                       "the Sonarr or Radarr integration: an import brings the original language "
                        "with it, and Re-check Scanned Files or Force Full "
                        "Rescan looks it up for files already in your library. "
                        "Routine scans do not ask, and a file whose original "
-                       "language is not known keeps what Keep Audio Languages "
-                       "keeps.",
+                       "language is not known keeps what "
+                       + mark("Keep Audio Languages") + " keeps.",
     },
     # ── Subtitles ──────────────────────────────────────────────────────────
     {
@@ -848,8 +858,9 @@ SETTINGS_SCHEMA = [
                        "the media (e.g. Movie.en.srt, Movie.en.forced.srt) "
                        "and remove them from the file — improves Plex direct "
                        "play compatibility. Kept image-based subtitles (PGS, "
-                       "VOBSUB, DVD/DVB) can't be converted — see Image-Based "
-                       "Subtitle Handling below for how that's resolved.",
+                       "VOBSUB, DVD/DVB) can't be converted — see "
+                       + mark("Image-Based Subtitle Handling")
+                       + " below for how that's resolved.",
     },
     {
         "key":     "existing_srt_handling",
@@ -930,7 +941,8 @@ SETTINGS_SCHEMA = [
             },
         ],
         "description": "What to do with a file that carries embedded fonts "
-                       "while Extract Subtitles to External SRT is on. The "
+                       "while " + mark("Extract Subtitles to External SRT")
+                       + " is on. The "
                        "file's styled subtitles reference the fonts by name, "
                        "and extracting them flattens ASS subtitles to SRT — "
                        "losing the positioning that places text over signs "
