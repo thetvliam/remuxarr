@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.config import settings as app_settings
 from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
+from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
 from app.core.mkvtoolnix import bcp47_languages, with_bcp47
@@ -279,7 +280,7 @@ def scan_library(
                 why = rules.reason(full_path)
                 if why:
                     stats.excluded += 1
-                    logger.debug("Excluded (%s): %s", why, full_path)
+                    logger.debug("Excluded (%s): %s", plain(why), full_path)
                     continue
 
                 stats.total += 1
@@ -377,7 +378,7 @@ def queue_single_file(
     app_cfg = get_app_settings(db)
     why = ExcludeRules.from_settings(app_cfg).reason(path)
     if why:
-        logger.info("Not queuing %s: excluded (%s)", path, why)
+        logger.info("Not queuing %s: excluded (%s)", path, plain(why))
         return None
     dry_run = app_cfg.get("dry_run_mode", False)
     stats   = ScanStats()

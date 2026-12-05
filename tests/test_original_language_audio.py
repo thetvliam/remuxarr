@@ -196,7 +196,7 @@ def test_original_only_names_itself_for_a_language_in_the_list():
     reasons = _reasons(analyze_file(_film(), _miraculous(), _mode("original_only")))
 
     assert reasons[1] == ("not the original language [fre] "
-                          "(Original Language Audio: Keep original only)")
+                          "(⟦Original Language Audio⟧: Keep original only)")
 
 
 def test_original_only_still_says_not_in_keep_list_for_other_languages():

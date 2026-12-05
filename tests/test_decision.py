@@ -563,7 +563,7 @@ def test_a_file_remuxarr_cannot_write_is_left_alone(settings):
     assert decision.should_process is False
     assert decision.actions == []
     assert decision.reason == ("Remuxarr cannot write FLV files, so this one is left as "
-                               "it is. Turn on Prefer MP4 Container to convert it.")
+                               "it is. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 def test_one_whose_tracks_mp4_cannot_hold_is_left_alone_too(settings):
@@ -670,7 +670,7 @@ def test_an_avi_whose_only_change_is_a_tag_is_left_alone(settings):
     assert decision.should_process is False
     assert decision.actions == []
     assert decision.reason == ("AVI files cannot store language tags, so this one's are "
-                               "left as they are. Turn on Prefer MP4 Container to convert it.")
+                               "left as they are. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 def test_one_mp4_cannot_hold_says_so(settings):

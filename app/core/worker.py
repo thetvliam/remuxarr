@@ -23,6 +23,7 @@ from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
+from app.core.setting_refs import plain
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
 from app.core.mkvtoolnix import bcp47_languages, with_bcp47
@@ -2033,7 +2034,7 @@ def _load_job_data(job_id: int):
             media.mtime          = -1.0
             db.commit()
             logger.info("Job %d: %s is excluded (%s) — skipped",
-                        job_id, media.path, excluded_by)
+                        job_id, media.path, plain(excluded_by))
             _tell_plex_skipped_at_pickup(job, media.path, app_cfg)
             return None
 

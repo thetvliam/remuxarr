@@ -63,6 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - A track you answer in Audio Language Review now goes by Keep Audio Languages, like a track tagged with that language: answered as a language you don't keep, it is removed (a file still never loses all its audio). Before, every answered track was kept, and nothing could remove it. Answers you have already given count too: Re-check Scanned Files queues a job for each file with an answered track outside your keep list, and, with the Recycle Bin set up, a revert point keeps what it removes. Under Always Fix, answering one of a file's two untagged tracks now has the other tagged with your Primary Language in the same job, rather than left in Review to be asked about. Subtitle Language Review answers still keep their track.
+- Where a reason names the setting responsible, the setting's name is now shown as a highlighted chip, so it reads as a setting rather than as part of the sentence: a file left as it is until you turn on Prefer MP4 Container, an untagged track taken as your Primary Language, a file passed over by Exclude Patterns. The chips show in History, the queue, a file's details and Excluded Files. Reasons recorded before this update keep their plain text; Re-check Scanned Files, under Maintenance & Logs, brings a skipped file's reason up to date.
 
 ## Fixed
 

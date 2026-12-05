@@ -498,7 +498,7 @@ def test_a_dropped_subtitle_says_what_fix_took_it_as():
     d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2)], cfg)
     action = _action_for(d, 2)
     assert action.action_type == "drop_track"
-    assert "(undefined, taken as eng by Fix Undefined Subtitle Language Tags)" in \
+    assert "(undefined, taken as eng by ⟦Fix Undefined Subtitle Language Tags⟧)" in \
         action.description
 
 

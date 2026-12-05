@@ -84,7 +84,7 @@ def test_taken_as_primary_language_and_dropped_in_one_job(settings):
                          3: ("drop_track", None)}
     drop = next(a for a in d.actions if a.stream_index == 3)
     assert drop.description.startswith("Drop audio [und] aac")
-    assert "untagged, taken as eng (Primary Language): not in keep list" in drop.description
+    assert "untagged, taken as eng (⟦Primary Language⟧): not in keep list" in drop.description
     assert _settled(info, tracks, cfg, d) == [("eac3", "eng")]
 
 

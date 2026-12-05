@@ -14,6 +14,7 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, two_letter
 from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
+from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
 
@@ -1220,7 +1221,7 @@ def analyze_file(
             # does not borrow this wording.
             why = (
                 f"not the original language [{original_language}] "
-                "(Original Language Audio: Keep original only)"
+                f"({mark('Original Language Audio')}: Keep original only)"
                 if original_mode == "original_only"
                 and _in_audio_list(track, keep_audio_langs, keep_audio_regions)
                 else "not in keep list"
@@ -1233,7 +1234,7 @@ def analyze_file(
             if track["stream_index"] in audio_language_overrides:
                 why = f"answered {lang} in Audio Language Review: {why}"
             elif track["stream_index"] in und_audio_language:
-                why = f"untagged, taken as {lang} (Primary Language): {why}"
+                why = f"untagged, taken as {lang} ({mark('Primary Language')}): {why}"
             actions.append(Action(
                 action_type="drop_track",
                 description=(
@@ -1352,8 +1353,8 @@ def analyze_file(
             # file had tagged it so.
             why = (
                 f"not in keep list (undefined, taken as "
-                f"{_effective_sub_lang(track)} by Fix Undefined Subtitle "
-                f"Language Tags)"
+                f"{_effective_sub_lang(track)} by "
+                f"{mark('Fix Undefined Subtitle Language Tags')})"
                 if (track["language"] or "und") == "und"
                 else "not in keep list"
             )
@@ -1919,8 +1920,9 @@ def analyze_file(
     # and be queued again all the same. Left as it is instead, with the
     # reason in History. Dolby Vision kept from MP4 (above) can leave a
     # file here too, and the reason then names that setting as well.
-    off = ((["Prefer MP4 Container"] if not prefer_mp4 else [])
-           + (["Convert Dolby Vision Files to MP4"] if dolby_vision and not convert_dv else []))
+    off = (([mark("Prefer MP4 Container")] if not prefer_mp4 else [])
+           + ([mark("Convert Dolby Vision Files to MP4")]
+              if dolby_vision and not convert_dv else []))
     turn_on = f"Turn on {' and '.join(off)} to convert it."
     if cannot_write:
         name = target_container.upper()
@@ -1975,7 +1977,8 @@ def analyze_file(
                       "FFmpeg cannot write into an MP4, so it is left as it is.")
         else:
             reason = (f"FFmpeg cannot write this file's own tags {names} into an "
-                      "MP4, so it is left as it is. Tags an MP4 Can't Hold can "
+                      "MP4, so it is left as it is. " + mark("Tags an MP4 Can't Hold")
+                      + " can "
                       + ("convert it without them or keep its container instead."
                          if keeps_its_date else "keep its container instead."))
         return ProcessingDecision(
@@ -2139,18 +2142,21 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
     parts = []
     if held_tags:
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
-                     f"an MP4, so it stays {name}, as Tags an MP4 Can't Hold says.")
+                     f"an MP4, so it stays {name}, as "
+                     + mark("Tags an MP4 Can't Hold") + " says.")
     if packed:
         parts.append(f"Its video stores B-frames packed, the way some DivX and Xvid "
                      f"encoders did, which cannot be converted to MP4 correctly, so it "
                      f"stays {name}.")
     if dolby_vision:
         parts.append(f"Its video is {_dolby_vision_name(dolby_vision)}, so it stays "
-                     f"{name}. Turn on Convert Dolby Vision Files to MP4 to convert it.")
+                     f"{name}. Turn on {mark('Convert Dolby Vision Files to MP4')} "
+                     "to convert it.")
     if tag_unwritten:
         tags = f"{name} files cannot store language tags, so this one's are left as they are."
         if not (packed or dolby_vision or held_tags):
-            tags += (" Turn on Prefer MP4 Container to convert it." if not prefer_mp4 else
+            tags += (f" Turn on {mark('Prefer MP4 Container')} to convert it."
+                     if not prefer_mp4 else
                      " Its tracks cannot go into MP4.")
         parts.append(tags)
     return " ".join(parts)

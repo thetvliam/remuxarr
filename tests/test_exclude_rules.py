@@ -269,29 +269,29 @@ def test_blank_patterns_are_ignored(lib):
 def test_the_reason_quotes_the_ending_from_the_files_own_name(lib, name, ending):
     path = lib.put(MOVIE, f"Avatar (2009)/{name}")
     assert lib.rules().reason(path) == (
-        f'Skip Trailers and Extras: name ends in "{ending}"')
+        f'⟦Skip Trailers and Extras⟧: name ends in "{ending}"')
 
 
 def test_the_reason_for_a_file_named_only_sample_says_so(lib):
     path = lib.put(MOVIE, "Avatar (2009)/Sample.mkv")
-    assert lib.rules().reason(path) == 'Skip Trailers and Extras: named "Sample"'
+    assert lib.rules().reason(path) == '⟦Skip Trailers and Extras⟧: named "Sample"'
 
 
 def test_the_reason_names_the_extras_folder(lib):
     path = lib.put(MOVIE, "Avatar (2009)/Trailers/Teaser.mkv")
     assert lib.rules().reason(path) == (
-        "Skip Trailers and Extras: inside an extras folder (Trailers)")
+        "⟦Skip Trailers and Extras⟧: inside an extras folder (Trailers)")
 
 
 def test_the_reason_names_a_plex_versions_folder(lib):
     path = lib.put(MOVIE, "Avatar (2009)/Plex Versions/Optimized/Avatar (2009).mp4")
     assert lib.rules().reason(path) == (
-        "Skip Trailers and Extras: inside a Plex Versions folder")
+        "⟦Skip Trailers and Extras⟧: inside a Plex Versions folder")
 
 
 def test_the_reason_names_the_pattern(lib):
     path = lib.put("Anime/Akira (1988)/Akira (1988).mkv")
-    assert lib.rules(patterns=["Anime"]).reason(path) == "Exclude Patterns: 'Anime'"
+    assert lib.rules(patterns=["Anime"]).reason(path) == "⟦Exclude Patterns⟧: 'Anime'"
 
 
 def test_each_reason_starts_with_its_settings_label():
@@ -318,7 +318,7 @@ def test_an_include_brings_back_a_file_the_extras_rule_caught(lib):
     rules = lib.rules(includes=["Codec Test_sample.mkv"])
 
     assert not rules.excludes(kept)
-    assert rules.reason(other) == 'Skip Trailers and Extras: name ends in "-trailer"'
+    assert rules.reason(other) == '⟦Skip Trailers and Extras⟧: name ends in "-trailer"'
 
 
 def test_an_include_overrides_an_exclude_pattern_for_a_whole_folder(lib):
@@ -328,7 +328,7 @@ def test_an_include_overrides_an_exclude_pattern_for_a_whole_folder(lib):
     rules = lib.rules(patterns=["Anime"], includes=["Anime/Akira (1988)"])
 
     assert not rules.excludes(kept)
-    assert rules.reason(other) == "Exclude Patterns: 'Anime'"
+    assert rules.reason(other) == "⟦Exclude Patterns⟧: 'Anime'"
 
 
 def test_a_file_entry_still_covers_the_file_after_its_container_changes(lib):

@@ -95,8 +95,14 @@ test_an_ac3_forge_add_is_named_to_the_decision. The shared
 scanner._build_analysis_inputs leaving it out is recorded in
 test_forge_undo_resolution, and that test kills it as well. 37 applied,
 37 killed.
+
+The log test for a job skipped at pickup came with marked setting names
+(setting_refs): the line gives the reason without its brackets. The
+brackets left in survived the whole suite and are killed by it; the record
+is in test_setting_refs.py with the rest of that change's.
 """
 import json
+import logging
 import os
 from types import SimpleNamespace
 
@@ -719,10 +725,25 @@ def test_a_job_excluded_since_it_was_queued_is_skipped(rig, tmp_path):
 
     assert worker._load_job_data(1) is None
     assert job(rig).status == "skipped"
-    assert job(rig).reason == "Excluded: Exclude Patterns: 'Kids'"
+    assert job(rig).reason == "Excluded: ⟦Exclude Patterns⟧: 'Kids'"
     assert job(rig).completed_at is not None
     assert file_row(rig).status == "skipped"
     assert rig.analyze_calls == []
+
+
+def test_the_log_says_why_such_a_job_was_skipped_without_brackets(rig, tmp_path, caplog):
+    """The stored reason marks the setting for the page (setting_refs); the
+    log line is read as plain text."""
+    caplog.set_level(logging.INFO, logger="app.core.worker")
+    _file_in(rig, tmp_path, "lib", "Kids", "Show.mkv")
+    media_row(rig)
+    queue_row(rig, status="processing")
+    _setting(rig, "exclude_patterns", ["Kids"])
+
+    worker._load_job_data(1)
+
+    assert (f"Job 1: {rig.path} is excluded (Exclude Patterns: 'Kids') — skipped"
+            in [r.getMessage() for r in caplog.records])
 
 
 def test_an_extras_file_queued_before_it_was_excluded_is_skipped(rig, tmp_path):
@@ -733,7 +754,7 @@ def test_an_extras_file_queued_before_it_was_excluded_is_skipped(rig, tmp_path):
 
     assert worker._load_job_data(1) is None
     assert job(rig).status == "skipped"
-    assert job(rig).reason.startswith("Excluded: Skip Trailers and Extras")
+    assert job(rig).reason.startswith("Excluded: ⟦Skip Trailers and Extras⟧")
 
 
 def test_always_include_still_runs_a_job_a_pattern_would_exclude(rig, tmp_path):

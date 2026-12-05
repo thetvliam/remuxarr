@@ -879,8 +879,8 @@ def test_a_forge_add_that_would_drop_the_record_is_refused(forge_rig, monkeypatc
 
 # ── Converting it to MP4, or not ─────────────────────────────────────────────
 
-HELD = ("Its video is Dolby Vision (Profile 5), so it stays MKV. Turn on Convert "
-        "Dolby Vision Files to MP4 to convert it.")
+HELD = ("Its video is Dolby Vision (Profile 5), so it stays MKV. Turn on "
+        "⟦Convert Dolby Vision Files to MP4⟧ to convert it.")
 UNCHANGED = "File already meets all configured criteria — no changes needed."
 
 
@@ -973,10 +973,10 @@ def test_an_flv_held_from_mp4_names_the_setting_that_would_convert_it():
 
     assert not held.should_process and held.actions == []
     assert held.reason == ("Remuxarr cannot write FLV files, so this one is left as it is. "
-                           "Turn on Convert Dolby Vision Files to MP4 to convert it.")
+                           "Turn on ⟦Convert Dolby Vision Files to MP4⟧ to convert it.")
     assert off_too.reason == ("Remuxarr cannot write FLV files, so this one is left as it "
-                              "is. Turn on Prefer MP4 Container and Convert Dolby Vision "
-                              "Files to MP4 to convert it.")
+                              "is. Turn on ⟦Prefer MP4 Container⟧ and ⟦Convert Dolby Vision "
+                              "Files to MP4⟧ to convert it.")
 
 
 # A TS's Dolby Vision is lost on the way back into TS: FFmpeg reads the
@@ -988,16 +988,16 @@ def test_a_dolby_vision_ts_kept_as_ts_is_left_alone():
     decision = _decide(container="ts")
 
     assert not decision.should_process and decision.actions == []
-    assert decision.reason == f"{TS_LEFT} Turn on Convert Dolby Vision Files to MP4 to convert it."
+    assert decision.reason == f"{TS_LEFT} Turn on ⟦Convert Dolby Vision Files to MP4⟧ to convert it."
 
 
 def test_its_reason_names_each_setting_that_is_off():
     assert _decide(container="ts", prefer_mp4_container=False).reason == (
-        f"{TS_LEFT} Turn on Prefer MP4 Container and Convert Dolby Vision Files to MP4 "
+        f"{TS_LEFT} Turn on ⟦Prefer MP4 Container⟧ and ⟦Convert Dolby Vision Files to MP4⟧ "
         "to convert it.")
     assert _decide(container="ts", prefer_mp4_container=False,
                    convert_dolby_vision_to_mp4=True).reason == (
-        f"{TS_LEFT} Turn on Prefer MP4 Container to convert it.")
+        f"{TS_LEFT} Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 def test_or_that_its_tracks_cannot_go_into_mp4():
@@ -1182,8 +1182,8 @@ def test_a_dolby_vision_ts_is_left_alone_rather_than_failed_on_every_scan(rig):
     _scan_and_run(rig)
     _, stats = _scan_and_run(rig)
 
-    assert _items(rig) == ([("skipped", f"{TS_LEFT} Turn on Prefer MP4 Container and "
-                                         "Convert Dolby Vision Files to MP4 to convert it.")],
+    assert _items(rig) == ([("skipped", f"{TS_LEFT} Turn on ⟦Prefer MP4 Container⟧ and "
+                                         "⟦Convert Dolby Vision Files to MP4⟧ to convert it.")],
                            "5")
     assert stats.queued == 0
     assert source.read_bytes() == before

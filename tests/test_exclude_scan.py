@@ -94,9 +94,16 @@ was removing the skip of an already-walked library path. The plain os.walk
 mutant from the list's first record, re-aimed at the changed line, is still
 killed. A symlinked library was added, where the two routes give the same
 file different paths.
+
+The two log tests came with marked setting names (setting_refs): a scan
+passing a file over, and a webhook's file not queued, each log the reason
+without its brackets. The brackets left in at either line survived the
+whole suite and are killed by its test; the record is in
+test_setting_refs.py with the rest of that change's.
 """
 import asyncio
 import json
+import logging
 import os
 from types import SimpleNamespace
 
@@ -108,6 +115,7 @@ from sqlalchemy.orm import sessionmaker
 import app.api.routes.scan as scan_routes
 import app.database.session as session_module
 from app.core import scanner
+from app.core.setting_refs import CLOSE, OPEN
 from app.database.models import (AppSetting, AudioLanguageFlag, Base,
                                  MediaFile, QueueItem, RevertPoint)
 
@@ -203,6 +211,23 @@ def test_the_scan_summary_carries_the_count(lib, monkeypatch):
     assert completed[0]["excluded"] == 2
 
 
+def test_a_scan_logs_why_it_passed_each_file_over_without_brackets(lib, caplog):
+    """The reason names its setting marked, for the page (setting_refs); a
+    log line is read as plain text."""
+    caplog.set_level(logging.DEBUG, logger="app.core.scanner")
+
+    lib.scan()
+
+    lines = {r.getMessage() for r in caplog.records if r.getMessage().startswith("Excluded (")}
+    assert lines == {
+        f"Excluded (Skip Trailers and Extras: inside an extras folder (Trailers)): "
+        f"{lib.paths.trailer}",
+        f'Excluded (Skip Trailers and Extras: name ends in "-featurette"): '
+        f"{lib.paths.featurette}",
+    }
+    assert not any(OPEN in r.getMessage() or CLOSE in r.getMessage() for r in caplog.records)
+
+
 # ── Records already held ─────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -273,6 +298,16 @@ def test_a_webhook_for_an_excluded_file_is_not_queued(lib):
     assert lib.probed == []
 
 
+def test_a_webhook_logs_why_it_did_not_queue_without_brackets(lib, caplog):
+    caplog.set_level(logging.INFO, logger="app.core.scanner")
+
+    with lib.Session() as db:
+        scanner.queue_single_file(db, str(lib.paths.trailer))
+
+    assert (f"Not queuing {lib.paths.trailer}: excluded (Skip Trailers and Extras: "
+            "inside an extras folder (Trailers))") in [r.getMessage() for r in caplog.records]
+
+
 def test_the_single_file_endpoint_says_it_is_excluded(lib):
     body = scan_routes.FileScanRequest(path=str(lib.paths.trailer))
 
@@ -305,11 +340,11 @@ def test_each_excluded_file_is_listed_with_its_own_reason(lib):
     assert answer == {"total": 2, "items": [
         {"path": str(lib.paths.featurette),
          "filename": "Avatar (2009)-featurette.mkv",
-         "reason": 'Skip Trailers and Extras: name ends in "-featurette"',
+         "reason": '⟦Skip Trailers and Extras⟧: name ends in "-featurette"',
          "include_as": "/Avatar (2009)/Avatar (2009)-featurette.mkv"},
         {"path": str(lib.paths.trailer),
          "filename": "Teaser.mkv",
-         "reason": "Skip Trailers and Extras: inside an extras folder (Trailers)",
+         "reason": "⟦Skip Trailers and Extras⟧: inside an extras folder (Trailers)",
          "include_as": "/Avatar (2009)/Trailers/Teaser.mkv"},
     ]}
 
@@ -338,7 +373,7 @@ def test_the_list_follows_both_settings(lib):
     assert answer["items"] == [
         {"path": str(lib.paths.featurette),
          "filename": "Avatar (2009)-featurette.mkv",
-         "reason": "Exclude Patterns: '*-featurette.mkv'",
+         "reason": "⟦Exclude Patterns⟧: '*-featurette.mkv'",
          "include_as": "/Avatar (2009)/Avatar (2009)-featurette.mkv"},
     ]
 
