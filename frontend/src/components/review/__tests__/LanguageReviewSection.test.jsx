@@ -51,12 +51,28 @@
  * marks Dry Run Mode, so the toast draws it as a chip, and the subtitle
  * blurb names Fix Undefined Subtitle Language Tags as one. Each, unmarked,
  * survived the unchanged 830-test suite and is killed by its own test.
+ *
+ * Three more pin what the audio list's blurb says it holds. It described
+ * only a defined tag outside Keep Audio Languages, while the list also
+ * holds every untagged track Fix Undefined Audio Language Tags leaves for
+ * a person. Verified by mutation, 4 applied, 4 killed, each surviving the
+ * unchanged 834-test suite (and tests/test_setting_refs.py) first:
+ *
+ *   • Fix Undefined Audio Language Tags as plain text → the chips test
+ *   • Keep Audio Languages as plain text              → the chips test
+ *   • the untagged-track clause removed               → the untagged test
+ *                                                       (and the chips
+ *                                                       test, whose first
+ *                                                       name went with it)
+ *   • the old empty message, "No audio language
+ *     mismatches found"                               → the empty test
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SubtitleLanguageReviewSection } from "../SubtitleLanguageReviewSection";
+import { AudioLanguageReviewSection } from "../AudioLanguageReviewSection";
 import { ThemeProvider } from "../../../theme";
 
 const API = "http://backend";
@@ -1222,5 +1238,58 @@ describe("SubtitleLanguageReviewSection — the setting behind the list", () => 
     await waitFor(() => expect(listFetches()).toBe(1));
 
     expect(screen.getByText("Fix Undefined Subtitle Language Tags").style.whiteSpace).toBe("nowrap");
+  });
+});
+
+describe("AudioLanguageReviewSection — what the blurb says the list holds", () => {
+  /* The list's GET only, answered with the rows given: these tests read the
+   * text around the list, not what its buttons send. */
+  const setupAudio = (items) => {
+    calls = [];
+    global.fetch = vi.fn(async (url, options = {}) => {
+      calls.push({ url: String(url), method: options.method || "GET" });
+      return {
+        ok: true,
+        json: async () => ({ total: items.length, items: structuredClone(items),
+          languages: items.length ? [{ language: "und", count: items.length }] : [] }),
+      };
+    });
+    return render(
+      <ThemeProvider>
+      <AudioLanguageReviewSection api={API} toast={() => {}} reviewRefreshKey={0} />
+      </ThemeProvider>,
+    );
+  };
+
+  /* One of each kind of row the list holds: an untagged track, and a
+   * kept track tagged with a language the user does not keep. */
+  const AUDIO_ITEMS = [
+    { id: 21, file_id: 9, filename: "Film.mkv", path: "/m/Film.mkv",
+      stream_index: 1, detected_language: "und" },
+    { id: 22, file_id: 10, filename: "Show.mkv", path: "/m/Show.mkv",
+      stream_index: 1, detected_language: "dut" },
+  ];
+
+  it("names Fix Undefined Audio Language Tags and Keep Audio Languages as chips", async () => {
+    setupAudio(AUDIO_ITEMS);
+    await waitFor(() => expect(listFetches()).toBe(1));
+
+    expect(screen.getByText("Fix Undefined Audio Language Tags").style.whiteSpace).toBe("nowrap");
+    expect(screen.getByText("Keep Audio Languages").style.whiteSpace).toBe("nowrap");
+  });
+
+  it("says the list holds untagged tracks as well as wrongly tagged ones", async () => {
+    setupAudio(AUDIO_ITEMS);
+    await waitFor(() => expect(listFetches()).toBe(1));
+
+    const text = document.body.textContent;
+    expect(text).toContain("an untagged track, flagged by Fix Undefined Audio Language Tags");
+    expect(text).toContain("a track tagged with another language");
+  });
+
+  it("names both kinds of row in its empty message", async () => {
+    setupAudio([]);
+
+    expect(await screen.findByText("No untagged or mismatched audio found ✓")).toBeInTheDocument();
   });
 });

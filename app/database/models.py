@@ -570,11 +570,13 @@ class WebhookIntake(Base):
 
 class AudioLanguageFlag(Base):
     """
-    One row per file whose kept audio track has a DEFINED but non-preferred
+    One row per audio track that needs a person to look at its language,
+    of two kinds told apart by `origin` (below): a kept track with a DEFINED
+    language outside Keep Audio Languages, in a file with no audio in a kept
     language — e.g. an English sitcom whose only audio track is mistagged
-    "dut", or a Danish tag on an American show. Distinct from the
-    "undefined language" manual-review gate: this is specifically for
-    tracks that already have a language set, just an incorrect one.
+    "dut", or a Danish tag on an American show; or an UNDEFINED track that
+    Fix Undefined Audio Language Tags left for a person, whatever else the
+    file holds.
 
     Unlike the existing manual_review QueueItem status, a flagged file
     here is NOT held back from processing — it's fully processed and
@@ -582,7 +584,8 @@ class AudioLanguageFlag(Base):
     safety-net logic) the whole time it sits flagged. The flag is purely
     informational, surfaced in the Audio Language Review section, until
     the user either relabels the track (via MediaFile.audio_language_overrides)
-    or confirms it's already correct (via MediaFile.audio_language_ignored)
+    or confirms it's already correct (via MediaFile.audio_language_ignored
+    for a defined tag, und_audio_threshold_acknowledged for an undefined one)
     — either action removes this row.
 
     One row per TRACK (unique on file_id and stream_index), like
@@ -649,7 +652,7 @@ class SubtitleLanguageFlag(Base):
     a kept subtitle track flagged for language review, surfaced in the
     Subtitle Language Review section.
 
-    Unlike AudioLanguageFlag (which only ever flags a DEFINED but wrong
+    Unlike AudioLanguageFlag (which also flags a DEFINED but wrong
     language), this table's rows always originate from an UNDEFINED ("und")
     tag — specifically, a track fix_undefined_language's "always_ask" mode
     decided qualifies for tagging but left for a human to actually choose,
