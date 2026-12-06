@@ -60,16 +60,6 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Changed
-
-- A track you answer in Audio Language Review now goes by Keep Audio Languages, like a track tagged with that language: answered as a language you don't keep, it is removed (a file still never loses all its audio). Before, every answered track was kept, and nothing could remove it. Answers you have already given count too: Re-check Scanned Files queues a job for each file with an answered track outside your keep list, and, with the Recycle Bin set up, a revert point keeps what it removes. Under Always Fix, answering one of a file's two untagged tracks now has the other tagged with your Primary Language in the same job, rather than left in Review to be asked about. Subtitle Language Review answers still keep their track.
-- Where a reason names the setting responsible, the setting's name is now shown as a highlighted chip, so it reads as a setting rather than as part of the sentence: a file left as it is until you turn on Prefer MP4 Container, an untagged track taken as your Primary Language, a file passed over by Exclude Patterns. A dropped track's line names Keep Audio Languages or Keep Subtitle Languages, where it used to say only "not in keep list". The chips show in History, the queue, a file's details and Excluded Files, and in the help text under each setting, the Maintenance cards and Subtitle Language Review, which now names the setting that flags its files by its real name, Fix Undefined Subtitle Language Tags. Audio Language Review's description names its settings the same way, and now says that it lists untagged audio tracks as well as wrongly tagged ones. Reasons recorded before this update keep their plain text; Re-check Scanned Files, under Maintenance & Logs, brings a skipped file's reason up to date.
-
 ## Fixed
 
-- Show Excluded Files in Settings turns into Hide Excluded Files once the list is showing, so the list can be put away again; showing it again checks your libraries afresh. Check for Orphaned Files, under Maintenance & Logs, does the same: it reads Hide Orphaned Files once its result is showing.
-- Converting a file to MP4 no longer costs it its subtitle files in Sonarr or Radarr. Their next scan sent every subtitle beside the old file to their Recycle Bin, or deleted it with no Recycle Bin set. Remuxarr now renames those files at the conversion to the other form of their language code, `Movie.en.srt` to `Movie.eng.srt`, which Sonarr and Radarr link to the new file instead, and does the same when a revert turns the file back into its original. Subtitles you have already lost are in Sonarr's or Radarr's Recycle Bin, if you have one: copy them back beside the file. README, Connecting Sonarr and Radarr, says what is not covered.
-
-## Added
-
-- Restore Renamed Subtitle Files, under Settings → Maintenance & Logs → Scheduled Scans, off by default: each scheduled scan puts back the names of subtitle files renamed at a conversion or a revert (above), once Sonarr or Radarr has rescanned the file. It needs Sonarr or Radarr connected under Integrations.
+- Removing a job from the queue with its × button now says why when it is refused: the job has started in the meantime, or it is no longer in the queue. It used to say "Failed to remove item" every time.
