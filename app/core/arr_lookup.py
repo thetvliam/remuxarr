@@ -20,6 +20,7 @@ the quality restore.
 """
 import logging
 import posixpath
+import urllib.error
 
 from app.core.arr_client import arr_get
 from app.core.langcodes import from_arr_language
@@ -110,6 +111,11 @@ def original_languages(cfg: dict):
             entries = arr_get(connection["url"], connection["api_key"],
                               _RESOURCE[service]) or []
         except Exception as exc:
+            # An HTTP error holds the server's response, and the connection
+            # with it, until it is closed; left to the garbage collector,
+            # Python 3.14 reports it.
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             logger.warning("Could not ask %s for original languages: %s", service, exc)
             continue
         folders = {}

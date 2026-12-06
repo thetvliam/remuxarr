@@ -89,6 +89,12 @@ with the two rewritten tests deselected, and are not claimed here.
 
 Run from the project root:
     pytest tests/test_original_language_audio.py -v
+
+An HTTP error from a service is closed where it is caught, as it holds the
+service's response. One mutant, the close removed, surviving the whole
+suite first and killed by test_an_http_error_from_a_service_is_closed
+(and, through Python 3.14's report of the error left open, by the test
+after it in its worker).
 """
 import asyncio
 import json
@@ -326,6 +332,22 @@ def test_one_service_failing_leaves_the_other(services, caplog):
 
     assert for_path("/data/movies/Film (2020)/Film.mkv") == "kor"
     assert any("sonarr" in r.getMessage() for r in caplog.records)
+
+
+def test_an_http_error_from_a_service_is_closed(services):
+    """
+    It holds the service's response, and the connection with it, until it
+    is closed; left to the garbage collector, Python 3.14 reports it.
+    """
+    import io
+    import urllib.error
+
+    error = urllib.error.HTTPError("u", 503, "Unavailable", {}, io.BytesIO(b""))
+    services.lists["http://sonarr"] = error
+
+    services.lookup(_CFG)
+
+    assert error.fp.closed, "the handler left the error, and its response, open"
 
 
 def test_a_service_switched_off_is_not_asked(services):

@@ -72,6 +72,14 @@ kills narrowing notify_plex_new_file's `except urllib.error.HTTPError`,
 which used to survive here as equivalent: the bare `except Exception`
 below it caught the same error and only the log line changed, but that
 clause does not close it.
+
+Four handlers for any failure can receive one as well (the section
+listing, a section's items, the episode listing and the language check),
+and now close it. Four mutants, one close removed from each, all surviving
+the whole suite first and each killed by its own case of the same test.
+Each also failed the test after it in its worker: the error left open was
+collected there, and Python 3.14 reported it, which is what the close is
+for.
 """
 import urllib.error
 
@@ -719,17 +727,44 @@ def _connection_check_fails(plex, error):
     plex.test_plex_connection(URL, TOKEN)
 
 
-@pytest.mark.parametrize("fail", [_refresh_fails, _analyze_fails, _connection_check_fails],
-                         ids=["refresh", "analyze", "connection check"])
+def _section_listing_fails(plex, error):
+    plex._routes["/library/sections"] = error
+    assert plex._find_section_for_path(URL, TOKEN, "/data/tv/ep.mkv") is None
+
+
+def _section_items_fail(plex, error):
+    plex._routes["/library/sections/3/all"] = error
+    assert plex._get_section_items(URL, TOKEN, 3) == {}
+
+
+def _episode_listing_fails(plex, error):
+    # A top-level item with no file of its own is a show, whose episodes
+    # are asked for next.
+    plex._routes["/library/sections/3/all"] = {"MediaContainer": {"Metadata": [{"ratingKey": 40}]}}
+    plex._routes["/library/metadata/40/grandchildren"] = error
+    assert plex._get_section_items(URL, TOKEN, 3) == {}
+
+
+def _language_check_fails(plex, error):
+    plex._routes["/library/metadata/9"] = error
+    assert plex._audio_languages_match(URL, TOKEN, 9, ["eng"]) is None
+
+
+@pytest.mark.parametrize(
+    "fail",
+    [_refresh_fails, _analyze_fails, _connection_check_fails, _section_listing_fails,
+     _section_items_fail, _episode_listing_fails, _language_check_fails],
+    ids=["refresh", "analyze", "connection check", "section listing", "section items",
+         "episode listing", "language check"])
 def test_an_http_error_plex_returns_is_closed_where_it_is_caught(plex, fail):
     """
     The error a failed request raises holds the server's response, and the
     connection with it, until something closes it. Left to the garbage
     collector, Python 3.14 reports it (ResourceWarning: Implicitly cleaning
     up <HTTPError ...>), and earlier versions clean up without a word. One
-    case for each place plex.py catches an HTTPError by name. The test keeps
-    its own reference to the error, so nothing but that handler can have
-    closed it.
+    case for each place plex.py catches an HTTPError, by name or in a
+    handler for any failure. The test keeps its own reference to the error,
+    so nothing but that handler can have closed it.
     """
     import io
 

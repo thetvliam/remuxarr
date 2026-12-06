@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import shutil
+import urllib.error
 from app.core.timeutil import utcnow
 
 from app.config import settings as app_settings
@@ -3041,6 +3042,11 @@ async def _find_then_notify(candidates: list[dict], loop: asyncio.AbstractEventL
                 entity_id = find_arr_id(candidate["service"], candidate["url"],
                                         candidate["api_key"], candidate["output_path"])
             except Exception as exc:
+                # An HTTP error holds the server's response, and the
+                # connection with it, until it is closed; left to the
+                # garbage collector, Python 3.14 reports it.
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
                 logger.warning("Could not look up %s in %s for %s: %s",
                                candidate["output_path"], candidate["service"],
                                context, exc)
