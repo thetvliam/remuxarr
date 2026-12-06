@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3364 tests across 154 test files, plus 837 frontend tests under
+3367 tests across 154 test files, plus 837 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -22,13 +22,15 @@ directory of its own for the database and for `TEMP_DIR`, removed when it ends,
 unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
 set is shared by every process, so run serially with either one set. A test
 that leaves the revert lock held fails (conftest's guard): in a parallel run
-the next test in a worker can come from any module. So does a test that leaves
-an app module different from how it found it: a new name, a name holding a
-different object (even an equal one), or a set, dict, list or deque with
-different contents. Change module state with `monkeypatch.setattr` (with
-`raising=False` for a new name) or `monkeypatch.setitem`, which undo it when
-the test ends. Tests that look for their own processes match on an
-argument unique to the run.
+the next test in a worker can come from any module. So does a test that ends
+with a revert still running, once the revert has finished: a revert's last act
+is to release the lock, which in the next test is that test's lock. So does a
+test that leaves an app module different from how it found it: a new name, a
+name holding a different object (even an equal one), or a set, dict, list or
+deque with different contents. Change module state with
+`monkeypatch.setattr` (with `raising=False` for a new name) or
+`monkeypatch.setitem`, which undo it when the test ends. Tests that look for
+their own processes match on an argument unique to the run.
 
 ## What's here
 
