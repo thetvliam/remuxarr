@@ -122,8 +122,6 @@ def translate_path_to_plex(local_path: str, mappings: list[str]) -> str | None:
     """
     pairs: list[tuple[str, str]] = []
     for entry in mappings:
-        if "=" not in entry:
-            continue
         local, _, plex = entry.partition("=")
         local, plex = local.strip(), plex.strip()
         if local and plex:

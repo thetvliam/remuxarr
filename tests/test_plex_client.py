@@ -41,13 +41,20 @@ Verified by mutation when this file was written (c02412d): 48 mutations of
 plex.py, 46 killed by at least one test here. No total has been kept since:
 08cde4b moved the path prefix rule, and the mutants aimed at it, to
 pathmap.swap_prefix without recounting, and each later addition below
-records its own. Two mutants survive, both equivalent, checked rather than
+records its own. Two mutants survived, both equivalent, checked rather than
 assumed, and both run again against the whole suite when this record was
-corrected (it had read 51 and 50 while listing these two):
+corrected (it had read 51 and 50 while listing these two). The first has
+since been retired by deleting the line it mutated, so one survivor is left:
 
   • dropping `if "=" not in entry: continue` from translate_path_to_plex —
-    the later `if local and plex` guard rejects the same entries, and the
-    outputs are identical across every malformed mapping shape.
+    the later `if local and plex` guard rejected the same entries: one with
+    no "=" partitions to an empty Plex half. The line was removed rather
+    than kept with nothing able to defend it. The guard now does that job
+    alone, and both of its halves are pinned: `if local:` is killed by the
+    "/media=" case of test_malformed_mappings_are_ignored and by
+    test_command_and_pure_functions'
+    test_path_translation_ignores_malformed_entries, `if plex:` by the
+    "=/data" case.
   • `if translated is not None` becoming `if translated` in
     translate_path_to_plex, after the prefix rule moved to
     pathmap.swap_prefix. The two differ only when swap_prefix returns an
