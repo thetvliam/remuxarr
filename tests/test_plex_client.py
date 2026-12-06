@@ -37,9 +37,13 @@ so the tests exercise the real response-shape handling — the nested
 Metadata/Media/Part/Stream walking is where the actual bugs recorded in this
 module's docstrings live.
 
-Verified by mutation: 51 mutations of plex.py, of which 50 are killed by at
-least one test here. The survivors are equivalent, checked rather than
-assumed:
+Verified by mutation when this file was written (c02412d): 48 mutations of
+plex.py, 46 killed by at least one test here. No total has been kept since:
+08cde4b moved the path prefix rule, and the mutants aimed at it, to
+pathmap.swap_prefix without recounting, and each later addition below
+records its own. Two mutants survive, both equivalent, checked rather than
+assumed, and both run again against the whole suite when this record was
+corrected (it had read 51 and 50 while listing these two):
 
   • dropping `if "=" not in entry: continue` from translate_path_to_plex —
     the later `if local and plex` guard rejects the same entries, and the
