@@ -25,7 +25,8 @@
  *                     must be carried through.
  *
  * useWebSocket is mocked out — this file is about the hook's own state
- * transitions, not its transport.
+ * transitions, not its transport. The mock records the URL it is given, so
+ * the address the hook connects to can still be checked.
  *
  * Routing now lives in useRouting, which useAppData calls and passes
  * through unchanged. Its tests stay here and drive it through useAppData's
@@ -79,9 +80,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /* The handler itself is captured so the message cases can be driven
  * directly. vi.hoisted is required: a plain const would still be in its
  * temporal dead zone when vi.mock's factory is hoisted above the imports. */
-const ws = vi.hoisted(() => ({ onMessage: null }));
+const ws = vi.hoisted(() => ({ onMessage: null, url: null }));
 vi.mock("../useWebSocket", () => ({
-  useWebSocket: (_url, onMessage) => { ws.onMessage = onMessage; return true; },
+  useWebSocket: (url, onMessage) => { ws.url = url; ws.onMessage = onMessage; return true; },
 }));
 
 const { useAppData, TOAST_MS, REVERT_FAILURE_TOAST_MS } = await import("../useAppData");
@@ -1205,5 +1206,48 @@ describe("useAppData — worker_paused", () => {
     await act(async () => { ws.onMessage({ event: "worker_paused" }); });
 
     expect(result.current.workerPaused).toBe(true);
+  });
+});
+
+/**
+ * Requests and the WebSocket go to the address the page was loaded from.
+ * The header used to have a box for pointing the tab somewhere else; it was
+ * removed, so a wrong address here could no longer be corrected from the
+ * screen, and nothing tested it.
+ *
+ * The expectation is built from window.location.origin, not from
+ * DEFAULT_API, so a mistake in how DEFAULT_API is put together shows. The
+ * page has a port (jsdom's default address), or a dropped port would read
+ * the same; the first assertion says so.
+ *
+ * Verified by mutation, 2 applied, 2 killed, both surviving the whole
+ * frontend suite before these tests:
+ *
+ *   • the WebSocket URL keeping http:// instead of ws://  → killed (the
+ *     WebSocket test)
+ *   • DEFAULT_API built from hostname, dropping the port  → killed (both,
+ *     and App.test's test of the address its requests go to)
+ *
+ * Not covered: wss:// for a page served over https. jsdom's address is fixed
+ * for the file, and replace(/^http/, "ws") makes https into wss without a
+ * case of its own.
+ */
+describe("useAppData — the address it talks to", () => {
+  it("sends its requests to the page's own address", async () => {
+    expect(window.location.port).not.toBe("");
+    await mount();
+
+    const urls = fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url.startsWith(`${window.location.origin}/api/`)).toBe(true);
+    }
+  });
+
+  it("opens its WebSocket at /ws on the page's own host", async () => {
+    expect(window.location.port).not.toBe("");
+    await mount();
+
+    expect(ws.url).toBe(`ws://${window.location.host}/ws`);
   });
 });

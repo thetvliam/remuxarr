@@ -4,14 +4,17 @@
  * WHY THIS FILE EXISTS
  * --------------------
  * The desktop header did not fit its own breakpoint. Measured in Chrome at
- * its natural width, it needs 841px to 985px at rest depending on the theme,
- * and up to 1137px once its labels grow with state (REVIEW with a count,
- * MANUAL, RESUME, "✕ STOP (12345/12345)" while scanning, OFFLINE). Below that
- * its buttons were squeezed until their labels wrapped onto two lines, and
- * further down its right-hand controls ran off the screen.
+ * its natural width, it needed 841px to 985px at rest depending on the
+ * theme, and up to 1137px once its labels grew with state (REVIEW with a
+ * count, MANUAL, RESUME, "✕ STOP (12345/12345)" while scanning, OFFLINE).
+ * Below that its buttons were squeezed until their labels wrapped onto two
+ * lines, and further down its right-hand controls ran off the screen. The
+ * ⚙ button it had then has since gone, which took 24 to 34px off each form,
+ * depending on the theme.
  *
- * Below 1140px it now takes a compact form, which at its longest needs
- * 854px, so it fits from the 860px layout breakpoint up in every theme:
+ * Below 1140px it now takes a compact form, which at its longest needed
+ * 854px (823px without the ⚙ button, measured with a four-digit review
+ * count), so it fits from the 860px layout breakpoint up in every theme:
  *   • the logo mark instead of the wordmark
  *   • tighter padding on the nav links
  *   • DRY RUN and PAUSE / RESUME as their glyphs alone

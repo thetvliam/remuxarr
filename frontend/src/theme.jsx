@@ -109,7 +109,6 @@ export const LAYER = {
   stickyNav:      6,     // mobile settings nav
   drawerScrim:    490,   // mobile drawer backdrop
   drawer:         500,   // mobile drawer panel, above its own scrim
-  headerRow:      550,   // mobile header row, so the drawer slides beneath it
   header:         600,   // the header bar
   modal:          1000,  // DetailModal, ReleaseNotesModal
   guardModal:     1100,  // unsaved-changes prompt, above any modal it guards
@@ -304,7 +303,6 @@ const terminal = {
       ledSizeLg:        8,
       ledSizeSm:        6,
       headerHeight:     46,
-      apiBarW:          210,
       scrollbarW:       3,
       focusRing:        2,
       focusOffset:      1,
@@ -433,7 +431,6 @@ const soft = {
       ledSizeLg:        9,
       ledSizeSm:        7,
       headerHeight:     52,
-      apiBarW:          230,
       scrollbarW:       5,
       focusRing:        2,
       focusOffset:      2,
@@ -590,7 +587,6 @@ const midnight = {
     ledSizeLg: 8,
     ledSizeSm: 6,
     headerHeight: 46,
-    apiBarW: 210,
     scrollbarW: 3,
     focusRing: 2,
     focusOffset: 1,
@@ -737,7 +733,6 @@ const dawn = {
     ledSizeLg: 8,
     ledSizeSm: 6,
     headerHeight: 46,
-    apiBarW: 210,
     scrollbarW: 3,
     focusRing: 2,
     focusOffset: 1,
@@ -884,7 +879,6 @@ const paper = {
     ledSizeLg: 8,
     ledSizeSm: 6,
     headerHeight: 46,
-    apiBarW: 210,
     scrollbarW: 3,
     focusRing: 2,
     focusOffset: 1,
@@ -1031,7 +1025,6 @@ const linen = {
     ledSizeLg: 9,
     ledSizeSm: 7,
     headerHeight: 52,
-    apiBarW: 230,
     scrollbarW: 5,
     focusRing: 2,
     focusOffset: 2,

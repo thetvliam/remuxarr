@@ -153,7 +153,7 @@ export default function App() {
   const { isMobile, isCompact } = data;
   const [queueTab, setQueueTab] = useState("queue"); // mobile only
   const {
-    api, setApi, page, setPage,
+    api, page, setPage,
     registerNavGuard, leaveGuarded,
     // `queue` is deliberately not taken: QueuePanel renders pendingQueue,
     // the same list with in-progress items filtered out. Destructuring the
@@ -163,7 +163,6 @@ export default function App() {
     toasts,
     dryRun,
     scanning, scanProgress,
-    showApiBar, setShowApiBar,
     workerPaused,
     autoStart,
     forgeActive, forgeProcessed, forgeRefreshKey,
@@ -262,7 +261,6 @@ export default function App() {
          * review.length alone left this blank while the language sections
          * below had rows. */
         reviewCount={reviewBadgeCount}
-        api={api} setApi={setApi} showApiBar={showApiBar} setShowApiBar={setShowApiBar}
         dryRun={dryRun} onToggleDryRun={toggleDryRun}
         autoStart={autoStart} onToggleAutoStart={toggleAutoStart}
         workerPaused={workerPaused} onTogglePause={togglePause}

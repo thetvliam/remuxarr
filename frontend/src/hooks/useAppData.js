@@ -26,7 +26,13 @@ export function useAppData() {
   // order they had when they were written inline here.
   const { page, setPage, registerNavGuard, leaveGuarded, modal, setModal, enrichModal } = useRouting();
 
-  const [api,        setApi]        = useState(DEFAULT_API);
+  /* The page's own address, fixed. The header used to offer a box for
+   * pointing the tab at another one, kept only until a reload and never
+   * needed: the app is served from the address it talks to, and the Vite
+   * dev server forwards /api and /ws. It was removed, so nothing can
+   * correct a wrong address from the screen any more; useAppData.test.js
+   * pins what requests and the WebSocket are sent to. */
+  const api = DEFAULT_API;
   const [activeJobs, setActiveJobs] = useState([]);
   const [queue,      setQueue]      = useState([]);
   /* Both halves of the Review tab's badge come from /api/queue/stats as
@@ -44,7 +50,6 @@ export function useAppData() {
   const [dryRun,     setDryRun]     = useState(false);
   const [scanning,   setScanning]   = useState(false);
   const [scanProgress, setScanProgress] = useState(null); // {scanned, total} | null
-  const [showApiBar, setShowApiBar] = useState(false);
   const [workerPaused, setWorkerPaused] = useState(false);
   const [autoStart,    setAutoStart]    = useState(true);
   // Incremented whenever history content may have changed — HistoryPanel
@@ -502,14 +507,13 @@ export function useAppData() {
       const reviewBadgeCount = manualReviewCount + languageReviewCount;
 
       return {
-        api, setApi, page, setPage,
+        api, page, setPage,
         registerNavGuard, leaveGuarded,
         activeJobs, queue, languageReviewCount, reviewBadgeCount,
         modal, setModal, enrichModal,
         toasts,
         dryRun, setDryRun,
         scanning, setScanning, scanProgress,
-        showApiBar, setShowApiBar,
         workerPaused, setWorkerPaused,
         autoStart, setAutoStart,
         historyRefreshKey, invalidateHistory,

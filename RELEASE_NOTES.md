@@ -60,6 +60,10 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Changed
+
+- The ⚙ button at the right of the header is gone. It opened a box for pointing the page at a different server address until the next reload. The page now always uses the address in your browser's address bar, as it did unless that box was used.
+
 ## Fixed
 
 - Removing a job from the queue with its × button now says why when it is refused: the job has started in the meantime, or it is no longer in the queue. It used to say "Failed to remove item" every time.
