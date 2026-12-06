@@ -83,6 +83,20 @@ killed by test_a_cancel_landing_just_after_the_claim_is_refused:
   • Cancel's UPDATE not conditional on the job still waiting
   • the row count ignored
   • the refusal naming the status Cancel read rather than the current one
+
+Clear Queue had the same two moments: it read the pending jobs' files,
+then cancelled the jobs and reset those files, so a job claimed in between
+ran with its file marked skipped. Verified by mutation, 2 applied, 2
+killed, run against the full suite, each surviving it first:
+
+  • the files read before the first write, as they were (killed by
+    test_a_job_claimed_while_the_queue_is_cleared_keeps_its_file)
+  • the files chosen by every queue item rather than the pending ones,
+    which that test cannot see, as all its jobs are waiting (killed by
+    test_clearing_pending_leaves_a_running_jobs_file_alone)
+
+Cancelling the jobs before resetting their files was already killed by
+the sentinel tests, here and in test_queue_lifecycle.
 """
 import json
 
@@ -288,6 +302,24 @@ def test_clearing_pending_stamps_completed_at(db):
     clear_pending(db)
 
     assert db.get(QueueItem, 1).completed_at is not None
+
+
+def test_clearing_pending_leaves_a_running_jobs_file_alone(db):
+    """
+    Only the files of the jobs it cancels are reset. A file whose job is
+    running keeps its status, size and mtime, so the job's own finish
+    decides them.
+    """
+    from app.api.routes.queue import clear_pending
+
+    _file(db, file_id=1)
+    _item(db, item_id=1, file_id=1, status="pending")
+    _file(db, file_id=2)
+    _item(db, item_id=2, file_id=2, status="processing")
+
+    assert clear_pending(db) == {"cancelled": 1}
+    assert _sentinels(db, 1) == (-1, -1.0, "skipped")
+    assert _sentinels(db, 2) == (REAL_SIZE, REAL_MTIME, "queued")
 
 
 def test_clearing_pending_resets_every_affected_file(db):
@@ -1022,6 +1054,59 @@ def test_a_cancel_landing_just_after_the_claim_is_refused(claim_on_file):
     assert isinstance(reply, HTTPException), f"Cancel replied {reply!r}"
     assert reply.status_code == 400
     assert "processing" in reply.detail, reply.detail
+
+
+def test_a_job_claimed_while_the_queue_is_cleared_keeps_its_file(claim_on_file):
+    """
+    Clear Queue read the pending jobs' files, then cancelled the jobs and
+    marked those files skipped with the scan sentinels. A claim between the
+    read and the cancel left job 1 running while its file was marked
+    skipped, and a failed job leaves the sentinels in place.
+
+    The claim starts on a thread of its own just after Clear Queue's first
+    statement and is given two seconds, which it needed only milliseconds
+    of when nothing held the write lock. Whichever way it goes, every
+    running job's file must be as it was and every cancelled job's file
+    reset.
+    """
+    import threading
+
+    from sqlalchemy import event
+
+    from app.api.routes.queue import clear_pending
+    from app.database.models import MediaFile, QueueItem
+
+    rig = claim_on_file
+    fired, claimed = [], []
+    claim = threading.Thread(target=lambda: claimed.append(rig.worker._claim_next()))
+
+    def claim_after_clears_first_statement(conn, cursor, statement, parameters,
+                                           context, executemany):
+        if not fired and "queue_items" in statement:
+            fired.append(statement)
+            claim.start()
+            claim.join(2)
+    event.listen(rig.engine, "after_cursor_execute", claim_after_clears_first_statement)
+    try:
+        with rig.Session() as db:
+            clear_pending(db)
+    finally:
+        event.remove(rig.engine, "after_cursor_execute", claim_after_clears_first_statement)
+    claim.join(30)
+
+    assert fired, "Clear Queue never touched the queue"
+    assert not claim.is_alive(), "the claim never finished"
+    with rig.Session() as db:
+        for n in (1, 2):
+            job, media = db.get(QueueItem, n), db.get(MediaFile, n)
+            if job.status == "processing":
+                assert (media.status, media.size, media.mtime) == (
+                    "queued", REAL_SIZE, REAL_MTIME), (
+                    f"job {n} is running and its file was reset as if cancelled")
+            else:
+                assert job.status == "cancelled", job.status
+                assert (media.status, media.size, media.mtime) == ("skipped", -1, -1.0)
+    assert claimed in ([None], [1]), claimed
 
 
 # ── A review item with an explicit track list ────────────────────────────────

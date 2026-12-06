@@ -7,7 +7,7 @@ from app.core.timeutil import utcnow
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
@@ -944,13 +944,21 @@ def clear_pending(db: Session = Depends(get_db)):
     cancel_item — see its docstring for the full rationale. The
     frontend's copy for this action ("They re-appear on the next scan"
     — useActions.clearQueue) was false for delta scans without it.
+
+    The files are chosen by the same pending items the second statement
+    cancels, and written first. The driver starts a transaction only at the
+    first write, so they used to be read before it: a job the worker
+    claimed between that read and the cancel kept running, while its file
+    was marked skipped with the sentinels, which a failed job then left in
+    place. The first UPDATE takes SQLite's write lock until the commit, so
+    a claim now waits until the clear has landed, and finds the job
+    cancelled.
     """
-    file_ids = [
-        row[0] for row in
-        db.query(QueueItem.file_id)
-        .filter(QueueItem.status == "pending")
-        .all()
-    ]
+    pending = select(QueueItem.file_id).where(QueueItem.status == "pending")
+    db.query(MediaFile).filter(MediaFile.id.in_(pending)).update(
+        {"status": "skipped", "size": -1, "mtime": -1.0},
+        synchronize_session=False,
+    )
     count = (
         db.query(QueueItem)
         .filter(QueueItem.status == "pending")
@@ -958,13 +966,6 @@ def clear_pending(db: Session = Depends(get_db)):
         # its comment (NULLs sort last in the completed_at-DESC history).
         .update({"status": "cancelled", "completed_at": utcnow()})
     )
-    if file_ids:
-        db.query(MediaFile).filter(
-            MediaFile.id.in_(file_ids)
-        ).update(
-            {"status": "skipped", "size": -1, "mtime": -1.0},
-            synchronize_session=False,
-        )
     db.commit()
     return {"cancelled": count}
 
