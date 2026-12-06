@@ -159,15 +159,14 @@ jobs:
       - name: Run tests
         run: pytest tests/ -q -n auto --cov --cov-report=xml:coverage.xml --cov-report=term
 
-      # Uploaded rather than gated on a threshold. Coverage sits around 78%,
-      # unevenly: the decision engine is at 98% and the revert paths between
-      # 87 and 100, while the scan, settings and webhook routes are in the
-      # 40s and email_notify is at 16. A single global minimum would have to
-      # clear that floor to avoid blocking unrelated work, which puts it low
-      # enough to mean nothing. The artifact makes the trend visible without
-      # turning it into a merge blocker. The figure is not a target either -
-      # see tests/README.md on why mutation testing is the standard here
-      # rather than a percentage.
+      # Uploaded rather than gated on a threshold. Coverage is a finder here,
+      # not a target: tests/README.md (How these tests are written) says why
+      # mutation testing is the standard rather than a percentage, and a
+      # global minimum would block merges over a figure that cannot say
+      # whether a given change is protected. The term report above prints
+      # the total and each file's figure in the job log, and the artifact
+      # keeps coverage.xml. No figure is quoted here: one copied into a
+      # comment goes stale as the suite grows.
       #
       # v6 is the first major of upload-artifact to run on Node 24. v4 and v5
       # run on Node 20, and with v4 here every backend job ended with GitHub's

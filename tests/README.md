@@ -1,8 +1,8 @@
 # Remuxarr test suite
 
 3363 tests across 154 test files, plus 837 frontend tests under
-`frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
-not the measure used here — see How these tests are written below.
+`frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
+How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
 `tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
