@@ -168,9 +168,14 @@ jobs:
       # turning it into a merge blocker. The figure is not a target either -
       # see tests/README.md on why mutation testing is the standard here
       # rather than a percentage.
+      #
+      # v6 is the first major of upload-artifact to run on Node 24. v4 and v5
+      # run on Node 20, and with v4 here every backend job ended with GitHub's
+      # warning about it. Before moving to another major, check the runtime
+      # on the runs: line of its action.yml.
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-xml
           path: coverage.xml
