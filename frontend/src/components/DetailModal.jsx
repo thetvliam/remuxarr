@@ -5,6 +5,7 @@ import { StatusBadge } from "./atoms/StatusBadge";
 import { ActionBadge } from "./atoms/ActionBadge";
 import { Stat } from "./atoms/Stat";
 import { Btn } from "./atoms/Btn";
+import { SettingText } from "./atoms/SettingText";
 import { useArmedConfirm } from "../hooks/useArmedConfirm";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -222,7 +223,7 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       REASON
       </div>
       <div style={{ color: palette.text, fontSize: type.size.md, lineHeight: type.leading.relaxed }}>
-      {item.reason || "No reason recorded"}
+      <SettingText text={item.reason || "No reason recorded"} />
       </div>
       </div>
 
@@ -254,7 +255,7 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
             >
             <ActionBadge type={a.action_type} />
             <span style={{ color: palette.text, fontSize: type.size.md, lineHeight: type.leading.normal }}>
-            {a.description}
+            <SettingText text={a.description} />
             </span>
             </div>
           );

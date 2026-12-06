@@ -11,6 +11,11 @@
  * Verified by mutation: the confirm step removed, the button never rendered,
  * and the action row still shown only for Retry or Dismiss, all three
  * survived the suite without this file and are killed here.
+ *
+ * The setting-names tests: a setting's name in the reason, and in a planned
+ * action, is shown as a chip through SettingText. Each of the two shown as
+ * it is survived the unchanged 817-test suite, and each is killed by its
+ * own test.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,5 +74,30 @@ describe("DetailModal — Ask again", () => {
     show({ item: { ...ITEM, status: "pending" }, onAskAgain: () => {} });
 
     expect(screen.getByRole("button", { name: "↺ ASK AGAIN" })).toBeTruthy();
+  });
+});
+
+describe("DetailModal — setting names", () => {
+  const ACTION = {
+    order: 0, action_type: "drop_track",
+    description: "Drop audio [und] aac stereo (stream 3) — untagged, taken as ger "
+                 + "(⟦Primary Language⟧): not in keep list",
+  };
+  const showMarked = () => show({
+    item: { ...ITEM, planned_actions: [ACTION],
+            reason: "Remuxarr cannot write FLV files, so this one is left as it is. "
+                    + "Turn on ⟦Prefer MP4 Container⟧ to convert it." },
+  });
+
+  it("shows a setting's name in the reason as a chip", () => {
+    showMarked();
+
+    expect(screen.getByText("Prefer MP4 Container").style.whiteSpace).toBe("nowrap");
+  });
+
+  it("shows a setting's name in a planned action as a chip", () => {
+    showMarked();
+
+    expect(screen.getByText("Primary Language").style.whiteSpace).toBe("nowrap");
   });
 });

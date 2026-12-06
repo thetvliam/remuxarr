@@ -167,7 +167,7 @@ def test_with_prefer_mp4_off_the_packing_is_not_the_reason(settings):
     decision = analyze_file(file_info, tracks, settings, has_packed_bframes=True)
 
     assert decision.reason == ("AVI files cannot store language tags, so this one's are "
-                               "left as they are. Turn on Prefer MP4 Container to convert it.")
+                               "left as they are. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 # ── Real files ───────────────────────────────────────────────────────────────

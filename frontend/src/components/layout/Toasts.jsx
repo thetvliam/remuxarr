@@ -1,4 +1,5 @@
 import { useTheme, LAYER } from "../../theme";
+import { SettingText } from "../atoms/SettingText";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * TOAST NOTIFICATIONS
@@ -67,7 +68,7 @@ export const Toasts = ({ items, isMobile = false }) => {
                      animation: "toastIn 0.2s ease",
       }}
       >
-      {t.msg}
+      <SettingText text={t.msg} />
       </div>
     ))}
     </div>

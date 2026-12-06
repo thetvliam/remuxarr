@@ -64,23 +64,24 @@ from app.api.routes import scan as scan_routes
 
 
 @pytest.fixture(autouse=True)
-def _clean_module_state():
+def _clean_module_state(monkeypatch):
     """
     _scan_running, _scan_progress and _scan_cancel_requested are module
     globals that outlive any one test.
 
-    Reset on the way in as well as out: a test that leaves the running flag
-    set makes every later trigger raise 409, and reading that failure as a
-    fault in the test that reports it is exactly the wrong place to look.
-    """
-    def _reset():
-        scan_routes._scan_running = False
-        scan_routes._scan_cancel_requested = False
-        scan_routes._scan_progress = {"scanned": 0, "total": 0}
+    Reset on the way in: a test that leaves the running flag set makes
+    every later trigger raise 409, and reading that failure as a fault in
+    the test that reports it is exactly the wrong place to look.
 
-    _reset()
-    yield
-    _reset()
+    Through monkeypatch, so each test ends with the objects it found. The
+    reset used to assign all three again on the way out, and the progress
+    dict it left was a new one every time, so every test here changed the
+    module for every later test in the process. _run_scan rebinds
+    _scan_progress as well; monkeypatch puts the original back after it.
+    """
+    monkeypatch.setattr(scan_routes, "_scan_running", False)
+    monkeypatch.setattr(scan_routes, "_scan_cancel_requested", False)
+    monkeypatch.setattr(scan_routes, "_scan_progress", {"scanned": 0, "total": 0})
 
 
 @pytest.fixture

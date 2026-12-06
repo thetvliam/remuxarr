@@ -77,7 +77,8 @@ def _populate(db, recycle):
     """One media file with a row in every table that references it."""
     from app.database.models import (
         Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction,
-        PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track,
+        PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint,
+        SubtitleLanguageFlag, Track,
     )
 
     media = MediaFile(path="/m/Show.mkv", filename="Show.mkv", directory="/m",
@@ -106,6 +107,9 @@ def _populate(db, recycle):
                     manifest=json.dumps({"version": 2, "streams": []}),
                     original_path=media.path,
                     processed_size=100, processed_mtime=1.0),
+        RenamedSidecar(file_id=media.id, original_path="/m/Show.en.srt",
+                       renamed_path="/m/Show.eng.srt",
+                       from_video_path=media.path, video_path="/m/Show.mp4"),
     ])
     db.commit()
     return media, sidecar
@@ -135,6 +139,29 @@ def test_every_table_referencing_media_files_is_wiped(client):
         if fk.column.table.name == "media_files"
     }
     assert referencing, "metadata introspection found nothing — test is broken"
+
+    # A table _populate never gave a row has nothing to leave behind, so
+    # without this it passes whether or not the wipe deletes from it.
+    # renamed_sidecars passed that way until _populate seeded it. The twin
+    # in test_media_file_deletion.py has had the same check since b89c721.
+    #
+    # Verified by mutation, 10 applied, 10 killed, 8 of them only by this
+    # check. Removing _populate's row for each of seven tables (queue_items
+    # with its planned action, tracks, forge_jobs, plex_analyze_backlog,
+    # audio_language_flags, subtitle_language_flags, renamed_sidecars)
+    # survived this file before the check, and removing renamed_sidecars'
+    # row together with its delete in clear_database survived the whole
+    # suite. Already killed: the revert_points row, which the refusal and
+    # sidecar tests below need, and a new table referencing media_files,
+    # neither seeded nor deleted, which passed here but failed the twin.
+    unseeded = [
+        name for name in referencing
+        if db.execute(text(f"SELECT COUNT(*) FROM {name}")).scalar() == 0
+    ]
+    assert not unseeded, (
+        f"tables reference media_files but _populate never seeds them: "
+        f"{sorted(unseeded)} — add them to _populate"
+    )
 
     assert api.post("/api/settings/clear-database").status_code == 200
 

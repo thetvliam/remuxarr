@@ -23,6 +23,11 @@
  *
  * These pin the counts on screen rather than the call count, per the
  * frontend testing note in tests/README.md.
+ *
+ * The setting-names tests are at the end: a setting's name in a Skipped or
+ * a Dry Run line is shown as a chip, through SettingText. Each line shown as
+ * it is survived the unchanged 817-test suite, and each is killed by the
+ * test for its tab.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -469,5 +474,47 @@ describe("HistoryPanel — the header on a narrow screen", () => {
     expect(tabs().parentElement.contains(clear)).toBe(false);
     expect(clear.parentElement.parentElement).toBe(titleRow());
     expect(clear.style.whiteSpace).toBe("nowrap");
+  });
+});
+
+/* A setting's name in a Skipped or Dry Run line is shown as a chip. Each
+ * tab's row names a different setting, so a chip found on the wrong tab, or
+ * one line going through SettingText and the other not, is visible. */
+describe("HistoryPanel — setting names", () => {
+  const ROWS = {
+    skipped: [{ id: 1, status: "skipped", file: { filename: "flash.flv" },
+                reason: "Remuxarr cannot write FLV files, so this one is left as it is. "
+                        + "Turn on ⟦Prefer MP4 Container⟧ to convert it." }],
+    dry_run: [{ id: 2, status: "dry_run", file: { filename: "tagged.mkv" },
+                reason: "Remove 1 audio track, as ⟦Tags an MP4 Can't Hold⟧ says" }],
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes("/api/history/summary")) {
+        return { ok: true, status: 200,
+                 json: async () => ({ success: 0, failed: 0, skipped: 1, dry_run: 1 }) };
+      }
+      const items = ROWS[new URL(u, "http://x").searchParams.get("status")] || [];
+      return { ok: true, status: 200, json: async () => structuredClone({ items, total: items.length }) };
+    }));
+  });
+
+  const openTab = async (label) => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}`) }));
+  };
+
+  it("shows a skipped file's setting as a chip", async () => {
+    await openTab("SKIPPED");
+
+    expect((await screen.findByText("Prefer MP4 Container")).style.whiteSpace).toBe("nowrap");
+  });
+
+  it("shows a dry run's setting as a chip", async () => {
+    await openTab("DRY RUN");
+
+    expect((await screen.findByText("Tags an MP4 Can't Hold")).style.whiteSpace).toBe("nowrap");
   });
 });

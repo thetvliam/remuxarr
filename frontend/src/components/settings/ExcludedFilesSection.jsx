@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTheme } from "../../theme";
 import { Btn } from "../atoms/Btn";
+import { SettingText } from "../atoms/SettingText";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * EXCLUDED FILES
@@ -17,6 +18,13 @@ import { Btn } from "../atoms/Btn";
  * The server reads the saved settings, not what is staged on this page, so
  * an edited pattern shows here only once it is saved. The text says so.
  *
+ * Once a check has shown something, the list or the line saying nothing is
+ * excluded, the button hides it again; pressed once more, it walks the
+ * libraries afresh. Hiding and showing is therefore also how to see the
+ * list after saving new exclude settings. It used to check again on every
+ * press, with no way to put the list away. A check can now start only
+ * while nothing is shown, so it has no old list to clear.
+ *
  * Each row's Include button hands the server's include_as entry to
  * onInclude, which stages it in the Always Include box like any other edit:
  * nothing is written until SAVE CHANGES. `included` is that box's staged
@@ -27,11 +35,11 @@ import { Btn } from "../atoms/Btn";
 export const ExcludedFilesSection = ({ api, toast, included = [], onInclude }) => {
   const { palette, type, space, radius } = useTheme();
   const [loading, setLoading] = useState(false);
-  const [items,   setItems]   = useState(null);   // null until a check succeeds
+  const [items,   setItems]   = useState(null);   // null until a check succeeds, and once hidden
+  const shown = items !== null;
 
   const check = async () => {
     setLoading(true);
-    setItems(null);
     try {
       const r = await fetch(`${api}/api/scan/excluded`);
       const data = await r.json().catch(() => null);
@@ -73,9 +81,9 @@ export const ExcludedFilesSection = ({ api, toast, included = [], onInclude }) =
     </div>
     <Btn
     size="md"
-    label={loading ? "CHECKING…" : "SHOW EXCLUDED FILES"}
+    label={loading ? "CHECKING…" : shown ? "HIDE EXCLUDED FILES" : "SHOW EXCLUDED FILES"}
     color={loading ? palette.muted : palette.blue}
-    onClick={check}
+    onClick={shown ? () => setItems(null) : check}
     disabled={loading}
     />
     </div>
@@ -109,7 +117,7 @@ export const ExcludedFilesSection = ({ api, toast, included = [], onInclude }) =
           {item.filename}
           </div>
           <div style={{ color: palette.amber, fontSize: type.size.sm }}>
-          {item.reason}
+          <SettingText text={item.reason} />
           </div>
           <div title={item.path} style={{ color: palette.muted, fontSize: type.size.sm, ...ellipsis }}>
           {item.path}

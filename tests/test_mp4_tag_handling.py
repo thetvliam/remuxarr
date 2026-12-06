@@ -86,7 +86,7 @@ from tests.test_language_answer_during_job import needs_ffmpeg
 rig = _kt.rig
 
 LEFT = ("FFmpeg cannot write this file's own tags IMDB into an MP4, so it is left as "
-        "it is. Tags an MP4 Can't Hold can convert it without them or keep its "
+        "it is. ⟦Tags an MP4 Can't Hold⟧ can convert it without them or keep its "
         "container instead.")
 LEFT_MP4 = ("Rewriting this MP4 would lose its own tags IMDB, which FFmpeg cannot write "
             "into an MP4, so it is left as it is.")
@@ -192,7 +192,7 @@ def test_kept_in_its_container_with_nothing_else_to_do_history_says_why():
 
     assert not decision.should_process
     assert decision.reason == ("FFmpeg cannot write its own tags IMDB into an MP4, so "
-                               "it stays MKV, as Tags an MP4 Can't Hold says.")
+                               "it stays MKV, as ⟦Tags an MP4 Can't Hold⟧ says.")
 
 
 @pytest.mark.parametrize("handling", ["leave_file", "drop_tags", "keep_container"])
@@ -224,7 +224,7 @@ def test_the_date_it_was_made_is_never_dropped():
 
     assert not left.should_process
     assert left.reason == ("FFmpeg cannot write this file's own tags IMDB, creation_time "
-                           "into an MP4, so it is left as it is. Tags an MP4 Can't Hold "
+                           "into an MP4, so it is left as it is. ⟦Tags an MP4 Can't Hold⟧ "
                            "can keep its container instead.")
     assert kept.target_container == "mkv" and kept.reason == "Remove 1 audio track"
 

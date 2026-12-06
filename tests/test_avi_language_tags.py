@@ -67,4 +67,4 @@ def test_an_avi_with_untagged_audio_is_not_queued(rig):
         items = [(q.status, q.reason) for q in db.query(QueueItem)]
 
     assert items == [("skipped", "AVI files cannot store language tags, so this one's are "
-                                 "left as they are. Turn on Prefer MP4 Container to convert it.")]
+                                 "left as they are. Turn on ⟦Prefer MP4 Container⟧ to convert it.")]

@@ -1,18 +1,54 @@
 """
-A Language Review answer feeds the keep decision, and an answered track is
-kept (decision.py, "Language Review answers").
+A Language Review answer feeds the keep decision (decision.py, "Language
+Review answers"). An audio answer is judged as if the file were tagged with
+it, by the keep list and every other audio rule. A subtitle answer keeps
+its track.
 
 An answer is written into the file as the track's tag. The keep rules used
 to read the tag before it, and the next scan read the tag the job had
 written, so the two disagreed: a track answered in a language the keep list
-does not hold was kept, tagged, and removed by the next scan. And a track
-the last-resort fallback kept could be removed at once by answering what it
-was, the untagged track it had been standing in for taking its place.
+does not hold was kept, tagged, and removed by the next scan. That was
+fixed by keeping every answered track, which left no way to remove one: a
+user answered a file's two untagged tracks English and German, with only
+English kept, and the German track stayed through Re-process and Re-check.
+An audio answer now goes by the keep list in the job that writes it.
+
+Always Fix's pre-pass counts an answered audio track as tagged too. Counted
+as untagged, it kept a second untagged track from being the file's lone one
+until the job had dropped the answered track, and the next scan then tagged
+that track Primary Language: two jobs for one decision.
 
 Each test decides a file, applies the plan as a job would (answers carried
 to their tracks' new positions, as scanner.rekey_track_answers carries
 them), and decides again: the second decision must have nothing to do.
+
+Answers going by the keep list verified by mutation, 6 applied, 6 killed.
+Each was run first against the full suite as it stood (3251 tests, with
+the nine that pinned an answered audio track as always kept, or the Always
+Fix count that went with it, deselected), and each survived it:
+
+  • an answered track kept whatever the keep  → five tests here, and the
+    list says (the old rule)                    two real runs of item 32
+                                                in test_language_answer_
+                                                during_job
+  • the fallback counting an answered track   → the fallback test and the
+    as surviving                                one-job fallback test (the
+                                                first lost all its audio)
+  • Always Fix counting an answered track as  → the one-job fallback test,
+    untagged again                              the Always Fix test, and
+                                                the real re-check in
+                                                test_language_answer_
+                                                during_job
+  • Always Fix ignoring answers altogether    → the Always Fix test and
+                                                that real re-check
+  • the drop line not naming the answer       → the item 32 test
+  • the fallback's warning not naming it      → the one-job fallback test
+
+No mutant is claimed by the keep list test: the old rule kept both tracks
+there too.
 """
+
+import logging
 
 from app.core.decision import analyze_file
 from tests.conftest import make_file_info, make_track
@@ -79,33 +115,117 @@ def _webdl():
     ]
 
 
-def test_an_audio_track_answered_outside_the_keep_list_is_kept(settings):
+def _two_untagged():
+    """Item 32's files: two untagged audio tracks, German then English."""
+    return [
+        make_track(stream_index=0, track_type="video", codec="mpeg4"),
+        make_track(stream_index=1, codec="mp3", language="und"),
+        make_track(stream_index=2, codec="mp3", language="und"),
+    ]
+
+
+def test_a_track_answered_outside_the_keep_list_is_dropped_in_one_job(settings):
     """
-    Keep Audio Languages is French. The commentary, answered Japanese, used
-    to be kept as untagged, tagged Japanese, and removed by the next scan.
+    Item 32. Keep Audio Languages is English, and the file's two untagged
+    tracks are answered German and English. The German one goes in the job
+    that tags the English one; it used to be kept, tagged, and kept for
+    good. German comes first, so a rule that looked only at tracks already
+    kept would not yet have seen the English one.
+    """
+    tracks = _two_untagged()
+    cfg = _settings(settings, keep_audio_languages=["eng"])
+    answers = {1: "ger", 2: "eng"}
+    d = _decide(tracks, cfg, audio=answers)
+    assert _actions(d, "audio") == {1: ("drop_track", None), 2: ("copy_track", "eng")}
+    drop = next(a for a in d.actions if a.stream_index == 1)
+    assert "answered ger in Audio Language Review: not in ⟦Keep Audio Languages⟧" in drop.description
+    assert _settled(tracks, cfg, d, audio=answers) == [("audio", "eng")]
+
+
+def test_the_keep_list_at_the_time_decides_an_answered_track(settings):
+    """The same answers with German added to the keep list: both are kept
+    and tagged. An answer says what a track is; whether it stays is for the
+    settings as they are when the file is decided."""
+    tracks = _two_untagged()
+    cfg = _settings(settings, keep_audio_languages=["eng", "ger"])
+    answers = {1: "ger", 2: "eng"}
+    d = _decide(tracks, cfg, audio=answers)
+    assert _actions(d, "audio") == {1: ("copy_track", "ger"), 2: ("copy_track", "eng")}
+    assert _settled(tracks, cfg, d, audio=answers) == [("audio", "ger"), ("audio", "eng")]
+
+
+def test_a_tagged_track_answered_outside_the_keep_list_is_dropped(settings):
+    """Two tracks tagged English, the second answered German in Audio
+    Language Review: it is judged by the answer, not by its tag."""
+    tracks = [
+        make_track(stream_index=0, track_type="video", codec="h264"),
+        make_track(stream_index=1, codec="ac3", language="eng"),
+        make_track(stream_index=2, codec="aac", language="eng"),
+    ]
+    cfg = _settings(settings, keep_audio_languages=["eng"])
+    d = _decide(tracks, cfg, audio={2: "ger"})
+    assert _actions(d, "audio") == {1: ("copy_track", None), 2: ("drop_track", None)}
+    assert _settled(tracks, cfg, d, audio={2: "ger"}) == [("audio", "eng")]
+
+
+def test_an_audio_track_answered_outside_the_keep_list_goes_by_it(settings):
+    """
+    Keep Audio Languages is French, and Keep Default Audio keeps the default
+    English track. The commentary, answered Japanese, is dropped as a track
+    tagged Japanese would be. It used to be kept as untagged, tagged
+    Japanese, and removed by the next scan; then it was kept for good.
     """
     tracks = _webdl()
     cfg = _settings(settings, keep_audio_languages=["fre"], keep_default_audio=True)
     d = _decide(tracks, cfg, audio={3: "jpn"})
     assert _actions(d, "audio") == {1: ("copy_track", None), 2: ("drop_track", None),
-                                    3: ("copy_track", "jpn")}
-    assert _settled(tracks, cfg, d, audio={3: "jpn"}) == [("audio", "eng"), ("audio", "jpn")]
+                                    3: ("drop_track", None)}
+    assert _settled(tracks, cfg, d, audio={3: "jpn"}) == [("audio", "eng")]
 
 
-def test_answering_the_track_the_fallback_kept_does_not_remove_it(settings):
+def test_answering_the_track_the_fallback_kept_settles_in_one_job(settings, caplog):
     """
-    Keep Default Audio off, nothing French: the fallback keeps the English
-    track, and the untagged commentary is taken as English under Always
-    Fix and dropped. Answering the English track Japanese made it count
-    among the file's untagged tracks, so the commentary stayed untagged and
-    kept, the fallback stood down, and the answered track was dropped.
+    Keep Default Audio off, nothing French, Always Fix: the fallback keeps
+    the English track, and the untagged commentary is taken as English and
+    dropped. The English track is answered Japanese. The commentary is
+    still the file's one untagged track, so it is still taken as English
+    and dropped, and the fallback keeps the answered track as Japanese.
+
+    Counted among the untagged tracks, the answer kept the commentary from
+    being the lone one: it stayed untagged and kept, the fallback stood
+    down, and the answered track was dropped. The next scan then found the
+    commentary alone and tagged it English. Before answers went by the keep
+    list, the answered track was kept beside it instead.
     """
     tracks = _webdl()
     cfg = _settings(settings, keep_audio_languages=["fre"], keep_default_audio=False,
                     fix_undefined_language_audio="always_fix")
-    d = _decide(tracks, cfg, audio={1: "jpn"})
-    assert _actions(d, "audio")[1] == ("copy_track", "jpn")
-    assert _settled(tracks, cfg, d, audio={1: "jpn"}) == [("audio", "jpn"), ("audio", "und")]
+    with caplog.at_level(logging.WARNING, logger="app.core.decision"):
+        d = _decide(tracks, cfg, audio={1: "jpn"})
+    assert _actions(d, "audio") == {1: ("copy_track", "jpn"), 2: ("drop_track", None),
+                                    3: ("drop_track", None)}
+    # The fallback's warning names the answer, not the tag the file has.
+    assert "kept stream 1, answered 'jpn' in Audio Language Review" in caplog.text
+    assert _settled(tracks, cfg, d, audio={1: "jpn"}) == [("audio", "jpn")]
+
+
+def test_under_always_fix_answering_one_of_two_untagged_tracks_tags_the_other(settings):
+    """
+    Always Fix, two untagged tracks: neither is the file's lone one, so
+    both are asked about. One is answered German, outside the keep list.
+    The other is now the file's one untagged track, so it is taken as
+    English and tagged in the same job that drops the German one, rather
+    than being asked about. That is the cost of counting an answer as a
+    tag; counted as untagged, the German track's answer held the other
+    back until a job had dropped it, and a second job tagged it.
+    """
+    tracks = _two_untagged()
+    cfg = _settings(settings, keep_audio_languages=["eng"],
+                    fix_undefined_language_audio="always_fix")
+    d = _decide(tracks, cfg, audio={1: "ger"})
+    assert _actions(d, "audio") == {1: ("drop_track", None), 2: ("copy_track", "eng")}
+    assert d.undefined_audio_flags == []
+    assert _settled(tracks, cfg, d, audio={1: "ger"}) == [("audio", "eng")]
 
 
 def test_an_answer_in_a_preferred_language_stops_keep_default_audio(settings):
@@ -125,12 +245,14 @@ def test_an_answer_in_a_preferred_language_stops_keep_default_audio(settings):
     assert _settled(tracks, cfg, d, audio={2: "eng"}) == [("audio", "eng")]
 
 
-def test_an_answered_track_keeps_the_fallback_from_keeping_another(settings):
+def test_an_answered_track_outside_the_keep_list_leaves_the_fallback_to_decide(settings):
     """
     Nothing French, Keep Default Audio off, and the Japanese track answered
-    Spanish. The answered track is kept, so the file has audio and the
-    fallback has nothing to do: the German track goes rather than being
-    kept beside it as the first audio track.
+    Spanish. No track is kept by the keep rules, so the fallback keeps the
+    first audio track, as it would if the file were tagged German and
+    Spanish, and the answered track goes. It used to be kept instead, and
+    the fallback stood down. Counted as surviving there while the keep
+    rules drop it, the answer would leave the file with no audio at all.
     """
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
@@ -139,8 +261,8 @@ def test_an_answered_track_keeps_the_fallback_from_keeping_another(settings):
     ]
     cfg = _settings(settings, keep_audio_languages=["fre"], keep_default_audio=False)
     d = _decide(tracks, cfg, audio={2: "spa"})
-    assert _actions(d, "audio") == {1: ("drop_track", None), 2: ("copy_track", "spa")}
-    assert _settled(tracks, cfg, d, audio={2: "spa"}) == [("audio", "spa")]
+    assert _actions(d, "audio") == {1: ("copy_track", None), 2: ("drop_track", None)}
+    assert _settled(tracks, cfg, d, audio={2: "spa"}) == [("audio", "ger")]
 
 
 def _two_subtitles():

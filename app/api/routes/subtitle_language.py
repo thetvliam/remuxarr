@@ -7,10 +7,11 @@ POST /api/subtitle-language-review/ignore   — confirm selected files are fine 
 
 One real difference from Audio Language Review worth being explicit about:
 every row here originates from an UNDEFINED ("und") tag that
-fix_undefined_language's "always_ask" mode flagged for a human decision —
-there's no "defined but wrong subtitle language" detection the way Audio
-Language Review has for audio (see subtitle_language_mismatch's docstring on
-ProcessingDecision for why). The resolution flow is identical either way
+fix_undefined_language left for a human decision — every untagged subtitle
+under "always_ask", and under "always_fix" every one in a file with more
+than one — and there's no "defined but wrong subtitle language" detection
+the way Audio Language Review has for audio (see the comment on
+ProcessingDecision.subtitle_language_mismatches for why). The resolution flow is identical either way
 though: pick the correct language and reprocess, or confirm it's fine to
 leave as-is.
 

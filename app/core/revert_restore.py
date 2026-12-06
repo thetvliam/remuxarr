@@ -73,6 +73,7 @@ from app.core.probe import (ProbeError, dolby_vision, extract_format_info,
                             extract_tracks, probe_file, start_time)
 from app.core.recycle import delete_sidecar
 from app.core.revert_fingerprint import same_content
+from app.core.sidecar_names import rename_after_path_change, sidecars_beside
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 
 logger = logging.getLogger(__name__)
@@ -663,6 +664,17 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     # they are — they are the user's only copy of those subtitles while
     # the processed file still lacks them.
     _remove_created_files(plan.manifest)
+
+    # The processed file's name is gone now, as the original's was after
+    # the job, and Sonarr or Radarr will recycle every subtitle still at a
+    # name they linked to it (sidecar_names). Every subtitle named after it
+    # held its name before the revert, which writes none, so all of them
+    # count. One the job renamed and that is still waiting goes back to its
+    # own name, linked to the path the revert has just restored. Before the
+    # route asks for the rescan (worker.notify_after_revert).
+    if plan.destination != plan.current_path and not os.path.exists(plan.current_path):
+        rename_after_path_change(SessionLocal, plan.file_id, plan.current_path,
+                                 plan.destination, sidecars_beside(plan.current_path))
 
     try:
         with SessionLocal() as db:

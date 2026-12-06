@@ -100,6 +100,10 @@ def plex(monkeypatch):
     Fake _plex_request — the one seam every Plex call goes through. Routes are
     matched by path; anything unrouted raises, so an unexpected request is a
     visible failure rather than a silent empty dict.
+
+    _routes and _calls are set on the module through monkeypatch, which
+    removes them when the test ends; assigned directly, they stayed on the
+    real app.core.plex for the rest of the run.
     """
     import app.core.plex as plex_mod
 
@@ -117,8 +121,8 @@ def plex(monkeypatch):
         raise AssertionError(f"unrouted Plex request: {method} {path}")
 
     monkeypatch.setattr(plex_mod, "_plex_request", _request)
-    plex_mod._routes = routes
-    plex_mod._calls  = calls
+    monkeypatch.setattr(plex_mod, "_routes", routes, raising=False)
+    monkeypatch.setattr(plex_mod, "_calls", calls, raising=False)
     return plex_mod
 
 

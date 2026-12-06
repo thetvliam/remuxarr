@@ -136,7 +136,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on; see Settings → Integrations → Plex Analyze Backlog for why.
 - **AC3 Forge** - AAC 5.1 → AC3 for older receivers, on files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above.
-- **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or apply the right tag to every matching file at once.
+- **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or apply the right tag to every matching file at once. A track you name in a language Keep Audio Languages doesn't hold is then removed, as a track tagged that way would be, and the next Re-check Scanned Files applies a change to the keep list to tracks you have already named.
 - **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
 - **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
 - **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
@@ -298,6 +298,8 @@ Imports are ignored until **Media Library Paths** are set (**Settings → Librar
 
 **Enable Sonarr Integration** (with Sonarr's URL and API key) is separate: after each job, Remuxarr asks Sonarr to rescan the series, so Sonarr picks up a file whose name or extension changed. Webhooks are accepted whether it is on or not. Radarr's works the same way.
 
+**Subtitle files when a conversion changes a file's name.** Sonarr and Radarr record each subtitle file beside an episode or movie by its path alone. When a conversion changes the video's name (`Movie.mkv` to `Movie.mp4`), their next scan, the one Remuxarr asks for or their own, finds the old name gone and sends every subtitle still at a name they linked to it to their Recycle Bin, or deletes it if no Recycle Bin is set. So at a conversion, and at a revert that changes the extension back, Remuxarr renames each subtitle file that was beside the video before it to the other form of its language code: `Movie.en.srt` becomes `Movie.eng.srt` (`Movie.de.srt` becomes `Movie.ger.srt`, the ISO 639-2/B code Plex's documentation names), and a `Movie.eng.srt` becomes `Movie.en.srt`. Sonarr then drops its old record without recycling anything and links the renamed file to the new video. A subtitle the job extracts keeps its name, as Sonarr has never seen it, and a revert gives a renamed subtitle its own name back, as it restores the file that name belonged to. With **Restore Renamed Subtitle Files** on (**Settings → Maintenance & Logs → Scheduled Scans**), each scheduled scan also puts the original names back, once Sonarr or Radarr reports the file at its new name and at least half an hour after the rename; before their scan, the original name is still the one they hold for the old file. It needs the integration above, so a file neither manages keeps the new names. Off by default. Not covered: a subtitle whose name has no language code, or `und`, or a language with no two-letter code, which keeps its name (the container log names it); a subtitle not named after the video; and other files Sonarr links the same way, such as an `.nfo` or a thumbnail, whose names players read exactly.
+
 ## Reverting a processed file
 
 Remuxarr can keep whatever a job removed, so a file can be put back the way it
@@ -378,7 +380,9 @@ or that arrives while the job runs, is not overwritten in the first place: the
 extracted one is saved under the next free number, such as `Movie.en.2.srt`.
 The **Existing Subtitle Files** setting can make extraction replace it instead,
 which a revert cannot undo, or give the extracted subtitle the name and move
-the existing file to the next free number, where a revert leaves it. Setting
+the existing file to the next free number, where a revert leaves it (with the
+other form of its language code, if the revert changes the file's extension:
+see Connecting Sonarr and Radarr). Setting
 an extracted subtitle's language in Subtitle Language Review renames it by the
 same rule, except that a rename never replaces a file: under Replace it takes
 the next free number too, because the name can belong to another subtitle

@@ -63,6 +63,7 @@ import os
 import re
 
 from app.core.probe import MEDIA_EXTENSIONS, is_media_file
+from app.core.setting_refs import mark
 
 EXTRAS_SUFFIXES = (
     # Plex
@@ -83,7 +84,8 @@ EXTRAS_FOLDERS = {
 ANYWHERE_FOLDERS = {"plex versions"}
 
 # Every reason starts with the label of the setting responsible, as the
-# settings page shows it, so the reason says which control to change.
+# settings page shows it, so the reason says which control to change. The
+# label is marked (setting_refs), so the page shows it as a setting.
 EXTRAS_RULE   = "Skip Trailers and Extras"
 PATTERNS_RULE = "Exclude Patterns"
 
@@ -130,7 +132,7 @@ class ExcludeRules:
 
         for pattern in self.patterns:
             if _matches(pattern, parts, rel):
-                return f"{PATTERNS_RULE}: {pattern[0]!r}"
+                return f"{mark(PATTERNS_RULE)}: {pattern[0]!r}"
         return None
 
     def excludes(self, path: str) -> bool:
@@ -204,16 +206,16 @@ def _extras_reason(path: str, parts: list[str]) -> str | None:
     name = os.path.splitext(parts[-1])[0]
     stem = name.lower()
     if stem in EXTRAS_NAMES:
-        return f'{EXTRAS_RULE}: named "{name}"'
+        return f'{mark(EXTRAS_RULE)}: named "{name}"'
     ending = next((e for e in EXTRAS_SUFFIXES if stem.endswith(e)), None)
     if ending:
-        return f'{EXTRAS_RULE}: name ends in "{name[-len(ending):]}"'
+        return f'{mark(EXTRAS_RULE)}: name ends in "{name[-len(ending):]}"'
     folders = [p.lower() for p in parts[:-1]]
     if ANYWHERE_FOLDERS.intersection(folders):
-        return f"{EXTRAS_RULE}: inside a Plex Versions folder"
+        return f"{mark(EXTRAS_RULE)}: inside a Plex Versions folder"
     if folders and folders[-1] in EXTRAS_FOLDERS and _is_extras_folder(
             os.path.dirname(path)):
-        return f"{EXTRAS_RULE}: inside an extras folder ({parts[-2]})"
+        return f"{mark(EXTRAS_RULE)}: inside an extras folder ({parts[-2]})"
     return None
 
 

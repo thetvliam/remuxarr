@@ -570,11 +570,13 @@ class WebhookIntake(Base):
 
 class AudioLanguageFlag(Base):
     """
-    One row per file whose kept audio track has a DEFINED but non-preferred
+    One row per audio track that needs a person to look at its language,
+    of two kinds told apart by `origin` (below): a kept track with a DEFINED
+    language outside Keep Audio Languages, in a file with no audio in a kept
     language — e.g. an English sitcom whose only audio track is mistagged
-    "dut", or a Danish tag on an American show. Distinct from the
-    "undefined language" manual-review gate: this is specifically for
-    tracks that already have a language set, just an incorrect one.
+    "dut", or a Danish tag on an American show; or an UNDEFINED track that
+    Fix Undefined Audio Language Tags left for a person, whatever else the
+    file holds.
 
     Unlike the existing manual_review QueueItem status, a flagged file
     here is NOT held back from processing — it's fully processed and
@@ -582,7 +584,8 @@ class AudioLanguageFlag(Base):
     safety-net logic) the whole time it sits flagged. The flag is purely
     informational, surfaced in the Audio Language Review section, until
     the user either relabels the track (via MediaFile.audio_language_overrides)
-    or confirms it's already correct (via MediaFile.audio_language_ignored)
+    or confirms it's already correct (via MediaFile.audio_language_ignored
+    for a defined tag, und_audio_threshold_acknowledged for an undefined one)
     — either action removes this row.
 
     One row per TRACK (unique on file_id and stream_index), like
@@ -645,15 +648,17 @@ class AudioLanguageFlag(Base):
 
 class SubtitleLanguageFlag(Base):
     """
-    Subtitle-track counterpart to AudioLanguageFlag — one row per file with
-    a kept subtitle track flagged for language review, surfaced in the
-    Subtitle Language Review section.
+    Subtitle-track counterpart to AudioLanguageFlag — one row per kept
+    subtitle track flagged for language review (unique on file_id and
+    stream_index, below), surfaced in the Subtitle Language Review section.
 
-    Unlike AudioLanguageFlag (which only ever flags a DEFINED but wrong
+    Unlike AudioLanguageFlag (which also flags a DEFINED but wrong
     language), this table's rows always originate from an UNDEFINED ("und")
-    tag — specifically, a track fix_undefined_language's "always_ask" mode
-    decided qualifies for tagging but left for a human to actually choose,
-    rather than auto-guessing. Same resolution mechanism either way though:
+    tag: a track Fix Undefined Subtitle Language Tags left for a person
+    rather than guessing. That is every untagged subtitle under
+    "always_ask", and under "always_fix" every one in a file with more than
+    one (a file's only untagged subtitle is tagged Primary Language
+    instead). Same resolution mechanism either way though:
     the user picks the correct language (persisted on
     MediaFile.subtitle_language_overrides) or confirms it's fine to leave
     undefined (via MediaFile.subtitle_language_ignored) — either action
@@ -707,6 +712,35 @@ class SubtitleLanguageFlag(Base):
     created_at = Column(DateTime, default=utcnow)
 
     media_file = relationship("MediaFile", backref="subtitle_language_flag")
+
+
+class RenamedSidecar(Base):
+    """
+    A subtitle file Remuxarr renamed when its video's path changed, waiting
+    for its original name to be put back. sidecar_names.py says why the
+    rename is made.
+
+    Recorded because nothing else can tell these apart afterwards: a
+    Movie.eng.srt Remuxarr renamed and one the user or Bazarr wrote look
+    the same on disk.
+
+    from_video_path is the video's path before the change, the one the
+    original name can still be linked to in Sonarr or Radarr; video_path is
+    where the video went. size and mtime are the renamed file's, which a
+    rename keeps, so a file replaced or edited since is told apart.
+    """
+    __tablename__ = "renamed_sidecars"
+
+    id              = Column(Integer, primary_key=True, index=True)
+    file_id         = Column(Integer, ForeignKey("media_files.id", ondelete="CASCADE"),
+                             nullable=False, index=True)
+    original_path   = Column(String, nullable=False)
+    renamed_path    = Column(String, nullable=False)
+    from_video_path = Column(String, nullable=False)
+    video_path      = Column(String, nullable=False)
+    size            = Column(BigInteger)
+    mtime           = Column(Float)
+    renamed_at      = Column(DateTime, default=utcnow)
 
 
 class RevertPoint(Base):

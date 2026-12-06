@@ -10,8 +10,9 @@ flagged here is fully processed and playable the whole time — nothing is
 held back waiting for a decision. The flag is purely informational,
 surfaced so a human can optionally correct a wrong audio language tag — a
 defined but incorrect one (e.g. an English show mistagged "dut"), or an
-undefined one that fix_undefined_language's "always_ask" mode flagged rather
-than guessed — or confirm the existing tag is already correct (e.g. anime
+undefined one that fix_undefined_language_audio left for a person rather
+than guessed (every one under "always_ask", and under "always_fix" any it
+does not tag) — or confirm the existing tag is already correct (e.g. anime
 that's genuinely, correctly Japanese) at their own pace.
 
 The request handling lives in _language_review.py, shared with the subtitle

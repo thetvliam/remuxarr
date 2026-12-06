@@ -5,6 +5,7 @@ import { SectionHeader } from "./SectionHeader";
 import { ActionRow } from "./ActionRow";
 import { OnOffSwitch } from "../atoms/OnOffSwitch";
 import { Btn } from "../atoms/Btn";
+import { SettingName } from "../atoms/SettingText";
 import { startRecheck } from "./startRecheck";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -27,8 +28,12 @@ import { startRecheck } from "./startRecheck";
  * 4. Force Full Rescan — clears the fingerprint cache so the next scan
  *    re-probes every file rather than skipping unchanged ones.
  *
- * 5. Orphaned Files — find and remove DB rows whose file is gone.
+ * 5. Orphaned Files — find and remove DB rows whose file is gone. Once a
+ *    check has shown something, the list or the line saying there is
+ *    nothing, its button hides it again, as Show Excluded Files does; it
+ *    used to check again on every press, with no way to put the list away.
  *
+
  * Each toggle/tag saves immediately via PUT /api/settings/{key} so there's
  * no separate Save button needed. There is no PATCH route on that endpoint,
  * only GET and PUT.
@@ -167,6 +172,7 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     scheduled_scan_enabled: false,
     scheduled_scan_times:   [],
     auto_cleanup_on_scan:   true,
+    restore_renamed_subtitles: false,
   });
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [cleanupResult,  setCleanupResult]  = useState(null); // null | number
@@ -196,12 +202,12 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
      * while the server had something else. The network-failure path already
      * behaved this way; only this one was unchecked.
      *
-     * The three fallbacks are deliberately not the same shape. Each matches
+     * The fallbacks are deliberately not all the same shape. Each matches
      * its own key's default in database/session.py — False for
-     * scheduled_scan_enabled, [] for scheduled_scan_times, True for
-     * auto_cleanup_on_scan — so a value the server omits reads the way the
-     * server would treat it. Normalising them to one form would put a wrong
-     * default on two of the three. */
+     * scheduled_scan_enabled and restore_renamed_subtitles, [] for
+     * scheduled_scan_times, True for auto_cleanup_on_scan — so a value the
+     * server omits reads the way the server would treat it. Normalising
+     * them to one form would put a wrong default on some of them. */
     const readSetting = async (key) => {
       const r = await fetch(`${api}/api/settings/${key}`);
       if (!r.ok) throw new Error(`HTTP ${r.status} from ${key}`);
@@ -211,19 +217,21 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
       readSetting("scheduled_scan_enabled"),
       readSetting("scheduled_scan_times"),
       readSetting("auto_cleanup_on_scan"),
+      readSetting("restore_renamed_subtitles"),
     ])
-    .then(([enabled, times, cleanup]) => {
+    .then(([enabled, times, cleanup, restore]) => {
       setSettings({
         scheduled_scan_enabled: !!enabled.value,
         scheduled_scan_times:   Array.isArray(times.value) ? times.value : [],
                   auto_cleanup_on_scan:   cleanup.value !== false,
+        restore_renamed_subtitles: restore.value === true,
       });
     })
     .catch(() => {
       // Keep whatever the toggles already show; a later reload retries.
     });
     // reloadKey: bumped by SettingsPage after a settings import, which changes
-    // these three keys server-side without this component knowing. Without it
+    // these keys server-side without this component knowing. Without it
     // the toggles kept rendering pre-import values indefinitely.
   }, [api, reloadKey]);
 
@@ -353,6 +361,16 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     }
   };
 
+  // Hiding also cancels a removal waiting for its second click. The armed
+  // window belongs to the section, not to the list, so it outlives the
+  // list: hide, check again and tick a row, and one click within the window
+  // would remove it. Checking is reachable only through hiding now (the
+  // button is HIDE while anything is shown), so disarming here covers it.
+  const hideOrphaned = () => {
+    disarmOrphanedRemove();
+    setOrphanedChecked(false);
+  };
+
   const toggleOrphaned = (id) => {
     setOrphanedSelected(prev => {
       const next = new Set(prev);
@@ -463,6 +481,13 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     </div>
 
     <ToggleRow
+    label="Restore Renamed Subtitle Files"
+    description="When a conversion or a revert changes a file's name, Remuxarr renames its subtitle files (Movie.en.srt to Movie.eng.srt) so Sonarr and Radarr do not send them to their Recycle Bin. With this on, each scheduled scan puts the original names back once Sonarr or Radarr has rescanned the file. Needs Sonarr or Radarr connected under Integrations; files neither manages keep the new names."
+    checked={settings.restore_renamed_subtitles}
+    onChange={v => saveSetting("restore_renamed_subtitles", v)}
+    />
+
+    <ToggleRow
     label="Auto-cleanup on Scan"
     description="At the end of every scan, automatically remove database entries for files that no longer exist on disk. Files whose jobs are currently processing are skipped. Files in a folder that is now empty are kept, because an unmounted share looks the same. You can also trigger this manually below."
     checked={settings.auto_cleanup_on_scan}
@@ -528,7 +553,8 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
       decided again from the tracks stored for it, so only new or changed
       files are probed with ffprobe, where a Force Full Rescan probes every
       file. Files that now need processing are queued as a
-      scan would queue them, so Dry Run and Auto-Start apply. Use it after
+      scan would queue them, so <SettingName>Dry Run Mode</SettingName> and{" "}
+      <SettingName>Auto-Start Processing</SettingName> apply. Use it after
       changing audio, subtitle, language or container settings.
     </>}
     action={
@@ -594,7 +620,7 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     flush
     description={<>
       Manual Cleanup above only ever checks files inside your currently
-      configured Media Library Paths, by design — it never touches
+      configured <SettingName>Media Library Paths</SettingName>, by design — it never touches
       anything outside them. If a path is ever removed from that list
       after files under it were scanned, those database entries become
       permanently invisible to Manual Cleanup, even if the files are
@@ -606,10 +632,14 @@ export const MaintenanceSection = ({ api, toast, reloadKey = 0, onRecordsRemoved
     action={
       <Btn
       size="md"
-      label={orphanedLoading ? "CHECKING…" : "CHECK FOR ORPHANED FILES"}
+      label={orphanedLoading
+        ? "CHECKING…"
+        : orphanedChecked ? "HIDE ORPHANED FILES" : "CHECK FOR ORPHANED FILES"}
       color={orphanedLoading ? palette.muted : palette.blue}
-      onClick={checkOrphaned}
-      disabled={orphanedLoading}
+      onClick={orphanedChecked ? hideOrphaned : checkOrphaned}
+      // A removal ends by checking again, which would bring back a list
+      // hidden while it ran.
+      disabled={orphanedLoading || orphanedRemoving}
       />
     }
     />

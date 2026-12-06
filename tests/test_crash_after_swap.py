@@ -46,6 +46,19 @@ with this file left out):
   • the job's staged copies left after a
     crash before the swap                 → before the swap
 
+Then the subtitles a conversion renames once the original is gone
+(sidecar_names), which recovery does too. Verified by mutation, 5 applied,
+5 killed, each surviving the suite before the tests for it but the last,
+which the converted case of the first test above already killed:
+
+  • recovery not renaming                 → renames the subtitle that was
+                                            there, and the old-record test
+  • an old record's names not falling
+    back to every subtitle                → the old-record test
+  • the created files not following       → finds a renamed extraction
+  • the captured point not following      → finds an earlier job's
+  • the swap record without the names     → finished at startup (converted)
+
 The column's upgrade step left out is recorded in test_schema_migration.py.
 """
 import asyncio
@@ -65,6 +78,9 @@ needs_ffmpeg = pytest.mark.skipif(
 
 class Crash(BaseException):
     """Stands in for the process dying: nothing catches a BaseException."""
+
+
+SRT_FROM_BAZARR = "1\n00:00:00,000 --> 00:00:00,900\nFROM BAZARR\n"
 
 
 class _WS:
@@ -296,6 +312,112 @@ def test_an_original_that_changed_while_stopped_is_not_removed(lib, monkeypatch)
     assert _job(lib, job_id).status == "success"
 
 
+@needs_ffmpeg
+def test_a_conversion_finished_at_startup_renames_the_subtitle_that_was_there(lib, monkeypatch):
+    """
+    As complete() does (sidecar_names): the MKV is gone, so a subtitle at a
+    name that held a file before the swap, which Sonarr can have linked to
+    the MKV, takes the other form of its code. The one the job extracted
+    onto a free name keeps it.
+    """
+    _queue(lib, mp4=True, existing_srt=SRT_FROM_BAZARR)
+    with monkeypatch.context() as crash:
+        _crash_after_the_swap(crash)
+        job_id = _run(lib)
+
+    assert _recover(lib) == [job_id]
+
+    assert sorted(os.listdir(lib.library)) == ["Movie.en.2.srt", "Movie.eng.srt", "Movie.mp4"]
+    assert "FROM BAZARR" in (lib.library / "Movie.eng.srt").read_text()
+
+
+@needs_ffmpeg
+def test_a_record_from_before_the_names_were_kept_renames_every_subtitle(lib, monkeypatch):
+    """A swap record written by a version that did not list the names held
+    before: every subtitle named after the original counts, the job's own
+    included, since renaming one costs nothing and missing one costs it."""
+    from app.database.models import QueueItem
+
+    _queue(lib, mp4=True, existing_srt=SRT_FROM_BAZARR)
+    with monkeypatch.context() as crash:
+        _crash_after_the_swap(crash)
+        job_id = _run(lib)
+    with lib.Session() as db:
+        job = db.get(QueueItem, job_id)
+        record = json.loads(job.swap_record)
+        del record["sidecars_before"]
+        job.swap_record = json.dumps(record)
+        db.commit()
+
+    assert _recover(lib) == [job_id]
+
+    assert sorted(os.listdir(lib.library)) == ["Movie.eng.2.srt", "Movie.eng.srt", "Movie.mp4"]
+
+
+def _revert_the_point(lib):
+    from app.core.revert_restore import restore_revert_point
+    from app.database.models import RevertPoint
+    with lib.Session() as db:
+        point_id = db.query(RevertPoint).one().id
+    outcome = asyncio.run(restore_revert_point(point_id))
+    assert outcome.success, outcome.error
+
+
+@needs_ffmpeg
+def test_a_point_finished_at_startup_finds_a_renamed_extraction(lib, monkeypatch):
+    """
+    Under embedded_first the extracted subtitle takes Movie.en.srt, a name
+    the job then created (the file there moved to .2), and the rename at
+    startup takes it on to Movie.eng.srt. The point recovery records has to
+    name it there, or a revert leaves it beside the file it re-embeds.
+    """
+    _queue(lib, mp4=True, srt_mode="embedded_first", existing_srt=SRT_FROM_BAZARR)
+    with monkeypatch.context() as crash:
+        _crash_after_the_swap(crash)
+        job_id = _run(lib)
+    assert _recover(lib) == [job_id]
+    assert sorted(os.listdir(lib.library)) == ["Movie.en.2.srt", "Movie.eng.srt", "Movie.mp4"]
+
+    _revert_the_point(lib)
+
+    # The file moved aside keeps its number, and takes the other form of
+    # its code as the revert changes the path back (sidecar_names).
+    assert sorted(os.listdir(lib.library)) == ["Movie.eng.2.srt", "Movie.mkv"]
+
+
+@needs_ffmpeg
+def test_a_point_finished_at_startup_finds_an_earlier_jobs_renamed_extraction(lib, monkeypatch):
+    """
+    Job 1 kept the MKV and extracted Movie.en.srt; job 2 converts and the
+    process dies after its swap. The point job 2 captured carries job 1's
+    Movie.en.srt from before the rename, and recovery records it as it
+    goes: it has to name the file where the rename at startup took it.
+    """
+    from app.core import scanner
+    from app.database.models import AppSetting
+
+    media = _queue(lib, mp4=False)
+    async def go():
+        await lib.worker._run_job(lib.worker._claim_next(), _WS(),
+                                  asyncio.get_running_loop())
+    asyncio.run(go())
+    assert sorted(os.listdir(lib.library)) == ["Movie.en.srt", "Movie.mkv"]
+
+    with lib.Session() as db:
+        db.merge(AppSetting(key="prefer_mp4_container", value=json.dumps(True)))
+        db.commit()
+        assert scanner.queue_single_file(db, media) is not None
+    with monkeypatch.context() as crash:
+        _crash_after_the_swap(crash)
+        job_id = _run(lib)
+    assert _recover(lib) == [job_id]
+    assert sorted(os.listdir(lib.library)) == ["Movie.eng.srt", "Movie.mp4"]
+
+    _revert_the_point(lib)
+
+    assert sorted(os.listdir(lib.library)) == ["Movie.mkv"]
+
+
 # ── At the swap: nothing replaced ────────────────────────────────────────────
 
 @needs_ffmpeg
@@ -408,6 +530,9 @@ def test_start_worker_runs_the_after_job_steps_for_a_finished_job(lib, monkeypat
 
     monkeypatch.setattr(worker, "_after_job", record)
     monkeypatch.setattr(worker, "_loop", idle)
+    # start_worker sets both, and nothing here stops the worker again.
+    monkeypatch.setattr(worker, "_running", worker._running)
+    monkeypatch.setattr(worker, "_worker_task", worker._worker_task)
 
     async def boot():
         await worker.start_worker()

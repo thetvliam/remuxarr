@@ -23,6 +23,7 @@ from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
+from app.core.setting_refs import plain
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
 from app.core.mkvtoolnix import bcp47_languages, with_bcp47
@@ -32,6 +33,7 @@ from app.core.recycle import delete_sidecar
 from app.core import revert_capture
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
+from app.core.sidecar_names import rename_after_path_change, sidecars_beside
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, next_free_srt_name, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
@@ -396,11 +398,26 @@ def _recover_from_swap_record(job_id: int, file_id: int, record_json: str) -> bo
             except OSError as exc:
                 logger.warning("Job %d: could not remove the original %s: %s",
                                job_id, original, exc)
+        # As complete() does once the original is gone. A record written
+        # before the swap record carried the names lists none, and then
+        # every subtitle named after the original counts: renaming one
+        # this job wrote costs nothing, missing one costs the file.
+        created = record.get("created_files") or []
+        if original and original != main and not os.path.exists(original):
+            held = record.get("sidecars_before")
+            if not isinstance(held, list):
+                held = sidecars_beside(original)
+            renamed = dict(rename_after_path_change(
+                SessionLocal, file_id, original, main, held))
+            created = [renamed.get(p, p) for p in created]
+        else:
+            renamed = {}
         if revert:
             if not _revert_point_recorded(file_id, revert, main_entry):
                 try:
-                    _record_revert_point(file_id, CapturedRevertPoint(**revert), main,
-                                         record.get("created_files") or [])
+                    _record_revert_point(file_id,
+                                         _follow_renames(CapturedRevertPoint(**revert), renamed),
+                                         main, created)
                 except TypeError:
                     logger.warning("Job %d: the revert point in its swap record "
                                    "could not be read", job_id)
@@ -1209,6 +1226,14 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         return message
 
     async def on_before_swap() -> str | None:
+        # The subtitle names that hold a file before any output of this job
+        # goes in, which are the names Sonarr or Radarr can have linked to
+        # the source. Taken at the first swap only, since the two-pass path
+        # swaps each extraction in a run of its own before the remux, and
+        # before make_room, whose moves create names nothing held. Renamed
+        # once the source is gone after a container change (complete).
+        if not held_before:
+            held_before.append(sidecars_beside(input_path))
         return stop_if_changed() or make_room(
             [p for p in extraction_targets if p not in written_here])
 
@@ -1240,6 +1265,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                                  if captured else None)
         swap_record["created_files"] = sorted(will_create)
         swap_record["moved_aside"] = [list(m) for m in moved_aside]
+        swap_record["sidecars_before"] = held_before[0] if held_before else []
         return await loop.run_in_executor(
             None, _write_swap_record, job_id, json.dumps(swap_record))
 
@@ -1303,6 +1329,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
     extraction_targets = [a.external_path for a in extract_actions if a.external_path]
     written_here: set[str] = set()       # two-pass extractions already in place
     moved_aside: list[tuple[str, str]] = []
+    held_before: list[list[str]] = []    # see on_before_swap
     def make_room(paths: list[str]) -> str | None:
         if srt_mode != "embedded_first" or not paths:
             return None
@@ -1676,6 +1703,22 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                     except OSError as exc:
                         logger.warning("Could not remove original %s: %s", input_path, exc)
 
+            # The source's name is gone, so Sonarr or Radarr will drop its
+            # record at their next scan and recycle every subtitle still at
+            # a name linked to it: see sidecar_names. Straight after the
+            # removal, so only a scan they start themselves in between can
+            # see the old names, and before the revert point is recorded,
+            # so it lists the files this job created where they now are.
+            # The rescan Remuxarr asks for comes after the job (_after_job).
+            created = will_create
+            held = held_before[0] if held_before else []
+            if held and output_path != input_path and not os.path.exists(input_path):
+                renamed = dict(rename_after_path_change(
+                    SessionLocal, file_dict["id"], input_path, output_path, held))
+                created = [renamed.get(p, p) for p in will_create]
+                if captured:
+                    captured[0] = _follow_renames(captured[0], renamed)
+
             # Recorded BEFORE the job is marked finished. The swap has
             # already happened by this point, so the sidecar genuinely
             # describes what is now on disk; writing the row first means a
@@ -1685,7 +1728,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
             # collect.
             if captured:
                 _record_revert_point(
-                    file_dict["id"], captured[0], result.output_path, will_create,
+                    file_dict["id"], captured[0], result.output_path, created,
                 )
 
             _finish_job(job_id, True, result.output_path, result.output_size, None)
@@ -1991,7 +2034,7 @@ def _load_job_data(job_id: int):
             media.mtime          = -1.0
             db.commit()
             logger.info("Job %d: %s is excluded (%s) — skipped",
-                        job_id, media.path, excluded_by)
+                        job_id, media.path, plain(excluded_by))
             _tell_plex_skipped_at_pickup(job, media.path, app_cfg)
             return None
 
@@ -2206,6 +2249,31 @@ def _output_name_taken(input_path: str, output_path: str) -> str | None:
     return (f"{os.path.basename(output_path)} already exists beside "
             f"{os.path.basename(input_path)}, and converting would overwrite "
             f"it. Move or rename one of them, then retry.")
+
+
+def _follow_renames(captured: "CapturedRevertPoint",
+                    renamed: dict[str, str]) -> "CapturedRevertPoint":
+    """
+    captured, with the files earlier jobs created where a rename at this
+    job's path change took them (sidecar_names).
+
+    Capture carries the point's created files over from the point it
+    extends, and it runs before the swap, so its copy still names them as
+    they were. Recorded as it is, it would overwrite the paths the rename
+    repointed in the stored point, and a revert would look for each at its
+    old name and leave it beside the file it had just put the subtitle
+    back into.
+    """
+    if not renamed:
+        return captured
+    try:
+        manifest = json.loads(captured.manifest_json)
+    except (TypeError, ValueError):
+        return captured
+    for entry in manifest.get("created_files") or []:
+        if isinstance(entry, dict) and entry.get("path") in renamed:
+            entry["path"] = renamed[entry["path"]]
+    return dataclasses.replace(captured, manifest_json=json.dumps(manifest))
 
 
 def _files_the_job_will_create(extract_actions) -> list[str]:

@@ -119,6 +119,16 @@ def client(tmp_path, monkeypatch):
     # single test, and a test that left it held would 409 every test after
     # it. release() rather than monkeypatch because acquire() mutates the
     # module's own globals, which monkeypatch would not restore.
+    #
+    # On the way out as well as in. Released only here, eleven of these
+    # tests could end with the lock held, all but one naming file 1, and
+    # the next test in this file always cleared it, so a serial run never
+    # showed it. Under
+    # pytest-xdist the next test in a worker can come from any module, and
+    # every test database numbers its files from 1: the worker and AC3
+    # Forge stepped round that file's jobs, so test_timecode_track and
+    # test_track_regions failed waiting for a job that was never claimed.
+    # conftest's guard fails any test that ends with the lock held.
     revert_lock.release()
 
     from app.main import app
@@ -128,6 +138,7 @@ def client(tmp_path, monkeypatch):
         yield TestClient(app), factory(), recycle
     finally:
         app.dependency_overrides.clear()
+        revert_lock.release()
 
 
 _seq = iter(range(1, 1000))

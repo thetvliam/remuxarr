@@ -563,7 +563,7 @@ def test_a_file_remuxarr_cannot_write_is_left_alone(settings):
     assert decision.should_process is False
     assert decision.actions == []
     assert decision.reason == ("Remuxarr cannot write FLV files, so this one is left as "
-                               "it is. Turn on Prefer MP4 Container to convert it.")
+                               "it is. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 def test_one_whose_tracks_mp4_cannot_hold_is_left_alone_too(settings):
@@ -670,7 +670,7 @@ def test_an_avi_whose_only_change_is_a_tag_is_left_alone(settings):
     assert decision.should_process is False
     assert decision.actions == []
     assert decision.reason == ("AVI files cannot store language tags, so this one's are "
-                               "left as they are. Turn on Prefer MP4 Container to convert it.")
+                               "left as they are. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
 
 
 def test_one_mp4_cannot_hold_says_so(settings):
@@ -1913,9 +1913,15 @@ def test_preferring_mkv_blocks_it_too(settings):
 # suite (2288 tests, with the four tests that pinned Apply To outcomes
 # deselected) before these tests existed, and seven survived it:
 #
-#   • answered tracks not counted           → the answered-and-dropped test,
-#                                             the real re-check run in
-#                                             test_language_answer_during_job
+#   • answered tracks not counted           → the answered-and-dropped test
+#                                             (subtitles); the real re-check
+#                                             run in test_language_answer_
+#                                             during_job killed it as well
+#                                             until audio answers went by
+#                                             the keep list, since when the
+#                                             audio caller counts an answered
+#                                             track as tagged, which is what
+#                                             this mutant does
 #   • the Forge copy counted                → the Forge copy test
 #   • the Forge copy not tagged along       → the Forge copy test
 #   • audio ignoring the original language  → the foreign original test
@@ -1932,6 +1938,12 @@ def test_preferring_mkv_blocks_it_too(settings):
 # (five tests that tag a lone untagged audio track with no original
 # language), and Ask flagging only a lone track (the stream-order tests in
 # test_subtitle_language_path). Neither is claimed here.
+#
+# When audio answers went by the keep list, the five above that reach the
+# pre-pass (answered tracks, the Forge copy twice, the original language,
+# Fix not flagging) were run again, against the six test files that reach
+# it, before the change and after. Each is still killed, by the same tests
+# as before, save the first, as described there.
 
 def _fix_audio(settings, **file_info):
     settings["fix_undefined_language_audio"] = "always_fix"
@@ -1978,7 +1990,7 @@ def test_an_answered_track_still_counts_once_its_answer_is_written(settings):
     """
     Two untagged subtitles; the user named the first French in Subtitle
     Language Review and the job wrote it. Keep Subtitle Languages (English)
-    keeps it all the same, as an answered track is kept (decision.py,
+    keeps it all the same, as an answered subtitle is kept (decision.py,
     "Language Review answers"). The file had two untagged subtitles to ask
     about, and the second is still asked about rather than taken as
     English: the answer is stored against the track, so it is counted with

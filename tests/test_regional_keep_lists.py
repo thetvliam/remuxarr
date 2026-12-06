@@ -40,8 +40,8 @@ it stood before, that matching undone survived. Killed now: such a track
 not matched by its language; an und code taken as a region; a subtitle or
 an audio track the job retags kept by its old region (one mutant each); an
 audio track matched by the language it had rather than the one it is given
-(first surviving: the answered track it was tested with is kept whatever
-the list says, so a track the Fix pass makes English now tests it); an
+(first surviving: the answered track it was tested with was then kept
+whatever the list said, so a track the Fix pass makes English tests it); an
 entry's language not taken from it; the preferred languages taken from Keep
 Audio Languages only, a regional entry not read as its language, or none
 carried by the decision (one mutant each).
@@ -274,9 +274,10 @@ def test_two_regional_tracks_an_mp4_holds_are_both_kept(settings):
 
 
 def test_an_answered_audio_track_is_kept_beside_a_regional_one(settings):
-    """An answered track is kept whatever the keep list says, as before; the
-    region the file recorded for its old language plays no part, and the
-    en-GB track is kept by its region beside it."""
+    """An answered track is judged by its answer, which has no region:
+    answered English, it is kept by en-GB's language, as a track whose file
+    records no region is. The region the file recorded for its old language
+    plays no part, and the en-GB track is kept by its region beside it."""
     tracks = [_video(), _audio(1, "eng", "en-GB", is_default=True), _audio(2, "jpn", "ja"),
               _audio(3, "fre", "fr")]
     decision = analyze_file(_mkv(), tracks, _settings(

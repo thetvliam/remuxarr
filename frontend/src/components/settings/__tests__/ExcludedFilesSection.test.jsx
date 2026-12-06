@@ -37,6 +37,26 @@
  * passing the callback; the page not passing its staged list; and the
  * callback replacing the Always Include list instead of adding to it. All
  * six are killed, each by the test written for it.
+ *
+ * The button hiding the list came last. Four mutants were run first against
+ * the whole unchanged suite, with the one test it had to change (a second
+ * press checking again) left out by name: the label never turning to HIDE;
+ * a press on HIDE checking again rather than hiding; HIDE offered only for
+ * a list with files in it; and a failed check shown as an empty list. The
+ * first three survived, and are killed by the new tests: the label and
+ * checking again, by all three (the failed check after hiding presses HIDE
+ * too); an empty list that cannot be hidden, by the second hiding test
+ * alone. The fourth was already
+ * killed, by the refusal, no-reason and toast tests, and is not claimed.
+ * The old list kept while a new check runs is retired with the line it
+ * removed: a check can now start only while nothing is shown, so there is
+ * no old list to keep. The test for it became the failed check after
+ * hiding.
+ *
+ * The setting that excluded a file is shown as a chip, through SettingText,
+ * once the server marks it. The reason shown as it is survived the unchanged
+ * 817-test suite and is killed by the last test. Dropping the text after a
+ * marked name was already killed by the reason and placement tests above.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -94,7 +114,8 @@ const show = (button = screen.getByRole("button", { name: /show excluded files/i
 
 /* The button reads CHECKING… from the click until the check has finished,
  * toast and all, so its label coming back is rendered state that marks the
- * end of a check. Waiting on that rather than on the toast spy follows the
+ * end of a check. Only a check that fails brings back SHOW; one that
+ * succeeds leaves HIDE, so those tests wait for the list instead. Waiting on that rather than on the toast spy follows the
  * suite's convention (tests/README.md). show() confirms the label changed,
  * or this wait would pass before the check had even started. */
 const settled = () => waitFor(() =>
@@ -163,12 +184,44 @@ describe("ExcludedFilesSection", () => {
     expect(toast).toHaveBeenCalledWith("Failed to list excluded files", "error");
   });
 
-  it("does not leave an old list up when a new check fails", async () => {
+  it("hides the list again without asking the server, and shows it afresh", async () => {
+    const fetchMock = serve(ok(TWO), ok(TWO));
+    renderSection();
+    show();
+    await screen.findByText(TWO.items[0].filename);
+
+    fireEvent.click(screen.getByRole("button", { name: /hide excluded files/i }));
+
+    expect(screen.queryByText(TWO.items[0].filename)).toBeNull();
+    expect(screen.queryByText("2 EXCLUDED FILES")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    show();
+
+    expect(await screen.findByText(TWO.items[0].filename)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides the line saying nothing is excluded as well", async () => {
+    const fetchMock = serve(ok({ total: 0, items: [] }));
+    renderSection();
+    show();
+    await screen.findByText("No files are excluded.");
+
+    fireEvent.click(screen.getByRole("button", { name: /hide excluded files/i }));
+
+    expect(screen.queryByText("No files are excluded.")).toBeNull();
+    expect(screen.getByRole("button", { name: /show excluded files/i })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no list when the check after hiding it fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     serve(ok(TWO), new TypeError("Failed to fetch"));
     const toast = renderSection();
     show();
     await screen.findByText(TWO.items[0].filename);
+    fireEvent.click(screen.getByRole("button", { name: /hide excluded files/i }));
 
     show();
     await settled();
@@ -293,5 +346,16 @@ describe("SettingsPage — the excluded-files list", () => {
     expect(JSON.parse(init.body)).toEqual({
       include_patterns: ["/Kept/Kept.mkv", TWO.items[0].include_as],
     });
+  });
+});
+
+describe("ExcludedFilesSection — setting names", () => {
+  it("shows the setting that excluded a file as a chip", async () => {
+    serve(ok({ total: 1, items: [{ ...TWO.items[1], reason: "⟦Exclude Patterns⟧: '* - 3D.mkv'" }] }));
+    renderSection();
+
+    show();
+
+    expect((await screen.findByText("Exclude Patterns")).style.whiteSpace).toBe("nowrap");
   });
 });

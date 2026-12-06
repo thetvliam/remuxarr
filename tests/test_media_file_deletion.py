@@ -25,6 +25,9 @@ which is the only moment the historic bug was ever catchable.
 Verified by mutation: 24 mutations, of which 21 are killed by at least one
 test here. Deleting any of the four non-cascading tables' cleanup lines is
 caught both by that table's own test and by the metadata-derived one.
+renamed_sidecars came later: its delete left out is killed by the
+metadata-derived test once it seeds the table, which that test demanded
+of it, and by its own per-table entry.
 
 The three survivors are equivalent mutants, confirmed against the models
 rather than assumed. MediaFile.tracks and MediaFile.queue_items both declare
@@ -98,7 +101,7 @@ def _fully_populate(db, media):
     PlannedAction hanging off the queue item."""
     from app.database.models import (
         Ac3ForgeJob, AudioLanguageFlag, PlannedAction, PlexAnalyzeBacklog,
-        QueueItem, RevertPoint, SubtitleLanguageFlag, Track,
+        QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track,
     )
 
     qi = QueueItem(file_id=media.id, status="pending")
@@ -119,6 +122,10 @@ def _fully_populate(db, media):
                     sidecar_path="/recycle/1.remuxarr_revert",
                     manifest="{}",
                     original_path=media.path),
+        RenamedSidecar(file_id=media.id, original_path="/media/tv/ep.en.srt",
+                       renamed_path="/media/tv/ep.eng.srt",
+                       from_video_path=media.path,
+                       video_path="/media/tv/ep.mp4"),
     ])
     db.commit()
     return qi
@@ -136,12 +143,14 @@ def _counts(db):
     """
     from app.database.models import (
         Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction,
-        PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track,
+        PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint,
+        SubtitleLanguageFlag, Track,
     )
 
     counts = {m.__name__: db.query(m).count() for m in (
         MediaFile, QueueItem, PlannedAction, Track, Ac3ForgeJob,
         PlexAnalyzeBacklog, AudioLanguageFlag, SubtitleLanguageFlag,
+        RenamedSidecar,
     )}
     counts["RevertPoint"] = (
         db.query(RevertPoint).filter(RevertPoint.file_id.isnot(None)).count()
@@ -261,6 +270,7 @@ def test_the_media_file_row_itself_is_removed(db):
 @pytest.mark.parametrize("table", [
     "QueueItem", "PlannedAction", "Track", "Ac3ForgeJob",
     "PlexAnalyzeBacklog", "AudioLanguageFlag", "SubtitleLanguageFlag",
+    "RenamedSidecar",
 ])
 def test_each_related_table_is_cleared(db, table):
     """

@@ -97,6 +97,11 @@ def forge(monkeypatch, tmp_path):
     """
     Patch app.core.forge with recording stubs and return the namespace so a
     test can adjust individual pieces. Defaults describe a successful add.
+
+    _calls and _capture_answer are set on the module through monkeypatch,
+    which removes them when the test ends, even after a test assigns
+    _capture_answer itself; assigned directly, they stayed on the real
+    app.core.forge for the rest of the run.
     """
     import app.core.forge as forge_mod
     import app.core.worker as worker
@@ -191,7 +196,7 @@ def forge(monkeypatch, tmp_path):
     import app.core.revert_capture as capture_mod
     from app.core.revert_capture import CapturedRevertPoint
 
-    forge_mod._capture_answer = None
+    monkeypatch.setattr(forge_mod, "_capture_answer", None, raising=False)
 
     async def capture(**kw):
         calls["captures"].append(kw)
@@ -218,7 +223,7 @@ def forge(monkeypatch, tmp_path):
         lambda *args: calls["recorded"].append(args),
     )
 
-    forge_mod._calls = calls
+    monkeypatch.setattr(forge_mod, "_calls", calls, raising=False)
     return forge_mod
 
 

@@ -1,11 +1,14 @@
 import { useTheme } from "../../theme";
 import { LanguageReviewSection } from "./LanguageReviewSection";
+import { SettingName } from "../atoms/SettingText";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * SUBTITLE LANGUAGE REVIEW SECTION
  *
  * Every row here originates from an undefined ("und") tag rather than a
- * defined-but-wrong one — see fix_undefined_language's "always ask" mode.
+ * defined-but-wrong one: a track Fix Undefined Subtitle Language Tags left
+ * for a person (every untagged subtitle under Always ask, and under Always
+ * fix every one in a file with more than one), as the blurb below says.
  * That is the substantive difference from the audio list; the mechanics are
  * identical and live in LanguageReviewSection.
  ═══════════════════════════════════════════════════════════════════════════ */
@@ -27,7 +30,9 @@ export const SubtitleLanguageReviewSection = (props) => {
       blurb={
         <>
           Files whose kept subtitle track has an undefined language tag,
-          flagged because Fix Undefined Language Tags is set to Always Ask.
+          flagged by <SettingName>Fix Undefined Subtitle Language Tags</SettingName>:
+          every untagged subtitle under Always ask, and under Always fix
+          when a file has more than one.
           These files are already fully processed and playable; this is
           optional. Search a show name to select every flagged episode at
           once, then either set the correct language and reprocess, or

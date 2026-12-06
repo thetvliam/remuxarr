@@ -149,9 +149,15 @@ jobs:
       # No env vars needed: tests/conftest.py does os.environ.setdefault on
       # REMUXARR_DATABASE_PATH, and an already-configured environment still
       # wins, so this deliberately does NOT set them and exercises the default
-      # path the same way a contributor running pytest locally would.
+      # path the same way a contributor running pytest locally would. Setting
+      # them would also break the parallel run: conftest keeps a configured
+      # path, so every worker would share one database and one TEMP_DIR.
+      #
+      # -n auto runs one pytest-xdist worker per CPU, four on the runner a
+      # public repository gets. pytest-cov combines the workers' coverage
+      # into the one report the upload below reads.
       - name: Run tests
-        run: pytest tests/ -q --cov --cov-report=xml:coverage.xml --cov-report=term
+        run: pytest tests/ -q -n auto --cov --cov-report=xml:coverage.xml --cov-report=term
 
       # Uploaded rather than gated on a threshold. Coverage sits around 78%,
       # unevenly: the decision engine is at 98% and the revert paths between

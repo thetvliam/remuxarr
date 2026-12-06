@@ -201,6 +201,12 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "auto_cleanup_on_scan":   True,   # remove deleted-file DB rows after each scan
     "scheduled_scan_enabled": False,  # run library scans automatically
     "scheduled_scan_times":   [],     # list of "HH:MM" times in 24-hour format
+    # Each scheduled scan then gives back the names of subtitle files
+    # renamed when their video's path changed (Movie.eng.srt back to
+    # Movie.en.srt), once Sonarr or Radarr has scanned since: see
+    # sidecar_restore. Off, they keep the renamed names, which Sonarr,
+    # Radarr and Plex all read.
+    "restore_renamed_subtitles": False,
     # ── Sonarr integration ─────────────────────────────────────────────────
     # When enabled, Remuxarr calls Sonarr's RescanSeries after a job
     # completes, so Sonarr picks up the processed file. Incoming webhooks are

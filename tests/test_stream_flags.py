@@ -131,7 +131,7 @@ def test_a_job_leaves_every_kept_streams_flags_as_they_were(tmp_path, settings):
             if a.action_type == "drop_track"] == [("drop_track", 5)], "fixture changed"
 
     result = asyncio.run(execute_ffmpeg(str(source), str(source), decision, tracks, job_id=1))
-    assert result.success, result.error_message
+    assert result.success, result.error
     assert _flags(result.output_path) == before[:5]
 
 

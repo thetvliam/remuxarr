@@ -34,6 +34,13 @@ The fourth came with the check that the source has not changed under the
 job (test_source_changed_mid_job.py): the deletion now also requires the
 original to still be the file the job read. Removing that condition
 survived the whole 1711-test suite and is killed by the fourth test.
+
+The subtitles a conversion renames once the original is gone
+(sidecar_names) keep their names when it was not removed: renaming them
+regardless survived the suite before
+test_subtitles_keep_their_names_beside_an_original_replaced_after_the_swap
+and is killed by it. That test has the fake call the swap hook, which
+records the names, as the real runner does.
 """
 import asyncio
 from types import SimpleNamespace
@@ -71,7 +78,7 @@ def scenario(tmp_path, monkeypatch):
 
     finished = {}
 
-    def build(output_path=None, success=True, after_swap=None):
+    def build(output_path=None, success=True, after_swap=None, swap_hook=False):
         # None means "in place" — determine_output_path returns the input
         # unchanged, which is what it really does when no container change is
         # planned. Resolved here so no test has to patch a module global
@@ -81,13 +88,17 @@ def scenario(tmp_path, monkeypatch):
 
         def fake_load(_job_id):
             job_dict = {"is_dry_run": False}
-            file_dict = {"path": str(source), "size": 0}
+            file_dict = {"id": 1, "path": str(source), "size": 0}
             return job_dict, file_dict, [], {"job_timeout_minutes": 0}, decision
 
         async def fake_execute(**kwargs):
             # Simulate the real thing: staging has already put the finished
             # file at output_path by the time _run_job inspects the result.
             out = kwargs["output_path"]
+            # The real runner calls this just before the swap; opt-in here,
+            # for the tests that need what it records (the subtitle names).
+            if swap_hook:
+                assert await kwargs["before_swap"]() is None
             if success:
                 with open(out, "wb") as f:
                     f.write(b"REMUXED-MEDIA-BYTES")
@@ -179,6 +190,37 @@ def test_a_container_change_keeps_an_original_replaced_after_the_swap(
     assert source.read_bytes() == b"UPGRADED-RELEASE"
     assert (tmp_path / "Movie.mp4").read_bytes() == b"REMUXED-MEDIA-BYTES"
     assert finished["ok"] is True
+
+
+def test_subtitles_keep_their_names_beside_an_original_replaced_after_the_swap(
+        scenario, tmp_path, monkeypatch):
+    """
+    A subtitle is renamed after a conversion because the old name is gone
+    and Sonarr will drop its record (sidecar_names). Here a different file
+    took the old name before the original could be removed, so that record
+    stays, and so does the subtitle's name.
+    """
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database.models import Base
+    from tests.conftest import memory_engine
+
+    engine = memory_engine()
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(bind=engine))
+    (tmp_path / "Movie.en.srt").write_text("subtitle")
+
+    def sonarr_imports_an_upgrade():
+        source.write_bytes(b"UPGRADED-RELEASE")
+
+    source, finished = scenario(output_path=tmp_path / "Movie.mp4", success=True,
+                                after_swap=sonarr_imports_an_upgrade, swap_hook=True)
+
+    _run()
+
+    assert finished["ok"] is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == \
+        ["Movie.en.srt", "Movie.mkv", "Movie.mp4"]
 
 
 def test_failed_container_change_keeps_the_source(scenario, tmp_path):

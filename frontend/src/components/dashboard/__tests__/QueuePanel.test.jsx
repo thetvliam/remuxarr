@@ -15,6 +15,10 @@
  * The two-click confirmation is covered for the same reason DangerZone covers
  * its own: clearing the queue on a single stray click is not undoable from
  * the UI.
+ *
+ * The last test is a setting's name in a reason, shown as a chip through
+ * SettingText. The reason shown as it is survived the unchanged 817-test
+ * suite and is killed by it.
  */
 import { fireEvent, render, screen, act } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -86,5 +90,13 @@ describe("QueuePanel — CLEAR QUEUE", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("QueuePanel — setting names", () => {
+  it("shows a setting's name in a reason as a chip", () => {
+    setup([{ ...pending(1), reason: "Turn on ⟦Prefer MP4 Container⟧ to convert it." }]);
+
+    expect(screen.getByText("Prefer MP4 Container").style.whiteSpace).toBe("nowrap");
   });
 });

@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.config import settings as app_settings
 from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
+from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
 from app.core.mkvtoolnix import bcp47_languages, with_bcp47
@@ -45,7 +46,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
-from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track
+from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
 
 logger = logging.getLogger(__name__)
@@ -279,7 +280,7 @@ def scan_library(
                 why = rules.reason(full_path)
                 if why:
                     stats.excluded += 1
-                    logger.debug("Excluded (%s): %s", why, full_path)
+                    logger.debug("Excluded (%s): %s", plain(why), full_path)
                     continue
 
                 stats.total += 1
@@ -377,7 +378,7 @@ def queue_single_file(
     app_cfg = get_app_settings(db)
     why = ExcludeRules.from_settings(app_cfg).reason(path)
     if why:
-        logger.info("Not queuing %s: excluded (%s)", path, why)
+        logger.info("Not queuing %s: excluded (%s)", path, plain(why))
         return None
     dry_run = app_cfg.get("dry_run_mode", False)
     stats   = ScanStats()
@@ -450,6 +451,11 @@ def _delete_media_file_and_related(db: Session, media: MediaFile) -> None:
     ).delete(synchronize_session=False)
     db.query(SubtitleLanguageFlag).filter(
         SubtitleLanguageFlag.file_id == media.id
+    ).delete(synchronize_session=False)
+    # A rename waiting to be put back goes with its file: the subtitle
+    # keeps the name it has, which is safe whatever scans next.
+    db.query(RenamedSidecar).filter(
+        RenamedSidecar.file_id == media.id
     ).delete(synchronize_session=False)
     # RevertPoint is the one referencing table NOT cleared here. It is
     # detached instead: file_id goes NULL, the sidecar stays on the recycle
@@ -1161,6 +1167,24 @@ def move_renamed_file(db: Session, old_path: str, new_path: str) -> str:
         renamed = _renamed_sidecar(created, old_stem, new_stem)
         if renamed:
             repoint_created_file(db, media.id, created, renamed)
+
+    # A subtitle Remuxarr renamed at a path change (sidecar_names) and has
+    # not put back yet: followed like the rest, its original name and both
+    # video paths on the new stem with it. One the service renamed beyond
+    # the stem is no longer where the record says, and is forgotten, so it
+    # keeps whatever name it now has. Sonarr names the subtitles it renames
+    # with the two-letter code, so that is the usual case.
+    for row in (db.query(RenamedSidecar)
+                  .filter(RenamedSidecar.file_id == media.id).all()):
+        renamed = _renamed_sidecar(row.renamed_path, old_stem, new_stem)
+        if renamed is None:
+            db.delete(row)
+            continue
+        row.renamed_path = renamed
+        for column in ("original_path", "from_video_path", "video_path"):
+            value = getattr(row, column)
+            if value.startswith(old_stem + "."):
+                setattr(row, column, new_stem + value[len(old_stem):])
 
     db.commit()
     logger.info("Renamed: record %d now points at %s (was %s)",

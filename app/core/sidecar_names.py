@@ -1,0 +1,276 @@
+"""
+Subtitle files renamed when their video's path changes, so Sonarr and
+Radarr do not throw them away.
+
+Why
+---
+Sonarr and Radarr record each subtitle file beside an episode or movie as an
+"extra" linked to that video's file record, keyed on its path and nothing
+else (Sonarr's Extras/Files/ExtraFile.cs: no size, mtime or content). When a
+rescan finds a video's path gone, it deletes that file's record before it
+imports anything new (MediaFiles/DiskScanService.cs, then
+MediaFileTableCleanupService), and every extra linked to it whose path still
+holds a file goes to the Recycle Bin, or is deleted outright with none set
+(Extras/Files/ExtraFileService.cs, MediaFiles/RecycleBinProvider.cs). Read
+in Sonarr main at bc54afb and Radarr master at af772b0.
+
+A conversion (Movie.mkv to Movie.mp4) changes the path, so every subtitle
+beside the MKV went to the bin at the rescan Remuxarr itself asks for after
+the job, or at Sonarr's own next scan. Reported by the user, with both .srt
+files found in Sonarr's Recycle Bin.
+
+What
+----
+A sidecar whose name held a file before the path changed is renamed to the
+other form of its language code (Movie.en.srt to Movie.eng.srt). The record
+Sonarr holds then points at a path that no longer exists, which it drops
+without recycling anything, and the same scan links the new name to the new
+video (Extras/Subtitles/ExistingSubtitleImporter.cs). A sidecar the job
+wrote onto a name that held nothing is new to Sonarr and keeps its name.
+
+Plex reads ISO 639-1 and ISO 639-2/B codes in a sidecar's name, so the
+three-letter form is the /B one that langcodes.canonical gives ("ger", not
+"deu"). The reverse direction (a user's own Movie.eng.srt becomes
+Movie.en.srt) uses the same function, so whatever the name was, it changes.
+
+Each rename is recorded (RenamedSidecar), so a later step can put the
+original name back once Sonarr or Radarr has scanned since: before that
+scan, the original name is still the path on record for the old video, and
+putting it back is exactly the loss this module prevents.
+
+Not covered, and said in the README: a sidecar with no language code, "und",
+or a language with no two-letter code has no other form and keeps its name;
+a subtitle named after something other than the video's stem; and other
+extras the services link the same way (an .nfo, a thumbnail), whose names a
+player reads exactly.
+"""
+import logging
+import os
+import re
+
+from app.core import langcodes
+from app.core.timeutil import utcnow
+
+logger = logging.getLogger(__name__)
+
+
+# Sonarr's and Radarr's own lists (Extras/Subtitles/SubtitleFileExtensions.cs
+# at the commits above): Radarr's has ".sup" as well. Anything with one of
+# these extensions can be linked as a subtitle, and so can be recycled.
+SUBTITLE_EXTENSIONS = frozenset({
+    ".aqt", ".ass", ".idx", ".jss", ".psb", ".rt", ".smi", ".srt", ".ssa",
+    ".sub", ".sup", ".txt", ".utf", ".utf8", ".utf-8", ".vtt",
+})
+
+# A BCP 47 tag's language subtag and whatever follows it: "es-419", "pt-BR".
+_TAGGED = re.compile(r"^([A-Za-z]{2,3})(-[A-Za-z0-9-]+)$")
+_NUMBERED = re.compile(r"\.\d+$")
+
+
+def _extension(name: str) -> str | None:
+    lower = name.lower()
+    # ".utf-8" is the one extension with a dot-free hyphen in it; splitext
+    # handles every entry, the hyphen included.
+    ext = os.path.splitext(lower)[1]
+    return ext if ext in SUBTITLE_EXTENSIONS else None
+
+
+def sidecars_beside(video_path: str) -> list[str]:
+    """
+    Every subtitle file beside video_path named after its stem: "X.en.srt"
+    and "X.srt" for "X.mkv", not "X2.en.srt", which belongs to "X2.mkv".
+    Full paths, sorted. An unreadable folder gives none.
+    """
+    folder = os.path.dirname(video_path) or "."
+    prefix = os.path.splitext(os.path.basename(video_path))[0] + "."
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted(
+        os.path.join(folder, n) for n in names
+        if n.startswith(prefix) and _extension(n)
+        and os.path.isfile(os.path.join(folder, n))
+    )
+
+
+def other_code(token: str) -> str | None:
+    """The other form of one language code, or None if it has none."""
+    tagged = _TAGGED.match(token)
+    if tagged:
+        swapped = other_code(tagged.group(1))
+        return swapped + tagged.group(2) if swapped else None
+    code = token.lower()
+    if len(code) == 2:
+        return langcodes.TWO_LETTER.get(code)
+    if len(code) == 3:
+        b = langcodes.canonical(code)
+        two = langcodes.two_letter(b)
+        # two_letter hands back a code with no two-letter form unchanged
+        # ("und", "fil"), which is no other form.
+        return two if len(two) == 2 else None
+    return None
+
+
+def other_form(path: str, video_path: str) -> str | None:
+    """
+    path with its language code in the other form, or None if its name
+    carries no code that has one.
+
+    The code is the first token after the video's stem that is a language
+    code with another form: Remuxarr writes it first
+    (X.en.forced.sdh.2.srt), Bazarr too (X.en.hi.srt, where "hi" would
+    otherwise read as Hindi), and Sonarr puts a copy number first
+    (X.1.en.srt), which is not a code. Every other token stays as it was.
+    """
+    folder, name = os.path.split(path)
+    stem = os.path.splitext(os.path.basename(video_path))[0]
+    ext = _extension(name)
+    if ext is None or not name.startswith(stem + "."):
+        return None
+    middle = name[len(stem) + 1:len(name) - len(ext)]
+    tokens = middle.split(".") if middle else []
+    for i, token in enumerate(tokens):
+        swapped = other_code(token)
+        if swapped:
+            tokens[i] = swapped
+            return os.path.join(folder, f"{stem}.{'.'.join(tokens)}{name[len(name) - len(ext):]}")
+    return None
+
+
+def _numbered(path: str, taken: set[str]) -> str:
+    """The first ".N" form of path that is free, keeping its extension."""
+    lower = path.lower()
+    ext = next(e for e in sorted(SUBTITLE_EXTENSIONS, key=len, reverse=True)
+               if lower.endswith(e))
+    base = _NUMBERED.sub("", path[:-len(ext)])
+    n = 2
+    while True:
+        candidate = f"{base}.{n}{path[-len(ext):]}"
+        if candidate.casefold() not in taken and not os.path.exists(candidate):
+            return candidate
+        n += 1
+
+
+def rename_after_path_change(
+    session_factory,
+    file_id: int,
+    old_video: str,
+    new_video: str,
+    held: list[str],
+) -> list[tuple[str, str]]:
+    """
+    Rename the sidecars in `held` that still hold a file, now that the video
+    has gone from old_video to new_video, and record each rename. Returns
+    (old, new) for every file renamed.
+
+    `held` is every sidecar name that held a file before the path changed:
+    those are the names Sonarr or Radarr can have linked to old_video.
+
+    A sidecar this module renamed earlier and that has not been put back
+    goes back to its own original name when the video returns to the path
+    that name was recorded against (a revert of the conversion that renamed
+    it): the services link it to that path, which exists again, so nothing
+    is recycled. Otherwise it changes form again and keeps its original.
+
+    A new name has to hold nothing, and must not be a name any sidecar held
+    before the change (those are on record too) or an original a pending
+    rename is waiting to put back; otherwise it is numbered past
+    (X.eng.2.srt).
+
+    The files are renamed first and recorded after. Never raises: a record
+    or a revert point that cannot be updated leaves a file under its new
+    name, which is safe, and the path change itself has already happened.
+    """
+    present = [p for p in held if os.path.isfile(p)]
+    if not present:
+        return []
+
+    from app.core.revert_capture import repoint_created_file
+    from app.database.models import RenamedSidecar
+
+    try:
+        with session_factory() as db:
+            pending = {r.renamed_path: r for r in
+                       db.query(RenamedSidecar)
+                         .filter(RenamedSidecar.file_id == file_id).all()}
+    except Exception:
+        logger.exception("Could not read the renamed subtitle records of file %d", file_id)
+        pending = {}
+
+    taken = {p.casefold() for p in held}
+    taken |= {r.original_path.casefold() for r in pending.values()}
+    plans: list[tuple[str, str, object]] = []
+    for path in present:
+        record = pending.get(path)
+        if (record is not None and record.from_video_path == new_video
+                and not os.path.exists(record.original_path)):
+            plans.append((path, record.original_path, record))
+            continue
+        target = other_form(path, old_video)
+        if target is None:
+            logger.warning(
+                "%s has no language code that can change form, so it keeps its "
+                "name; Sonarr or Radarr may send it to their Recycle Bin at "
+                "their next scan, now that %s is gone",
+                os.path.basename(path), os.path.basename(old_video))
+            continue
+        if target.casefold() in taken or os.path.exists(target):
+            target = _numbered(target, taken)
+        taken.add(target.casefold())
+        plans.append((path, target, record))
+
+    done: list[tuple[str, str, object]] = []
+    for path, target, record in plans:
+        try:
+            os.rename(path, target)
+        except OSError as exc:
+            logger.warning("Could not rename %s to %s: %s; Sonarr or Radarr may "
+                           "send it to their Recycle Bin", path, target, exc)
+            continue
+        logger.info("Renamed %s to %s, as %s is gone", os.path.basename(path),
+                    os.path.basename(target), os.path.basename(old_video))
+        done.append((path, target, record))
+    if not done:
+        return []
+
+    try:
+        with session_factory() as db:
+            # A revert removes the subtitles its job created by the paths
+            # recorded, so those follow. A Language Review question's
+            # extracted_path needs nothing: its sidecar always carries
+            # "und", which has no other form and is never renamed here.
+            for path, target, record in done:
+                repoint_created_file(db, file_id, path, target)
+                row = db.get(RenamedSidecar, record.id) if record is not None else None
+                if row is not None and target == row.original_path:
+                    db.delete(row)
+                    continue
+                stat = os.stat(target)
+                if row is None:
+                    row = RenamedSidecar(file_id=file_id, original_path=path,
+                                         from_video_path=old_video)
+                    db.add(row)
+                row.renamed_path = target
+                row.video_path = new_video
+                row.size = stat.st_size
+                row.mtime = stat.st_mtime
+                row.renamed_at = utcnow()
+            db.commit()
+    except Exception:
+        logger.exception("Renamed the subtitle files of %s but could not record it",
+                         new_video)
+    return [(path, target) for path, target, _record in done]
+
+
+def pending_original(db, file_id: int, path: str):
+    """
+    The recorded rename of this file waiting to put back the name path, or
+    None. Such a name is still on record in Sonarr or Radarr for the old
+    video until they scan again, so nothing else may take it meanwhile.
+    """
+    from app.database.models import RenamedSidecar
+    folded = path.casefold()
+    return next((r for r in
+                 db.query(RenamedSidecar).filter(RenamedSidecar.file_id == file_id).all()
+                 if r.original_path.casefold() == folded), None)

@@ -20,7 +20,7 @@ another language's source with a regex is ugly and it is the only way to
 check this boundary from the backend suite — the alternative is the exact
 gap described above, which no amount of Python testing catches.
 
-UNRENDERED_KEYS is the sanctioned exception, deliberately small: three
+UNRENDERED_KEYS is the sanctioned exception, deliberately small: the
 keys with bespoke UI in MaintenanceSection.jsx. Adding to it is a claim
 that a setting is rendered somewhere else, and the test verifies that
 claim rather than taking it.
@@ -66,6 +66,7 @@ SETTINGS_PAGE = FRONTEND / "components" / "settings" / "SettingsPage.jsx"
 # directly — asserted below rather than trusted.
 UNRENDERED_KEYS = {
     "auto_cleanup_on_scan",
+    "restore_renamed_subtitles",
     "scheduled_scan_enabled",
     "scheduled_scan_times",
 }
@@ -241,10 +242,13 @@ def test_every_label_is_unique():
 
 # Each pair is one folder as the *arr's container names it (remote) and as
 # Remuxarr's names it (local). The local field's description walks through an
-# example; these read it back out.
+# example; these read it back out. The remote field is named in it as a
+# setting (between the markers setting_refs.mark writes), where it used to be
+# "above".
 EXAMPLE = re.compile(
     r"calls a file (?P<arr_file>/.+?) and Remuxarr calls it (?P<our_file>/.+?), "
-    r"enter (?P<remote>/\S+) above and (?P<local>/\S+) here\.")
+    r"enter (?P<remote>/\S+) in \u27e6(?P<field>[^\u27e7]+)\u27e7 "
+    r"and (?P<local>/\S+) here\.")
 
 
 @pytest.mark.parametrize("service", ["sonarr", "radarr"])
@@ -268,6 +272,7 @@ def test_the_container_path_example_is_what_the_translation_does(service):
     example = EXAMPLE.search(local["description"])
     assert example, f"{service}: no worked example in the description"
 
+    assert example["field"] == remote["label"]
     assert (example["remote"], example["local"]) == (remote["placeholder"], local["placeholder"])
     assert translate_path(example["arr_file"], example["remote"], example["local"]) == example["our_file"]
     assert translate_path(example["our_file"], example["local"], example["remote"]) == example["arr_file"]

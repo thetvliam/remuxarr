@@ -14,6 +14,7 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, two_letter
 from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
+from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
 
@@ -165,8 +166,10 @@ class ProcessingDecision:
 
     # Subtitle-track counterpart to audio_language_mismatch above. Unlike
     # that field though, this one is ONLY ever populated by an undefined
-    # ("und") tag that fix_undefined_language's "always_ask" mode flagged
-    # for a human decision — there's no "defined but wrong subtitle
+    # ("und") tag that fix_undefined_language left for a human decision
+    # (every untagged subtitle under "always_ask", and under "always_fix"
+    # every one in a file with more than one: und_flagged_subtitle in the
+    # language fix pass) — there's no "defined but wrong subtitle
     # language" detection built (wasn't asked for, and subtitle tracks
     # don't have the same safety-net-survivor scenario audio does that
     # motivated that case for audio in the first place).
@@ -301,8 +304,13 @@ def _lone_undefined_track(
 
     Tracks never leave this count because a job dropped them: an untagged
     track is always kept (audio by the audio keep rule, subtitles by
-    _sub_is_kept). The rules this replaces counted tagged tracks as well,
-    and a job dropping those changed the answer on the next re-check.
+    _sub_is_kept), and so is an answered subtitle. The rules this replaces
+    counted tagged tracks as well, and a job dropping those changed the
+    answer on the next re-check.
+
+    An answered AUDIO track is not always kept, so the audio caller leaves
+    answered tracks out of `type_tracks` and passes no `answered`: see
+    _resolve_undefined_audio_language.
     """
     untagged = {t["stream_index"] for t in type_tracks
                 if (t.get("language") or "und") == "und"}
@@ -370,6 +378,19 @@ def _resolve_undefined_audio_language(
     it is a copy of that track, which is the only other untagged audio
     track, since untagged audio is never dropped. always_leave and
     always_ask resolve nothing. The fix pass tags exactly what this maps.
+
+    A track answered in Audio Language Review counts as tagged with its
+    answer, not as untagged (subtitles still count it as untagged). An
+    answered audio track goes by the keep rules like a tagged one, so a job
+    can drop it; counted as untagged, it held a second untagged track back
+    from being the lone one until the job had dropped it, and the next scan
+    then tagged that track: two jobs for one decision. In the case that
+    showed it, a main track answered as a language outside the keep list
+    was dropped and the commentary beside it kept, then tagged Primary
+    Language. Counted as tagged, the first decision already sees what the
+    second would. The cost, under Always Fix: answer one of a file's two
+    untagged tracks, and the other is tagged Primary Language at once
+    rather than left to be asked about.
     """
     if _resolve_und_mode(settings, "audio") != "always_fix":
         return {}
@@ -377,7 +398,8 @@ def _resolve_undefined_audio_language(
     if original_language not in (None, primary):
         return {}
     excluded = frozenset() if forge_copy_si is None else frozenset({forge_copy_si})
-    lone = _lone_undefined_track(audio_tracks, answered, excluded)
+    lone = _lone_undefined_track(
+        [t for t in audio_tracks if t["stream_index"] not in answered], set(), excluded)
     if lone is None:
         return {}
     mapped = {lone: primary}
@@ -484,9 +506,9 @@ def analyze_file(
         MediaFile.audio_language_overrides.
 
         An answered track is judged by the keep rules as the answered
-        language, and is always kept: see "Language Review answers" below.
-        subtitle_language_overrides, from Subtitle Language Review, keeps
-        its tracks the same way.
+        language, as if the file were tagged with it: see "Language Review
+        answers" below. subtitle_language_overrides, from Subtitle Language
+        Review, is different: an answered subtitle is always kept.
     has_faststart : bool | None
         Result of is_faststart_mp4() for this file.  None means unknown
         (non-MP4 container, probe failed, or setting disabled).  Only
@@ -706,26 +728,31 @@ def analyze_file(
     # used to read the tag before it, and the next scan read the tag the
     # job had written, so the two disagreed: a track answered in a language
     # the keep list does not hold was kept, tagged, and removed by the next
-    # scan. Two rules follow:
+    # scan. So:
     #
-    #   • Every audio keep rule reads the answered language, not the tag
-    #     the track has now (_audio_lang, below). An answered English track
-    #     counts as English for "has preferred audio", Keep original only,
-    #     the fallback and the AC3 Forge copy's rule, each of which decides
-    #     about other tracks. No subtitle's fate turns on another's
-    #     language, and an answered subtitle is kept by the rule below, so
-    #     _effective_sub_lang has no need of the answer.
-    #   • An answered track is kept, whatever the keep list says. The
-    #     Review page asks what a track is, not whether to keep it, and a
-    #     question about a track should not be how it disappears. Kept
-    #     only by not matching anything, the answer used to remove it a
-    #     scan later; kept by the fallback, an answer could remove it at
-    #     once, the untagged track it had been standing in for taking its
-    #     place. A "remove" answer from manual review (subtitle_overrides,
-    #     Delete on the Review page) is a choice to remove, and still does.
+    #   • Every audio rule reads the answered language, not the tag the
+    #     track has now (_audio_lang, below), and goes on to decide as it
+    #     would for a file already tagged with it: the keep list, "has
+    #     preferred audio", Keep original only, Keep Default Audio, the
+    #     fallback and the AC3 Forge copy's rule. A track answered in a
+    #     language the keep list does not hold is dropped as a tagged one
+    #     would be, by the job that writes the other answers; the fallback
+    #     still means the file keeps some audio. Always Fix's pre-pass
+    #     counts an answered track as tagged as well
+    #     (_resolve_undefined_audio_language), so that it agrees.
+    #   • An answered subtitle is kept, whatever the keep list says (the
+    #     rule audio followed until a user answered a file's two untagged
+    #     tracks English and German, with only English kept, and found the
+    #     German one could not be removed). No subtitle's fate turns on
+    #     another's language, and an answered subtitle is kept by
+    #     _sub_is_kept, so _effective_sub_lang has no need of the answer.
+    #     A "remove" answer from manual review (subtitle_overrides, Delete
+    #     on the Review page) is a choice to remove, and still does.
     #
     # Answers persist, carried from job to job (scanner.rekey_track_answers),
-    # so the next scan reads the same answer and comes to the same decision.
+    # so the next scan reads the same answer and comes to the same decision,
+    # under the settings as they are then: change the keep list after
+    # answering and a Re-check decides by the new one.
 
     def _effective_sub_lang(track: dict) -> str:
         return (und_sub_language.get(track["stream_index"])
@@ -1097,7 +1124,6 @@ def analyze_file(
     survives_without_fallback = any(
         _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions)
         or _audio_lang(t) == "und"
-        or t["stream_index"] in audio_language_overrides
         or (keep_default_audio and t.get("is_default") and not has_preferred_audio)
         for t in audio_tracks
     )
@@ -1117,12 +1143,16 @@ def analyze_file(
         # Audio Language Review, where it can be corrected in bulk
         # alongside every other file with the same wrong tag.
         # A track Always Fix will tag has no tag yet; say what it is taken
-        # as rather than call it tagged.
-        fallback_tag = (
-            f"untagged, taken as '{_audio_lang(fallback_track)}' (Primary Language)"
-            if absolute_fallback_stream_index in und_audio_language
-            else f"tagged '{fallback_track.get('language') or 'und'}'"
-        )
+        # as rather than call it tagged. An answered track is judged by its
+        # answer, not its tag, so name the answer.
+        if absolute_fallback_stream_index in audio_language_overrides:
+            fallback_tag = (f"answered '{_audio_lang(fallback_track)}' "
+                            "in Audio Language Review")
+        elif absolute_fallback_stream_index in und_audio_language:
+            fallback_tag = (f"untagged, taken as '{_audio_lang(fallback_track)}' "
+                            "(Primary Language)")
+        else:
+            fallback_tag = f"tagged '{fallback_track.get('language') or 'und'}'"
         logger.warning(
             "No usable audio track for %s — every track has a defined, "
             "non-preferred language (kept stream %d, %s) and none "
@@ -1162,9 +1192,9 @@ def analyze_file(
             # overriding the language filter when English (or any other
             # preferred language) is already present.
             or (keep_default_audio and track.get("is_default") and not has_preferred_audio)
-            # Answered in Audio Language Review: see "Language Review
-            # answers" above. Restated in survives_without_fallback.
-            or track["stream_index"] in audio_language_overrides
+            # No term for a track answered in Audio Language Review: it is
+            # judged by its answer through the terms above, as a tagged
+            # track is (see "Language Review answers" above).
             or track["stream_index"] == absolute_fallback_stream_index
             # AC3 Forge's track is an encode of an audio track the file
             # still has, and carries its language, so it goes where that
@@ -1185,23 +1215,28 @@ def analyze_file(
         if not should_keep:
             # Keep original only narrows this file's keep set to the original
             # language, so a track can be dropped while its language is in
-            # Keep Audio Languages. "Not in keep list" would then send the
-            # user to a setting that already lists it; name the one that
-            # dropped it instead. Any other drop is outside both lists. The
+            # Keep Audio Languages. "Not in Keep Audio Languages" would then
+            # send the user to a setting that already lists it; name the one
+            # that dropped it instead. Any other drop is outside both lists. The
             # mode check is implied today, since no other mode drops a listed
             # language; it stays so that one which narrows the set later
             # does not borrow this wording.
             why = (
                 f"not the original language [{original_language}] "
-                "(Original Language Audio: Keep original only)"
+                f"({mark('Original Language Audio')}: Keep original only)"
                 if original_mode == "original_only"
                 and _in_audio_list(track, keep_audio_langs, keep_audio_regions)
-                else "not in keep list"
+                else f"not in {mark('Keep Audio Languages')}"
             )
             # The line shows the [und] the track has now, and an untagged
             # track was always kept before, so say what it was judged as.
-            if track["stream_index"] in und_audio_language:
-                why = f"untagged, taken as {lang} (Primary Language): {why}"
+            # The same for an answered track, whose line shows the tag the
+            # answer replaces, and which was always kept until answers went
+            # by the keep rules.
+            if track["stream_index"] in audio_language_overrides:
+                why = f"answered {lang} in Audio Language Review: {why}"
+            elif track["stream_index"] in und_audio_language:
+                why = f"untagged, taken as {lang} ({mark('Primary Language')}): {why}"
             actions.append(Action(
                 action_type="drop_track",
                 description=(
@@ -1316,14 +1351,14 @@ def analyze_file(
             # A track still undefined never gets here. One that arrived
             # undefined has been taken as Primary Language by Fix Undefined
             # Subtitle Language Tags, and that is what the keep list did not
-            # match; saying only "not in keep list" would read as though the
-            # file had tagged it so.
+            # match; saying only "not in Keep Subtitle Languages" would read
+            # as though the file had tagged it so.
             why = (
-                f"not in keep list (undefined, taken as "
-                f"{_effective_sub_lang(track)} by Fix Undefined Subtitle "
-                f"Language Tags)"
+                f"not in {mark('Keep Subtitle Languages')} (undefined, taken as "
+                f"{_effective_sub_lang(track)} by "
+                f"{mark('Fix Undefined Subtitle Language Tags')})"
                 if (track["language"] or "und") == "und"
-                else "not in keep list"
+                else f"not in {mark('Keep Subtitle Languages')}"
             )
             actions.append(Action(
                 action_type="drop_track",
@@ -1887,8 +1922,9 @@ def analyze_file(
     # and be queued again all the same. Left as it is instead, with the
     # reason in History. Dolby Vision kept from MP4 (above) can leave a
     # file here too, and the reason then names that setting as well.
-    off = ((["Prefer MP4 Container"] if not prefer_mp4 else [])
-           + (["Convert Dolby Vision Files to MP4"] if dolby_vision and not convert_dv else []))
+    off = (([mark("Prefer MP4 Container")] if not prefer_mp4 else [])
+           + ([mark("Convert Dolby Vision Files to MP4")]
+              if dolby_vision and not convert_dv else []))
     turn_on = f"Turn on {' and '.join(off)} to convert it."
     if cannot_write:
         name = target_container.upper()
@@ -1943,7 +1979,8 @@ def analyze_file(
                       "FFmpeg cannot write into an MP4, so it is left as it is.")
         else:
             reason = (f"FFmpeg cannot write this file's own tags {names} into an "
-                      "MP4, so it is left as it is. Tags an MP4 Can't Hold can "
+                      "MP4, so it is left as it is. " + mark("Tags an MP4 Can't Hold")
+                      + " can "
                       + ("convert it without them or keep its container instead."
                          if keeps_its_date else "keep its container instead."))
         return ProcessingDecision(
@@ -2107,18 +2144,21 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
     parts = []
     if held_tags:
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
-                     f"an MP4, so it stays {name}, as Tags an MP4 Can't Hold says.")
+                     f"an MP4, so it stays {name}, as "
+                     + mark("Tags an MP4 Can't Hold") + " says.")
     if packed:
         parts.append(f"Its video stores B-frames packed, the way some DivX and Xvid "
                      f"encoders did, which cannot be converted to MP4 correctly, so it "
                      f"stays {name}.")
     if dolby_vision:
         parts.append(f"Its video is {_dolby_vision_name(dolby_vision)}, so it stays "
-                     f"{name}. Turn on Convert Dolby Vision Files to MP4 to convert it.")
+                     f"{name}. Turn on {mark('Convert Dolby Vision Files to MP4')} "
+                     "to convert it.")
     if tag_unwritten:
         tags = f"{name} files cannot store language tags, so this one's are left as they are."
         if not (packed or dolby_vision or held_tags):
-            tags += (" Turn on Prefer MP4 Container to convert it." if not prefer_mp4 else
+            tags += (f" Turn on {mark('Prefer MP4 Container')} to convert it."
+                     if not prefer_mp4 else
                      " Its tracks cannot go into MP4.")
         parts.append(tags)
     return " ".join(parts)

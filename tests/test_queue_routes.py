@@ -444,6 +444,10 @@ def retry(monkeypatch):
     """
     Stub _process_file and the settings lookup, and drive ScanStats directly —
     what is under test is which counts come back, not the decision engine.
+
+    _calls and _outcomes are set on the module through monkeypatch, which
+    removes them when the test ends; assigned directly, they stayed on the
+    real app.api.routes.queue for the rest of the run.
     """
     import app.api.routes.queue as q
 
@@ -462,8 +466,8 @@ def retry(monkeypatch):
     monkeypatch.setattr(q, "_current_dry_run_mode", lambda _db: False)
     monkeypatch.setattr(q.os.path, "exists", lambda p: p != "/media/gone.mkv")
 
-    q._calls = calls
-    q._outcomes = outcomes
+    monkeypatch.setattr(q, "_calls", calls, raising=False)
+    monkeypatch.setattr(q, "_outcomes", outcomes, raising=False)
     return q
 
 

@@ -92,6 +92,14 @@ than only this file's subtitles is equivalent: the check is equality with
 the one name being built, which another file's name never matches. So the
 listing is the whole folder, unfiltered, and there is no filter to mutate.
 
+The real jobs here convert to MP4, so since sidecar_names a subtitle at a
+name that held a file before the swap is renamed to the other form of its
+code (RENAMED below). Four tests read their files there now, with the same
+assertions about what each holds. The mutants above credited to them (no
+move at all, the job's own targets not avoided, the freed name not recorded
+as created, the arrival check under replace too) were run again against the
+changed code and each is still killed by the same test.
+
 Then a job that stops short of success after the two-pass path extracted
 some subtitles. It left them, as harmless, and the retry numbered past them
 under keep_both, so every failed attempt added a Movie.en.N.srt (reproduced
@@ -312,6 +320,14 @@ def _run_one(lib):
     asyncio.run(go())
 
 
+# The job converts Movie.mkv to Movie.mp4 (Prefer MP4 Container is on by
+# default), so a subtitle at a name that held a file before the swap is
+# renamed to the other form of its code, Movie.en.srt to Movie.eng.srt
+# (sidecar_names). Its text is what these tests protect; RENAMED is where
+# it is after the job. One the job extracted onto a free name keeps it.
+RENAMED = "Movie.eng.srt"
+
+
 @needs_ffmpeg
 def test_a_real_job_leaves_the_existing_subtitle_alone(lib):
     from app.core.revert_restore import restore_revert_point
@@ -319,7 +335,9 @@ def test_a_real_job_leaves_the_existing_subtitle_alone(lib):
 
     _run_one(lib)
 
-    assert hashlib.sha256(lib.bazarr.read_bytes()).hexdigest() == lib.bazarr_sha, (
+    renamed = lib.library / RENAMED
+    assert not lib.bazarr.exists()
+    assert hashlib.sha256(renamed.read_bytes()).hexdigest() == lib.bazarr_sha, (
         "the subtitle that was already there was overwritten")
     extracted = lib.library / "Movie.en.2.srt"
     assert "FROM THE RELEASE 1" in extracted.read_text()
@@ -330,6 +348,9 @@ def test_a_real_job_leaves_the_existing_subtitle_alone(lib):
 
     assert outcome.success, outcome.error
     assert not extracted.exists(), "the job's own subtitle file was left behind"
+    # The revert brings back the MKV its old name was linked to, so the
+    # name comes back too.
+    assert not renamed.exists()
     assert hashlib.sha256(lib.bazarr.read_bytes()).hexdigest() == lib.bazarr_sha
 
 
@@ -411,19 +432,30 @@ def test_the_embedded_subtitle_takes_the_name_and_the_old_file_is_kept(lib):
     _mode(lib, "embedded_first")
     _run_one(lib)
 
-    assert "FROM THE RELEASE 1" in lib.bazarr.read_text()
+    # The extracted subtitle took Movie.en.srt and was then renamed with the
+    # name: it held Bazarr's file before the swap. The number the old file
+    # moved to held nothing, so it is new to Sonarr and keeps it.
+    renamed = lib.library / RENAMED
+    assert not lib.bazarr.exists()
+    assert "FROM THE RELEASE 1" in renamed.read_text()
     moved = lib.library / "Movie.en.2.srt"
     assert hashlib.sha256(moved.read_bytes()).hexdigest() == lib.bazarr_sha, (
         "the file that held the name was not kept under the next number")
 
-    # What the setting's description says a revert does.
+    # What the setting's description says a revert does: the name the job
+    # freed is one it created, recorded where the rename took it.
     with lib.Session() as db:
         point_id = db.query(RevertPoint).one().id
     outcome = asyncio.run(restore_revert_point(point_id))
 
     assert outcome.success, outcome.error
-    assert not lib.bazarr.exists(), "the extracted file was left at the name"
-    assert hashlib.sha256(moved.read_bytes()).hexdigest() == lib.bazarr_sha
+    assert not lib.bazarr.exists() and not renamed.exists(), (
+        "the extracted file was left behind")
+    # The moved file keeps its number, but the revert changed the video's
+    # path back, and that name is linked to the MP4 by now: renamed too.
+    assert not moved.exists()
+    assert hashlib.sha256((lib.library / "Movie.eng.2.srt").read_bytes()).hexdigest() \
+        == lib.bazarr_sha
 
 
 @needs_ffmpeg
@@ -450,7 +482,7 @@ def test_the_old_file_does_not_take_a_name_the_job_writes(lib):
 
     _run_one(lib)
 
-    assert "FROM THE RELEASE 2" in lib.bazarr.read_text()
+    assert "FROM THE RELEASE 2" in (lib.library / RENAMED).read_text()
     assert "FROM THE RELEASE 1" in (lib.library / "Movie.en.2.srt").read_text()
     assert hashlib.sha256((lib.library / "Movie.en.3.srt").read_bytes()).hexdigest() \
         == lib.bazarr_sha, "the file that held the name was overwritten"
@@ -529,7 +561,8 @@ def test_replace_carries_on_when_a_subtitle_arrives(lib, monkeypatch):
     _run_one(lib)
 
     assert _jobs(lib)[0][0] == "success"
-    assert "FROM THE RELEASE 1" in lib.bazarr.read_text()
+    # Replaced, then renamed with the name Bazarr's file held at the swap.
+    assert "FROM THE RELEASE 1" in (lib.library / RENAMED).read_text()
 
 
 @needs_ffmpeg

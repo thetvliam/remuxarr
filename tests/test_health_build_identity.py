@@ -32,8 +32,16 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    from app.core import scheduler, worker
     from app.main import app
+
+    # The lifespan runs the real worker and scheduler, which leave the
+    # worker's task and the scheduler's last check behind. _running is left
+    # out on purpose: stop_worker turns it off again, and conftest's guard
+    # fails these tests if it stops doing so.
+    monkeypatch.setattr(worker, "_worker_task", worker._worker_task)
+    monkeypatch.setattr(scheduler, "_last_checked", scheduler._last_checked)
 
     with TestClient(app) as c:
         yield c

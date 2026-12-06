@@ -12,6 +12,7 @@ import { ExcludedFilesSection } from "./ExcludedFilesSection";
 import { RecycleBinSection } from "./RecycleBinSection";
 import { BuildInfoSection } from "./BuildInfoSection";
 import { LogViewer } from "./LogViewer";
+import { SettingText } from "../atoms/SettingText";
 import { startRecheck } from "./startRecheck";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 
@@ -301,7 +302,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
             marginTop: space.sm,
             paddingRight: isMobile ? 0 : 14,
           }}>
-          {field.description}
+          <SettingText text={field.description} />
           </div>
         )}
 
@@ -682,9 +683,9 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
       useEffect(() => { loadSettings(); }, [loadSettings]);
 
       // Bumped alongside loadSettings so sibling sections that fetch their own
-      // settings independently (MaintenanceSection reads three keys directly) also
+      // settings independently (MaintenanceSection reads its own keys directly) also
       // refetch. Without it the main fields would update after an import while
-      // those three toggles kept showing pre-import state.
+      // those controls kept showing pre-import state.
       const [reloadKey, setReloadKey] = useState(0);
 
       const reloadAllSettings = useCallback(() => {

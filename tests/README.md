@@ -1,11 +1,11 @@
 # Remuxarr test suite
 
-3260 tests across 148 test files, plus 808 frontend tests under
+3363 tests across 154 test files, plus 837 frontend tests under
 `frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
 not the measure used here — see How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
-`tests/`: `conftest.py`, `engine_disposal.py` and
+`tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
 `sample_library/parse_ffprobe_dump.py` are fixtures and helpers, contain no
 tests, and are not counted. Both readings were in use at once until this was
 written down.
@@ -16,10 +16,18 @@ An engine a test builds for itself is disposed when the test ends: use
 why. Under Python 3.13 a connection left for the garbage collector fails the
 run (`pytest.ini`).
 
-Two runs can go side by side, a mutation run beside the suite, say:
-`conftest.py` gives each run a directory of its own for the database and for
-`TEMP_DIR`, removed when it ends, unless `REMUXARR_DATABASE_PATH` or
-`REMUXARR_TEMP_DIR` is set. Tests that look for their own processes match on an
+Two runs can go side by side, a mutation run beside the suite, say, and so
+can the workers of one parallel run: `conftest.py` gives each process a
+directory of its own for the database and for `TEMP_DIR`, removed when it ends,
+unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
+set is shared by every process, so run serially with either one set. A test
+that leaves the revert lock held fails (conftest's guard): in a parallel run
+the next test in a worker can come from any module. So does a test that leaves
+an app module different from how it found it: a new name, a name holding a
+different object (even an equal one), or a set, dict, list or deque with
+different contents. Change module state with `monkeypatch.setattr` (with
+`raising=False` for a new name) or `monkeypatch.setitem`, which undo it when
+the test ends. Tests that look for their own processes match on an
 argument unique to the run.
 
 ## What's here
@@ -169,7 +177,8 @@ acts on it.
 `test_subtitle_extraction_routing.py`,
 `test_subtitle_cascade_review.py`, `test_staging_progress.py`,
 `test_source_changed_mid_job.py`, `test_output_name_taken.py`,
-`test_existing_subtitle_files.py`, `test_timeout_logging.py`,
+`test_existing_subtitle_files.py`, `test_sidecar_renames.py`,
+`test_sidecar_restore.py`, `test_timeout_logging.py`,
 `test_mp4_track_titles.py`, `test_stream_flags.py`,
 `test_quicktime_files.py`, `test_mp4_chapter_track.py`,
 `test_timecode_track.py`, `test_data_streams.py`,
@@ -282,6 +291,16 @@ decides, and the default numbers past the file instead. It also covers a job
 that stops short of success after extracting some subtitles: numbering past
 its own leftovers gave every failed attempt another `Movie.en.N.srt`, so the
 job now removes them.
+`test_sidecar_renames.py` covers the subtitles beside a file whose path a
+job changes: Sonarr and Radarr recycled every one still at a name they had
+linked to the old file, at the rescan Remuxarr asked for after converting
+it, so each is renamed to the other form of its language code first, and the
+same at a revert that changes the path back. It lists the folder at the
+moment the rescan is asked for.
+`test_sidecar_restore.py` covers Restore Renamed Subtitle Files, which
+puts those names back after a scheduled scan once Sonarr or Radarr reports
+the file at its new path: before their scan, the old name is still on
+record for the old file and would be recycled.
 `test_timeout_logging.py` covers what the container log says when a run hits
 the job time limit: the remux's log line raised instead and left a
 traceback, and the other three left the reason out.
@@ -533,6 +552,11 @@ pytest
 cd frontend && npm ci && npm test
 ```
 
+`pytest -n auto` runs the backend suite across one process per CPU, as CI
+does, in about half the time on two CPUs. A plain `pytest` stays in one
+process, which suits a single file and which `-s` and `--pdb` need, so `-n`
+is not in `pytest.ini`.
+
 The suite runs from a checkout only. The image holds the app and its built
 frontend, not `tests/`, so there is nothing to run inside a deployed
 container.
@@ -566,7 +590,9 @@ release nobody was told about is the one that renamed their settings.
 - No inter-file ordering dependence: any file can be run alone.
 - Module-level state (caches, refresh keys, worker globals) is reset by an
   autouse fixture wherever it exists, since a leaked entry can make a broken
-  lookup look like it works.
+  lookup look like it works. The test must still end with the state it
+  found, which a reset through monkeypatch gives: conftest's guard fails one
+  that does not.
 - `pytest.ini` sets `filterwarnings = default`, so new warnings are visible
   rather than swallowed. **A clean run now prints no warnings at all**, which
   is what makes that setting worth having: anything in the summary is new and
