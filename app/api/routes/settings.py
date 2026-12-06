@@ -608,9 +608,10 @@ SETTINGS_SCHEMA = [
                        "date, but not chapter editions after the first, nested "
                        "chapters, its other tags (see "
                        + mark("Tags an MP4 Can't Hold") + "), "
-                       "fonts and other attachments besides a cover, a language's "
-                       "region (en-GB becomes English) or which track is the "
-                       "default (players take the first of each kind). "
+                       "fonts and other attachments besides a cover, or a "
+                       "language's region (en-GB becomes English). It keeps "
+                       "which audio track is the default, though Plex ignores "
+                       "that and usually starts on the first. "
                        "When the job also removes a track or a font and "
                        + mark("Keep Removed Tracks") + " is on, reverting it "
                        "gives the Matroska all of them back.",

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3363 tests across 154 test files, plus 837 frontend tests under
+3364 tests across 154 test files, plus 837 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -273,7 +273,10 @@ commentary and the rest) through a job, an AC3 Forge add and an undo. FFmpeg
 marks the first of two or more streams of a type default when none is, unless
 the command sets a flag itself, so an MKV's first subtitle used to be turned
 on. The AC3 a Forge add makes takes its AAC's flags but default, so a file
-never gains a second default audio track.
+never gains a second default audio track. A job converting to MP4 keeps which
+audio track is the default, as the one the MP4 enables; FFmpeg decides that,
+not the job's command, so the test is what shows an FFmpeg upgrade changing
+it.
 `test_uncopyable_audio.py` covers audio that cannot be stream-copied (corrupt
 frames, or packets with no timestamps): the job fails once, in both execution
 branches, with a plain explanation, and nothing is re-encoded. It used to be
