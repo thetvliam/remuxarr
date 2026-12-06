@@ -307,15 +307,19 @@ export function useActions({
   // Remove a single pending item from the queue inline (no modal needed).
   // The item is cancelled — it will re-appear on the next library scan.
   const dismissQueueItem = async (item) => {
+    const name = item.file?.filename || "file";
     // fetch only rejects on a network failure, so the catch alone let a 500
     // through to the success toast.
     try {
       const r = await fetch(`${api}/api/queue/${item.id}`, { method: "DELETE" });
       if (!r.ok) {
-        toast("Failed to remove item", "error");
+        // The reason is the server's: the job has started, or is gone. It
+        // was dropped, so every refusal read the same.
+        const body = await r.json().catch(() => ({}));
+        toast(`Could not remove ${name}${body?.detail ? `: ${body.detail}` : ""}`, "error");
         return;
       }
-      toast(`Removed from queue: ${item.file?.filename || "file"}`, "neutral");
+      toast(`Removed from queue: ${name}`, "neutral");
       fetchAll();
       // The DELETE sets QueueItem.status = "cancelled", and history.py folds
       // "cancelled" into the Failed tab (useHistoryData.eventAffectsTab is
@@ -324,7 +328,7 @@ export function useActions({
       invalidateHistory?.("failed");
     } catch (err) {
         console.error("Remove queue item failed", err);
-      toast("Failed to remove item", "error");
+      toast(`Could not remove ${name}`, "error");
     }
   };
 
