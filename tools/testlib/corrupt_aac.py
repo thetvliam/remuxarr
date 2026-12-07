@@ -30,9 +30,9 @@ import subprocess
 import sys
 
 
-def packets(path: str, stream: int) -> list[dict]:
+def packets(path: str, stream: str) -> list[dict]:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", str(stream),
+        ["ffprobe", "-v", "error", "-select_streams", stream,
          "-show_entries", "packet=pos,size", "-show_data_hash", "CRC32",
          "-of", "json", path],
         check=True, capture_output=True, text=True,

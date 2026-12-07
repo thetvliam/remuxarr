@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import NamedTuple
 from app.core.arr_lookup import original_languages
@@ -2038,7 +2039,7 @@ def rekey_media_answers(
         setattr(media, attr, json.dumps(carried) if carried else None)
 
 
-def next_free_srt_name(path: str, avoid: set[str] = frozenset()) -> str:
+def next_free_srt_name(path: str, avoid: Collection[str] = frozenset()) -> str:
     """
     The first numbered name beside a subtitle file that nothing holds:
     Movie.en.srt gives Movie.en.2.srt, or .3 and on when that is taken.

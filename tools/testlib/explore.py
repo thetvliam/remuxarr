@@ -197,6 +197,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 
@@ -1076,7 +1077,7 @@ def _same_chapters(before, after) -> bool:
 
 
 def regional_losses(before: list[dict], after: list[dict],
-                    skip: set[int] = frozenset()) -> tuple[list[str], list[str]]:
+                    skip: Collection[int] = frozenset()) -> tuple[list[str], list[str]]:
     """
     (losses, findings) between the tracks of a file and the same tracks in
     another, paired in order within each type. A track whose BCP 47
@@ -1340,7 +1341,7 @@ def numbered_alike(was: dict, info: dict) -> bool:
 
 def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: dict,
                      why: str | None, kept: set[int] | None, where: str,
-                     retagged: set[int] = frozenset()) -> None:
+                     retagged: Collection[int] = frozenset()) -> None:
     """Checks 31 to 33 between a Matroska original (was) and a file made
     from it (now): each kind of loss FFmpeg is known for is listed with
     why, anything else is a finding (every loss, with why None). kept is

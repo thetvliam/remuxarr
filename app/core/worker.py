@@ -1361,7 +1361,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                 os.makedirs(directory, exist_ok=True)
                 free = shutil.disk_usage(directory).free
                 if free < file_size:
-                    def _fmt(n: int) -> str:
+                    def _fmt(n: float) -> str:
                         for unit in ("B", "KB", "MB", "GB", "TB"):
                             if n < 1024 or unit == "TB":
                                 return f"{n:.1f} {unit}"
