@@ -62,7 +62,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- Web pages on other sites can no longer read Remuxarr's settings through your browser, or change them. Before, any page opened by someone on your network could do both, and the settings include your Sonarr and Radarr API keys and Plex token. Remuxarr's own pages are unaffected, and so are Sonarr, Radarr and anything that calls Remuxarr from a server or a script. A page on another address that called Remuxarr from your browser, such as a dashboard widget that does so, will stop working.
+- Web pages on other sites can no longer use Remuxarr through your browser. Before, any page opened by someone on your network could read Remuxarr's settings, including your Sonarr and Radarr API keys and Plex token, and change them, and could pause the worker, clear the database, start a revert, abort a job, upload a backup to be imported or send a made-up Sonarr or Radarr event. Remuxarr now refuses those, and says so in its log. Remuxarr's own pages are unaffected, and so are Sonarr, Radarr and anything that calls Remuxarr from a server or a script. A page on another address that called Remuxarr from your browser, such as a dashboard widget that does so, will stop working.
 - The ⚙ button at the right of the header is gone. It opened a box for pointing the page at a different server address until the next reload. The page now always uses the address in your browser's address bar, as it did unless that box was used.
 
 ## Fixed

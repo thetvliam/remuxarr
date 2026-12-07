@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
+from app.core.cross_site import CrossSiteGuard
 from app.core.scheduler import run_scheduler, run_plex_backlog_drain
 from app.core.worker import start_worker, stop_worker
 from app.database.session import init_db
@@ -307,6 +308,12 @@ app = FastAPI(
 # page someone on the network opened read /api/settings/, Sonarr and Radarr
 # API keys and the Plex token included, and change the settings.
 # tests/test_cross_origin.py pins this.
+#
+# That leaves the requests a browser sends to another site without asking
+# (a POST with no body, a form upload, a text/plain body). CrossSiteGuard
+# refuses those when a page on another site sent them; its module says how
+# it tells.
+app.add_middleware(CrossSiteGuard)
 
 # ── Routers ────────────────────────────────────────────────────────────────────
 
