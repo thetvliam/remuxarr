@@ -718,7 +718,9 @@ SETTINGS_SCHEMA = [
                        "whichever is chosen; one that Always Fix tags is "
                        "kept or removed by " + mark("Keep Subtitle Languages")
                        + ", like any "
-                       "tagged track. Extracted subtitles count as kept — "
+                       "tagged track, and so is one answered in Subtitle "
+                       "Language Review while it is still in the video. "
+                       "Extracted subtitles count as kept — "
                        "their language lives in the sidecar filename. Audio "
                        "is controlled separately by "
                        + mark("Fix Undefined Audio Language Tags") + ".",

@@ -1932,6 +1932,9 @@ def test_preferring_mkv_blocks_it_too(settings):
 #                                             in test_subtitle_language_path
 #   • the fix pass counting kept subtitles
 #     only, not the pre-pass's count        → the answered-and-dropped test
+#                                             (since item 33, an answered
+#                                             subtitle that stays, in
+#                                             test_language_answers_keep)
 #   • the retired settings left stored      → test_schema_migration
 #
 # Two were already killed: an unknown original language treated as foreign
@@ -1944,6 +1947,21 @@ def test_preferring_mkv_blocks_it_too(settings):
 # Fix not flagging) were run again, against the six test files that reach
 # it, before the change and after. Each is still killed, by the same tests
 # as before, save the first, as described there.
+#
+# When subtitle answers went by the keep list too (item 33), an answered
+# track counting as tagged became the rule for both types, and the first
+# mutant was retired with the term it removed: _lone_undefined_track now
+# leaves answered tracks out of its count. The four others that reach the
+# pre-pass, the fix pass's own count, and the audio caller counting answered
+# tracks as untagged (test_language_answers_keep's record) were run again
+# against the full suite before the change and after, re-aimed where their
+# lines changed (the Forge copy's exclusion, the audio caller). Each is
+# killed by the same tests as before, save two. Fix not flagging is no
+# longer killed by the answered test here, which now expects a tag rather
+# than a question. The fix pass's own count is killed by
+# test_language_answers_keep's test of an answered subtitle that stays: the
+# answered test here now drops its answered track, and with it gone the two
+# counts agree.
 
 def _fix_audio(settings, **file_info):
     settings["fix_undefined_language_audio"] = "always_fix"
@@ -1986,15 +2004,15 @@ def test_fix_tags_a_lone_untagged_track_in_a_film_in_primary_language(settings, 
     assert d.undefined_audio_flags == []
 
 
-def test_an_answered_track_still_counts_once_its_answer_is_written(settings):
+def test_an_answered_subtitle_counts_as_tagged_with_its_answer(settings):
     """
     Two untagged subtitles; the user named the first French in Subtitle
-    Language Review and the job wrote it. Keep Subtitle Languages (English)
-    keeps it all the same, as an answered subtitle is kept (decision.py,
-    "Language Review answers"). The file had two untagged subtitles to ask
-    about, and the second is still asked about rather than taken as
-    English: the answer is stored against the track, so it is counted with
-    it.
+    Language Review and the job wrote it. Keep Subtitle Languages
+    (English) drops it, as an answered subtitle goes by the keep list
+    (decision.py, "Language Review answers"), and it counts as tagged with
+    its answer. The second is then the file's one untagged subtitle, so it
+    is taken as English and tagged in the same job, rather than asked about
+    and tagged by the job after it.
     """
     settings["fix_undefined_language"] = "always_fix"
     settings["undefined_language_value"] = "eng"
@@ -2011,9 +2029,10 @@ def test_an_answered_track_still_counts_once_its_answer_is_written(settings):
     d = analyze_file(make_file_info(path="/m/Show.mkv", container="mkv", video_codec="h264"),
                      tracks, settings, subtitle_language_overrides={2: "fre"})
 
-    assert ("drop_track", 2) not in [(a.action_type, a.stream_index) for a in d.actions]
-    assert not [a for a in d.actions if a.track_type == "subtitle" and a.target_language]
-    assert [m["stream_index"] for m in d.subtitle_language_mismatches] == [3]
+    assert ("drop_track", 2) in [(a.action_type, a.stream_index) for a in d.actions]
+    assert {a.stream_index: a.target_language for a in d.actions
+            if a.track_type == "subtitle" and a.target_language} == {3: "eng"}
+    assert d.subtitle_language_mismatches == []
 
 
 def test_the_forge_copy_is_not_counted_and_takes_its_sources_tag(settings):

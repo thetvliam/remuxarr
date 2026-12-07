@@ -216,21 +216,28 @@ def test_resolved_override_clears_the_flag():
     assert _action_for(after, 2).external_path.endswith(".en.forced.srt")
 
 
-def test_an_answered_subtitle_is_kept_whatever_the_keep_list_says():
+def test_an_answered_subtitle_goes_by_its_answer_not_its_old_region():
     """
-    The Review page asks what a track is, not whether to keep it, so an
-    answer does not remove one. A track tagged Spanish and answered French,
-    neither in the keep list, used to be dropped for its tag; judged by the
-    answer instead, and the job writing it, it was kept and then removed by
-    the next scan. Now it is kept, and extracted under the answered
-    language (decision.py, "Language Review answers").
+    A track tagged Spanish (es-419) and answered French, with English and
+    es-419 kept. The answer replaces the tag and its region, so the track is
+    judged French and dropped; matched by the region it had, it would be
+    kept and extracted as Movie.fr.srt. Answered subtitles used to be kept
+    whatever the keep list said (decision.py, "Language Review answers").
+    The same track answered Spanish is extracted under its answer: with no
+    region of its own any more, it matches es-419 by its language.
     """
-    cfg = _prod(fix_undefined_language="always_ask", keep_subtitle_languages=["eng"])
-    d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2, lang="spa")], cfg,
+    cfg = _prod(fix_undefined_language="always_ask",
+                keep_subtitle_languages=["eng", "es-419"], keep_forced_subtitles=False)
+    track = {**_sub(2, lang="spa"), "language_ietf": "es-419"}
+    d = analyze_file(_fmt(), [VIDEO, _audio(), track], cfg,
                      subtitle_language_overrides={2: "fre"})
+    assert _action_for(d, 2).action_type == "drop_track"
+
+    d = analyze_file(_fmt(), [VIDEO, _audio(), track], cfg,
+                     subtitle_language_overrides={2: "spa"})
     action = _action_for(d, 2)
     assert action.action_type == "extract_subtitle"
-    assert action.external_path.endswith("Movie.fr.srt"), action.external_path
+    assert action.external_path.endswith("Movie.es.srt"), action.external_path
 
 
 def test_override_is_ignored_when_extraction_is_off():
