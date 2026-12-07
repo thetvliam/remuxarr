@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -300,13 +299,14 @@ app = FastAPI(
     lifespan    = lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins     = ["*"],   # tighten via reverse-proxy in production
-    allow_credentials = True,
-    allow_methods     = ["*"],
-    allow_headers     = ["*"],
-)
+# No CORS middleware, on purpose. Its absence is what stops a page on
+# another site from reading these answers or sending a request a browser
+# has to ask about first (a JSON PUT, any DELETE). The UI is served from the
+# address it calls, and the Vite dev server forwards /api and /ws, so neither
+# needs it. It used to allow every origin with credentials, which let any
+# page someone on the network opened read /api/settings/, Sonarr and Radarr
+# API keys and the Plex token included, and change the settings.
+# tests/test_cross_origin.py pins this.
 
 # ── Routers ────────────────────────────────────────────────────────────────────
 
