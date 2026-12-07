@@ -34,6 +34,7 @@ pycountry's copy of it rather than typed. test_language_codes.py checks them
 against each other.
 """
 import re
+from typing import overload
 
 
 TWO_LETTER = {
@@ -118,6 +119,16 @@ _SRT_NAME_EXCEPTIONS = {"nob": "no", "nno": "no"}
 _TO_TWO_LETTER = {b: two for two, b in TWO_LETTER.items()} | _SRT_NAME_EXCEPTIONS
 
 
+# A str always comes back a str ("" included) and None comes back None. The
+# overloads say so: typed str | None -> str | None alone, every caller that
+# hands it a str read as possibly getting None back, and annotations that
+# rely on it (in two_letter, keep_entry, sidecar_names.other_code,
+# mkvtoolnix._preferred_name and analyze_file) looked false to a type
+# checker while the code behind them was right.
+@overload
+def canonical(code: str) -> str: ...
+@overload
+def canonical(code: None) -> None: ...
 def canonical(code: str | None) -> str | None:
     """
     ISO 639-2/B for any spelling of a language: "en", "eng", "de", "deu"
