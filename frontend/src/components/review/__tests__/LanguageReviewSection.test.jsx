@@ -66,6 +66,12 @@
  *                                                       name went with it)
  *   • the old empty message, "No audio language
  *     mismatches found"                               → the empty test
+ *
+ * The toast that says how many extracted subtitles an answer removed
+ * (Subtitle Language Review deletes one answered in a language Keep
+ * Subtitle Languages does not keep): never shown survived the unchanged
+ * 841-test suite and is killed by the removed-subtitles test. The backend
+ * half is recorded in tests/test_answered_sidecar_removal.py.
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -387,6 +393,22 @@ describe("applying", () => {
     expect(toasts).toEqual([
       ["Set subtitle language to ENG on 2 files", "success"],
       ["ENG saved for 2 files being processed — applied once their jobs finish", "neutral"],
+    ]);
+  });
+
+  it("says how many extracted subtitles the answer removed", async () => {
+    /* An extracted subtitle answered in a language Keep Subtitle Languages
+     * does not keep is deleted, not renamed. The success line counts files
+     * answered and says nothing of a deletion, so the reply's list gets a
+     * line of its own, naming the setting that decided it. */
+    setup(ITEMS, 0, { applied: 2, errors: [], removed: ["/m/A.und.srt", "/m/B.und.srt"] });
+
+    await applyOne();
+
+    expect(toasts).toEqual([
+      ["Set subtitle language to ENG on 2 files", "success"],
+      ["Removed 2 subtitle files answered in a language ⟦Keep Subtitle Languages⟧ does not keep",
+       "neutral"],
     ]);
   });
 

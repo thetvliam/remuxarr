@@ -73,6 +73,12 @@ kept deselected by node id), and each survived it:
 Ordering the answer after Always Fix's mapping in _effective_sub_lang is
 equivalent and not run: the pre-pass maps no answered track, so the two
 never apply to one track.
+
+When _sub_is_kept came to call decision.subtitle_language_kept, the rule
+Subtitle Language Review now applies to an extracted subtitle as well, the
+first mutant was re-aimed at the call and run with the third against the
+full suite: the same killers as above. Not baseline evidence; that came
+before the move.
 """
 
 import logging

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3401 tests across 155 test files, plus 841 frontend tests under
+3412 tests across 156 test files, plus 842 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -52,8 +52,8 @@ each test decides a file, applies the plan and decides again, which must find
 nothing to do. Judged as untagged, it used to be kept, tagged, and removed by
 the next scan.
 `test_language_answers_keep.py` covers Language Review answers in the keep
-decision: an answered track is judged as the answered language and always
-kept, deciding, applying and deciding again as above. Judged by its old tag,
+decision: an answered track is judged as the answered language, by the keep
+list like a tagged one, deciding, applying and deciding again as above. Judged by its old tag,
 a track answered in a language the keep list does not hold was kept, tagged,
 and removed by the next scan.
 `test_avi_language_tags.py` scans a real AVI under Always Fix with Prefer MP4
@@ -395,11 +395,15 @@ nothing.
 `test_subtitle_rename.py`, `test_font_attachment_review.py`,
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
-`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`.
+`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
+`test_answered_sidecar_removal.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
-is what Plex reads.
+is what Plex reads. `test_answered_sidecar_removal.py` covers the other
+outcome: one answered in a language Keep Subtitle Languages does not keep is
+removed, as the track would have been dropped had it been answered before its
+job, unless a revert point records it as changed since the job wrote it.
 `test_font_attachment_review.py` covers the third review gate: a file carrying
 embedded fonts, which only Matroska can hold and which its styled subtitles
 reference by name. Extracting the styled tracks flattens ASS to SRT, so text

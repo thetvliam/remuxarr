@@ -719,8 +719,10 @@ SETTINGS_SCHEMA = [
                        "kept or removed by " + mark("Keep Subtitle Languages")
                        + ", like any "
                        "tagged track, and so is one answered in Subtitle "
-                       "Language Review while it is still in the video. "
-                       "Extracted subtitles count as kept — "
+                       "Language Review: one already extracted to a file "
+                       "beside the video is deleted when answered in a "
+                       "language that list does not keep. Extracted "
+                       "subtitles count as kept — "
                        "their language lives in the sidecar filename. Audio "
                        "is controlled separately by "
                        + mark("Fix Undefined Audio Language Tags") + ".",
@@ -894,7 +896,7 @@ SETTINGS_SCHEMA = [
                        "earlier one under its new number; rename it back if "
                        "you want it at its original name. Set language in "
                        "Subtitle Language Review renames an extracted "
-                       "subtitle by the same rule, except that it never "
+                       "subtitle it keeps by the same rule, except that it never "
                        "replaces a file: under Replace it takes the next "
                        "free number, as under Keep both.",
     },

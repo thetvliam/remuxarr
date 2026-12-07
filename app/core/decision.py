@@ -442,6 +442,38 @@ def _regional_match(track: dict, regions: tuple[str, ...], language: str) -> boo
     return any(canonical(r.split("-")[0]) == language for r in regions)
 
 
+def subtitle_language_kept(settings: dict, language: str, is_forced: bool,
+                           language_ietf: str | None = None) -> bool:
+    """
+    Whether the settings keep a subtitle of this language: Keep Subtitle
+    Languages, by its plain codes or its regional entries (language_ietf,
+    the subtitle's own BCP 47 language, None for one it has none of), Keep
+    Forced Subtitles for a forced one, and one still undefined ("und")
+    always. `language` is ISO 639-2/B, as canonical gives it.
+
+    One rule for both places a subtitle is judged by its language:
+    analyze_file, for a track in the file, and Subtitle Language Review, for
+    one extracted to a sidecar before it was answered. They used to be
+    separate questions, as an answered subtitle was kept whatever the list
+    said; once answers went by the list, a sidecar answered in a language
+    the list does not hold had to go the way the track would have gone, and
+    two copies of the rule would drift apart.
+    """
+    langs, regions = _keep_list(settings.get("keep_subtitle_languages", ["eng"]))
+    return (
+        language in langs
+        or _regional_match({"language_ietf": language_ietf}, regions, language)
+        or (settings.get("keep_forced_subtitles", True) and is_forced)
+        # A track still undefined is always kept, as an undefined audio
+        # track is. The keep list is about languages, and this track has
+        # not claimed one: dropping it for not matching removed the
+        # subtitle a file most often has, and under Always Ask removed it
+        # before it could be asked about (Keep Undefined Subtitles was off
+        # by default, and was the only way to keep it).
+        or language == "und"
+    )
+
+
 def preferred_languages(settings: dict) -> tuple[str, ...]:
     """ProcessingDecision.preferred_languages for these settings: each
     language Keep Audio Languages then Keep Subtitle Languages names, a
@@ -550,8 +582,6 @@ def analyze_file(
     # A regional entry (es-419) is matched against a track's BCP 47
     # language, a plain one against its old code (_keep_list).
     keep_audio_langs, keep_audio_regions = _keep_list(settings.get("keep_audio_languages", ["eng"]))
-    keep_sub_langs, keep_sub_regions = _keep_list(settings.get("keep_subtitle_languages", ["eng"]))
-    keep_forced_subs    = settings.get("keep_forced_subtitles",   True)
     keep_default_audio  = settings.get("keep_default_audio",      True)
     prefer_mp4          = settings.get("prefer_mp4_container",    True)
     convert_dv          = settings.get("convert_dolby_vision_to_mp4", False)
@@ -756,31 +786,19 @@ def analyze_file(
                 or track["language"] or "und")
 
     def _sub_is_kept(track: dict) -> bool:
-        lang      = _effective_sub_lang(track)
-        is_forced = track.get("is_forced", False)
-        # A track still undefined is always kept, as an undefined audio track
-        # is. The keep list is about languages, and this track has not
-        # claimed one: dropping it for not matching removed the subtitle a
-        # file most often has, and under Always Ask removed it before it
-        # could be asked about (Keep Undefined Subtitles was off by
-        # default, and was the only way to keep it).
-        #
-        # Checked against the EFFECTIVE language, so it only applies to a
-        # track still undefined after resolution. Under always_fix an
-        # untagged track has already become a real language and is judged
-        # on that, which is the point of resolving first; so is an answered
-        # one, by its answer.
+        # Judged by the EFFECTIVE language, so "und is always kept" applies
+        # only to a track still undefined after resolution. Under always_fix
+        # an untagged track has already become a real language and is
+        # judged on that, which is the point of resolving first; so is an
+        # answered one, by its answer.
         own = (track["stream_index"] not in und_sub_language
                and track["stream_index"] not in subtitle_language_overrides)
-        return (
-            lang in keep_sub_langs
-            # Its region; by its language when the job gives it one of its
-            # own (an answer, or the Fix pass), which replaces the region.
-            or _regional_match(track if own else {**track, "language_ietf": None},
-                               keep_sub_regions, lang)
-            or (keep_forced_subs and is_forced)
-            or lang == "und"
-        )
+        # Its region counts only while the track has its own language: an
+        # answer or the Fix pass gives it one the job writes, which
+        # replaces the region, and it matches by that.
+        return subtitle_language_kept(
+            settings, _effective_sub_lang(track), track.get("is_forced", False),
+            track.get("language_ietf") if own else None)
 
     # ── Answers that cannot be carried out ───────────────────────────────────
     # An "extract" answer on a track the extraction branch cannot take is

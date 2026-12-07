@@ -1014,6 +1014,11 @@ def test_answering_an_extracted_subtitle_after_its_job_renames_the_sidecar(
     What the position is for. Left at 2, Set language found the PGS there,
     took the question for an embedded one and stored the answer against the
     PGS, so the follow-up job retagged it.
+
+    French is kept: a sidecar answered in a language Keep Subtitle Languages
+    does not keep is removed rather than renamed
+    (test_answered_sidecar_removal.py), and the rename is how this test sees
+    where the answer went.
     """
     import app.api.routes._language_review as lr
     from app.api.routes._language_review import ApplyRequest
@@ -1022,7 +1027,9 @@ def test_answering_an_extracted_subtitle_after_its_job_renames_the_sidecar(
     src, sidecar, media_id, job_id, ids, after = _extracted_job(Session, media_dir)
     _stub_probe(monkeypatch, worker, container="mkv", tracks=after)
     worker._finish_job(job_id, True, str(src), 10, None)
-    monkeypatch.setattr(lr, "get_app_settings", lambda _db: {"dry_run_mode": False})
+    monkeypatch.setattr(lr, "get_app_settings",
+                        lambda _db: {"dry_run_mode": False,
+                                     "keep_subtitle_languages": ["eng", "fre"]})
     monkeypatch.setattr(lr, "_process_file", lambda *a, **k: None)
 
     with Session() as db:

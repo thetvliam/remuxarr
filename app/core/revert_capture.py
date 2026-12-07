@@ -637,6 +637,38 @@ def repoint_created_file(db, file_id: int, old_path: str, new_path: str) -> None
         )
 
 
+def created_file_changed(db, file_id: int, path: str) -> bool:
+    """
+    Whether a revert point that recorded this file as one its job created
+    records a different size or modification time from the file's now:
+    someone has edited or replaced it since the job wrote it.
+
+    A revert leaves such a file alone (revert_restore._remove_created_files),
+    as it is no longer only what Remuxarr made. Subtitle Language Review
+    applies the same test before it removes an extracted subtitle answered
+    in a language that is not kept. False when no point records the file,
+    which is every file when revert is off: nothing then says what the job
+    wrote, and the answer, given beside the file's name, decides.
+    """
+    from app.database.models import RevertPoint
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return False
+    for point in db.query(RevertPoint).filter(RevertPoint.file_id == file_id).all():
+        try:
+            manifest = json.loads(point.manifest)
+        except (TypeError, ValueError):
+            continue
+        for entry in manifest.get("created_files") or []:
+            if entry.get("path") != path:
+                continue
+            if ((entry.get("size") is not None and entry["size"] != stat.st_size)
+                    or (entry.get("mtime") is not None and entry["mtime"] != stat.st_mtime)):
+                return True
+    return False
+
+
 async def capture(
     *,
     input_path: str,
