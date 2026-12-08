@@ -24,6 +24,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import zipfile
 from app.core.timeutil import utcnow, utcnow_iso_z
 
@@ -36,6 +37,17 @@ from app.database.session import pending_import_path
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/backup", tags=["backup"])
+
+# Held by an import from the moment it pauses the worker until its backup is
+# waiting under the pending name. Every import stages through the one
+# staging name beside the database, so two at once would write the same file
+# and the second rename would find it gone. When the import ran on the event
+# loop nothing could interleave there, as nothing in that stretch awaited;
+# in a thread it can. Measured without the lock: of two imports of one
+# backup sent together, the second failed every time with FileNotFoundError
+# on the staging name. A second import still waits its turn and then
+# replaces the first, as it did before.
+_IMPORT_LOCK = threading.Lock()
 
 
 def _wal_safe_backup(source_path: str, dest_path: str) -> None:
@@ -136,7 +148,7 @@ def export_backup(include_secrets: bool = True):
 
 
 @router.post("/import")
-async def import_backup(file: UploadFile = File(...)):
+def import_backup(file: UploadFile = File(...)):
     """
     Replace the live database with one from a previously exported backup.
 
@@ -158,11 +170,21 @@ async def import_backup(file: UploadFile = File(...)):
     restart. The response tells the caller a restart is required; the
     frontend is responsible for making that unmistakable rather than
     silent.
+
+    A plain def, so FastAPI runs it in a thread, as it does the export.
+    It used to be async (for await file.read()) and did all of its file
+    work on the event loop: extracting the zip, the WAL-safe backup of
+    the live database and the copy to the staging name, with nothing in
+    between to give way. Measured with the real app under uvicorn in a
+    two-CPU sandbox, a 168 MB database stalled every request, the
+    WebSocket and a running job's progress for 0.64 to 0.77 s, about as
+    long again in extraction as in the backup. A thread reads the upload
+    from file.file instead, and _IMPORT_LOCK keeps imports in turn.
     """
     with tempfile.TemporaryDirectory() as tmp:
         upload_path = os.path.join(tmp, "upload.zip")
         with open(upload_path, "wb") as f:
-            f.write(await file.read())
+            shutil.copyfileobj(file.file, f)
 
         try:
             with zipfile.ZipFile(upload_path) as zf:
@@ -206,43 +228,45 @@ async def import_backup(file: UploadFile = File(...)):
                 "SQLite database.",
             )
 
-        # From here on we're actually touching the live system — pause
-        # first, before any file operation.
-        pause_worker()
+        # Under the lock from the pause to the rename; _IMPORT_LOCK says why.
+        with _IMPORT_LOCK:
+            # From here on we're actually touching the live system — pause
+            # first, before any file operation.
+            pause_worker()
 
-        live_path = app_settings.DATABASE_PATH
-        pre_import_backup = os.path.join(
-            os.path.dirname(live_path),
-            f"remuxarr.db.before-import-{utcnow().strftime('%Y%m%d-%H%M%S')}",
-        )
-        try:
-            _wal_safe_backup(live_path, pre_import_backup)
-        except Exception:
-            logger.exception("Failed to back up the current database before import")
-            raise HTTPException(
-                500,
-                "Could not back up the current database before importing — "
-                "aborted without touching anything, to be safe.",
+            live_path = app_settings.DATABASE_PATH
+            pre_import_backup = os.path.join(
+                os.path.dirname(live_path),
+                f"remuxarr.db.before-import-{utcnow().strftime('%Y%m%d-%H%M%S')}",
             )
+            try:
+                _wal_safe_backup(live_path, pre_import_backup)
+            except Exception:
+                logger.exception("Failed to back up the current database before import")
+                raise HTTPException(
+                    500,
+                    "Could not back up the current database before importing — "
+                    "aborted without touching anything, to be safe.",
+                )
 
-        # Staged, not swapped. Replacing the live file here, with the pool
-        # holding connections to it, split every write until the restart
-        # between the old file and the new one, and those in the old one were
-        # gone after it. The file waits beside the database and is put in
-        # place at the next start, before anything connects, which is also
-        # where the old -wal and -shm are removed (session.apply_pending_
-        # import). Written fully under another name first, then renamed, so
-        # a crash never leaves half a backup waiting. A second import before
-        # the restart replaces the first.
-        staging_path = live_path + ".importing"
-        shutil.copy2(new_db_path, staging_path)
-        os.replace(staging_path, pending_import_path(live_path))
+            # Staged, not swapped. Replacing the live file here, with the pool
+            # holding connections to it, split every write until the restart
+            # between the old file and the new one, and those in the old one were
+            # gone after it. The file waits beside the database and is put in
+            # place at the next start, before anything connects, which is also
+            # where the old -wal and -shm are removed (session.apply_pending_
+            # import). Written fully under another name first, then renamed, so
+            # a crash never leaves half a backup waiting. A second import before
+            # the restart replaces the first.
+            staging_path = live_path + ".importing"
+            shutil.copy2(new_db_path, staging_path)
+            os.replace(staging_path, pending_import_path(live_path))
 
-        logger.warning(
-            "Database import staged; it replaces the database at the next "
-            "container restart. Current database backed up to %s.",
-            pre_import_backup,
-        )
+            logger.warning(
+                "Database import staged; it replaces the database at the next "
+                "container restart. Current database backed up to %s.",
+                pre_import_backup,
+            )
 
     return {
         "success": True,
