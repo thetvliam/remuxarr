@@ -1514,6 +1514,48 @@ def test_an_extract_answer_on_a_text_codec_extraction_cannot_take_is_ignored(set
     assert sub_action.action_type == "copy_track"
 
 
+def test_a_review_entry_carries_its_own_tracks_bcp47_language(settings):
+    """
+    The Review page shows a flagged subtitle's region beside its language
+    (queue._shown_region), so each entry records the BCP 47 language its
+    own track has. One release's Latin American and Spanish subtitles were
+    otherwise two identical entries.
+
+    Two tracks, one from each gate, with different tags. Verified by
+    mutation, 2 applied, 2 killed: an entry not recording it, and every
+    entry recording the first track's. Both survived the eleven test files
+    that reach this line before this test existed.
+    """
+    settings.update(keep_subtitle_languages=["eng", "spa"],
+                    extract_text_subtitles_to_srt=True,
+                    image_subtitle_handling="always_ask",
+                    font_attachment_handling="always_ask")
+    tracks = [
+        make_track(stream_index=0, track_type="video", codec="h264"),
+        make_track(stream_index=1, track_type="audio", codec="aac",
+                   language="eng", is_default=True),
+        {**make_track(stream_index=2, track_type="subtitle",
+                      codec="hdmv_pgs_subtitle", language="spa"),
+         "language_ietf": "es-419"},
+        {**make_track(stream_index=3, track_type="subtitle", codec="ass",
+                      language="spa"),
+         "language_ietf": "es-ES"},
+    ]
+
+    decision = analyze_file(
+        make_file_info(path="/media/tv/Show/Season 1/ep01.mkv",
+                       container="mkv", font_attachments=2),
+        tracks, settings,
+    )
+
+    assert decision.is_manual_review is True
+    assert [(f["stream_index"], f["reason"], f["language_ietf"])
+            for f in decision.flagged_subtitles] == [
+        (2, "image", "es-419"),
+        (3, "styled", "es-ES"),
+    ]
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Title-derived forced/SDH flags — legacy DB rows (F-B4 regression)
 # ═══════════════════════════════════════════════════════════════════════════

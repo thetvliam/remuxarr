@@ -1011,6 +1011,10 @@ def analyze_file(
                     "is_forced":    t.get("is_forced", False),
                     "title":        t.get("title"),
                     "reason":       reason,
+                    # Its own BCP 47 language, which belongs with its own
+                    # language above: the Review page shows its region or
+                    # script (queue._shown_region).
+                    "language_ietf": t.get("language_ietf"),
                 }
                 for t, reason in review_tracks
             ],

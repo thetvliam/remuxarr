@@ -51,8 +51,18 @@ const choicesForTrack = track =>
 
 const trackName = (track, index) => track.title || `Track ${index + 1}`;
 
+/* The region or script beside the language, as "spa (es-419)": one
+ * release's Latin American and Spanish subtitles were otherwise the same
+ * line. The server sends it only when it says more than the language, and
+ * puts files whose regions differ on separate cards, so it is true of every
+ * file on this one. */
+const languageOf = track => {
+    const language = track.language || "und";
+    return track.region ? `${language} (${track.region})` : language;
+};
+
 const describe = track => [
-    track.language || "und",
+    languageOf(track),
     track.codec,
     REASON_LABEL[track.reason] || track.reason,
 ].filter(Boolean).join(" · ");

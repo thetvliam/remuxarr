@@ -359,6 +359,41 @@ def test_encoding_review_tracks_name_their_reason(db, monkeypatch):
     assert [f["reason"] for f in flagged] == ["encoding"]
 
 
+def test_encoding_review_tracks_carry_their_bcp47_language(db, monkeypatch):
+    """
+    Each flagged track carries the BCP 47 language its own track has, as
+    the subtitle gates' tracks do, so the Review page can show its region
+    (queue._shown_region). Two tracks with different tags, so an entry that
+    took another track's could not pass. Leaving it off survived the four
+    test files that reach this line before this test existed.
+    """
+    import app.core.worker as worker
+    from app.database.models import QueueItem
+    from sqlalchemy.orm import sessionmaker
+
+    media = _media(db)
+    qi = QueueItem(file_id=media.id, status="processing", is_dry_run=False)
+    db.add(qi)
+    db.commit()
+    job_id = qi.id
+
+    monkeypatch.setattr(worker, "SessionLocal", sessionmaker(bind=db.get_bind()))
+
+    worker._flag_subtitle_encoding_review(
+        job_id,
+        [(2, "invalid byte sequence"), (3, "invalid byte sequence")],
+        [{"track_type": "subtitle", "stream_index": 2, "language": "spa",
+          "codec": "subrip", "is_forced": False, "language_ietf": "es-419"},
+         {"track_type": "subtitle", "stream_index": 3, "language": "spa",
+          "codec": "subrip", "is_forced": False, "language_ietf": "es-ES"}],
+    )
+
+    db.expire_all()
+    flagged = json.loads(db.get(QueueItem, job_id).review_subtitles)
+    assert [(f["stream_index"], f["language_ietf"]) for f in flagged] == [
+        (2, "es-419"), (3, "es-ES")]
+
+
 #
 # NOTE: a test named test_approving_a_subtitle_review_does_not_acknowledge_the
 # _audio_gate previously lived here. It was a tautology — it re-implemented

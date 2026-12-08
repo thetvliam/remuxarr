@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
+from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
@@ -350,15 +351,38 @@ def _review_heading(path: str, scan_paths: list[str]) -> str:
     return " / ".join(parts)
 
 
+def _shown_region(entry: dict) -> str | None:
+    """
+    The region or script a review card shows beside a flagged subtitle's
+    language (es-419, zh-Hant), read from the BCP 47 language its file
+    records for it; None when that says nothing more than the language.
+
+    Only a tag langcodes.regional() calls regional. mkvmerge writes a bare
+    one ("en", "es") on the tracks of a file it writes, which would only
+    repeat the language beside it, and a file FFmpeg wrote, an MP4, or a
+    review raised before its entries recorded the tag has none ("", None,
+    or no key at all).
+    """
+    tag = entry.get("language_ietf") or ""
+    return tag if regional(tag) else None
+
+
 def _flagged_signature(flagged: list[dict], font_attachments: int | None):
     """
     What makes two files the same question.
 
     The flagged tracks in stream order as (codec, language, forced, reason),
-    plus the file's font count, which decides whether keeping a styled track
+    with the region the card shows where it shows one (_shown_region), plus
+    the file's font count, which decides whether keeping a styled track
     costs the styling. Episodes 1-10 carrying jpn ass + eng ass and 11-12
     also carrying a PGS commentary are two questions, and one card cannot
     offer a toggle for a track half its files do not have.
+
+    The region for the reason the language is here, and because the card
+    shows it. Two episodes carrying an es-419 and an es-ES subtitle in
+    opposite order were one card, so a Keep on its first track kept Latin
+    American Spanish in one file and Spain's in the other, and a label on
+    that track would have been wrong for half the files.
 
     Not the track descriptor answers are stored against (scanner.py). That
     one leaves language out, because language gets corrected, and includes
@@ -370,6 +394,10 @@ def _flagged_signature(flagged: list[dict], font_attachments: int | None):
     return (
         tuple((t.get("codec"), t.get("language"), bool(t.get("is_forced")),
                t.get("reason"))
+              # Added only where there is one, so a card without a region
+              # keeps the key it had before regions counted: the page keeps
+              # a card's staged answers under its key (_card_key).
+              + ((region,) if (region := _shown_region(t)) else ())
               for t in flagged),
         font_attachments or 0,
     )
@@ -458,13 +486,15 @@ def list_review_groups(limit:  int = Query(default=25, ge=1, le=200),
                 "font_attachments": fonts or 0,
                 # The slots the card puts one set of choices on. Titles are
                 # this file's: they are not part of the signature, so files
-                # in one group can name the same track differently.
+                # in one group can name the same track differently. The
+                # region is every file's, as the signature holds it.
                 "tracks": [
                     {"codec":     t.get("codec"),
                      "language":  t.get("language"),
                      "is_forced": bool(t.get("is_forced")),
                      "reason":    t.get("reason"),
-                     "title":     t.get("title")}
+                     "title":     t.get("title"),
+                     "region":    _shown_region(t)}
                     for t in flagged
                 ],
                 "files": [],

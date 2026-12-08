@@ -1030,6 +1030,9 @@ def _flag_subtitle_encoding_review(
             "is_forced":    bool(t.get("is_forced", False)),
             "title":        t.get("title"),
             "reason":       "encoding",
+            # Its own BCP 47 language, as the gates' entries carry it: the
+            # Review page shows its region or script (queue._shown_region).
+            "language_ietf": t.get("language_ietf"),
         }
         for t in tracks
         if t.get("track_type") == "subtitle"
