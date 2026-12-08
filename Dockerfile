@@ -98,7 +98,9 @@ COPY --from=ffmpeg-downloader /usr/local/bin/ffmpeg  /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-downloader /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
 # MKVToolNix (mkvmerge, mkvpropedit, mkvextract), pinned to one exact
-# package, checked by its SHA-256, as FFmpeg is. Nothing runs it yet.
+# package, checked by its SHA-256, as FFmpeg is. What the app runs each of
+# them for, and what it does without them, is in app/config.py beside
+# their paths.
 #
 # Why not Debian's own package: trixie ships 92.0 and moves it with point
 # releases, and CI runs on Ubuntu, whose archive has another version again
