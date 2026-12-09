@@ -31,6 +31,14 @@
  *
  *   • the region never shown beside the language
  *   • the region shown in place of the language
+ *
+ * And one for "forced", which survived the whole suite before the test
+ * saying which of two tracks is forced existed, and is killed there:
+ *
+ *   • forced never shown
+ *
+ * "forced" shown on every track was already killed by the region tests,
+ * whose lines have no "forced" in them, so it is not counted here.
  */
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -131,6 +139,14 @@ describe("how a track is described", () => {
     show({}, [{ ...SPANISH, region: null }]);
 
     expect(screen.getByText("spa · ass · styled")).toBeInTheDocument();
+  });
+
+  it("says which of two otherwise identical tracks is forced", () => {
+    show({}, [{ ...SPANISH, region: "es-419", is_forced: true },
+              { ...SPANISH, region: "es-419" }]);
+
+    expect(screen.getByText("spa (es-419) · forced · ass · styled")).toBeInTheDocument();
+    expect(screen.getByText("spa (es-419) · ass · styled")).toBeInTheDocument();
   });
 });
 

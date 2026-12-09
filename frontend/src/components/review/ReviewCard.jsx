@@ -61,8 +61,12 @@ const languageOf = track => {
     return track.region ? `${language} (${track.region})` : language;
 };
 
+/* "forced" after the language: a release's forced and full subtitles in one
+ * language were otherwise the same line. The server puts files that differ
+ * in it on separate cards, so it is true of every file on this one. */
 const describe = track => [
     languageOf(track),
+    track.is_forced ? "forced" : null,
     track.codec,
     REASON_LABEL[track.reason] || track.reason,
 ].filter(Boolean).join(" · ");
