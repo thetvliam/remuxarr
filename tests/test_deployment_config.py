@@ -162,6 +162,26 @@ def test_unraid_config_and_recycle_defaults_are_siblings():
         )
 
 
+def test_the_image_starts_through_the_entrypoint():
+    """
+    PUID, PGID and UMASK are read by app/entrypoint.py, which runs CMD in
+    its place. Without the ENTRYPOINT line they would be accepted by
+    Docker and Unraid and do nothing at all, and the container would go on
+    running as root with nothing in its log to say so. Exec form, so the
+    entrypoint, and through it uvicorn, is PID 1 rather than a child of a
+    shell that does not pass on SIGTERM. CMD stays the uvicorn command the
+    entrypoint is handed.
+    """
+    runtime = _read("Dockerfile").split("\nFROM python:", 1)[1]
+    lines = runtime.splitlines()
+    assert [l for l in lines if l.startswith("ENTRYPOINT")] == [
+        'ENTRYPOINT ["python", "-m", "app.entrypoint"]'
+    ], "the runtime stage does not start through app.entrypoint"
+    assert (ROOT / "app" / "entrypoint.py").is_file()
+    cmd = [l for l in lines if l.startswith("CMD")]
+    assert len(cmd) == 1 and cmd[0].startswith('CMD ["uvicorn", "app.main:app"')
+
+
 def test_the_build_stamps_its_identity_into_the_image():
     """
     /api/health reported a hardcoded "0.1.0" for the life of the project.

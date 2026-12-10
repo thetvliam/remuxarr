@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3435 tests across 156 test files, plus 845 frontend tests under
+3481 tests across 157 test files, plus 845 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -245,6 +245,15 @@ Forge add and undo (issue #65): everything a run wrote belonged to root, with
 the mode its umask left. Giving a file to another owner needs root, so CI,
 which runs the tests as an ordinary user, checks the mode on real files and
 the owner through a recorded `os.chown`.
+`test_entrypoint.py` covers the image's entrypoint, which runs the container as
+PUID:PGID with UMASK: the database, the recycle bin and the temp directory
+given to that user by name and nothing else, then the drop, in the order that
+leaves no root group behind; neither set leaving root and every file as they
+were; one without the other, or a value that is not a number, stopping the
+container. Its unit tests record every call that changes the process, so a run
+as root cannot drop the test process itself; one child process runs it for
+real everywhere, and one, only as root, drops to 99:100 and gives real files
+away.
 `test_kept_file_tags.py` covers the check before a job's or a Forge run's
 output replaces the file: one that would lose any of the file's own tags is
 refused with the file untouched, and a scan does not queue it again while its

@@ -60,6 +60,10 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Added
+
+- PUID, PGID and UMASK. Set PUID and PGID to run Remuxarr as that user and group, such as 99 and 100 for Unraid's nobody and users, and UMASK to set the permissions of the new files it creates outside your library, such as the recycle bin's. At every start, before it stops being root, Remuxarr gives that user its database, its recycle bin and its temp folder, so an install that has always run as root carries on working; nothing in your library is changed by this. Leave both unset and nothing changes: Remuxarr runs as root, as before. Setting only one of the two stops the container, with a message in its log saying which is missing. Running as another user has one cost: a processed file whose owner is someone other than that user belongs to that user afterwards, with a line in the log saying so, because only root can give a file to another owner. If you run the container with `--user`, change to PUID and PGID: `--user` still works, but only if the database, recycle bin and temp folder already belong to that user.
+
 ## Changed
 
 - Web pages on other sites can no longer use Remuxarr through your browser. Before, any page opened by someone on your network could read Remuxarr's settings, including your Sonarr and Radarr API keys and Plex token, and change them, and could pause the worker, clear the database, start a revert, abort a job, upload a backup to be imported or send a made-up Sonarr or Radarr event. Remuxarr now refuses those, and says so in its log. Remuxarr's own pages are unaffected, and so are Sonarr, Radarr and anything that calls Remuxarr from a server or a script. A page on another address that called Remuxarr from your browser, such as a dashboard widget that does so, will stop working.

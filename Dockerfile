@@ -213,6 +213,14 @@ ENV REMUXARR_DATABASE_PATH=/config/remuxarr.db \
     REMUXARR_VERSION=$VERSION \
     REMUXARR_COMMIT=$COMMIT
 
+# Runs CMD, as the user and group PUID and PGID name when they are set,
+# after giving that user Remuxarr's database, recycle bin and temp
+# directory; as root, as before, when neither is set. app/entrypoint.py
+# says why it does each of these and what it leaves alone. Exec form, and
+# the entrypoint execs CMD in its place, so uvicorn is still PID 1. Python
+# rather than setpriv or gosu, so nothing is installed for it.
+ENTRYPOINT ["python", "-m", "app.entrypoint"]
+
 CMD ["uvicorn", "app.main:app", \
      "--host", "0.0.0.0", \
      "--port", "9191", \
