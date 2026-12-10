@@ -98,6 +98,11 @@ sidecar, by test_the_manifest_records_where_every_stream_ended_up and two
 others, whose stored stream moves to the sidecar's second place; and
 build_sidecar_command's refusal of attachments alone removed, by
 test_revert_manifest's test_attachment_only_loss_is_refused.
+
+Two more came with a refusal naming the setting that made it one: the name
+left off, and a name that is not the setting's label. Both survived the
+full 3434-test suite before the test existed, and both are killed by
+test_a_refusal_names_the_setting_that_made_it_one alone.
 """
 import asyncio
 import gc
@@ -510,6 +515,34 @@ def test_a_failed_sidecar_write_blocks_when_required(recycle, monkeypatch):
 
     assert captured is None
     assert error is not None
+
+
+def test_a_refusal_names_the_setting_that_made_it_one(recycle, monkeypatch):
+    """
+    A job failed this way failed only because the setting is on, and the
+    error is all its reader sees: it ends by naming the setting, after the
+    reason, so the lists that cut an error short still show the reason.
+
+    The name is plain text, not mark()ed: this string is a job's error,
+    logged, emailed and shown in places that do not draw setting chips. So
+    the label check in test_setting_refs cannot see it, and this test takes
+    the label from the settings schema instead, where a rename would leave
+    the message naming a setting that no longer exists.
+    """
+    from app.api.routes.settings import _SCHEMA_BY_KEY
+
+    _patch_probes(monkeypatch, _ORIGINAL, _PRODUCED)
+    _patch_ffmpeg(monkeypatch, fails=True)
+
+    captured, error = _capture(
+        app_cfg={"revert_enabled": True, "revert_require_point": True},
+    )
+
+    label = _SCHEMA_BY_KEY["revert_require_point"]["label"]
+    assert captured is None
+    assert error.startswith(
+        "No revert point could be recorded: FFmpeg failed writing the sidecar")
+    assert error.endswith(f" ({label} is on)")
 
 
 def test_a_failed_sidecar_write_is_survivable_by_default(recycle, enabled,

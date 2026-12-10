@@ -977,7 +977,8 @@ async def capture(
                 "%s: refusing to process %s without a revert point — %s",
                 label, input_path, exc,
             )
-            return None, f"No revert point could be recorded: {exc}"
+            return None, (f"No revert point could be recorded: {exc} "
+                          f"(Fail Jobs That Cannot Be Reverted is on)")
 
         logger.warning(
             "%s: proceeding without a revert point for %s — %s",
