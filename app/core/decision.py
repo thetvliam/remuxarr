@@ -889,7 +889,8 @@ def analyze_file(
                     f"Contains {n} image-based subtitle track{'s' if n > 1 else ''} "
                     f"({details}) that cannot be converted to external SRT — "
                     f"manual review required to decide whether to keep or remove "
-                    f"{'them' if n > 1 else 'it'}."
+                    f"{'them' if n > 1 else 'it'}. "
+                    + mark("Image-Based Subtitle Handling") + " is set to Always ask."
                 )
                 review_messages.append(msg)
                 review_tracks.extend((t, "image") for t in non_convertible)
@@ -971,7 +972,8 @@ def analyze_file(
                     f"fonts are lost if the file then converts to MP4 — "
                     f"manual review required to decide whether to keep {them} "
                     f"embedded, which keeps the file as MKV, or extract {them} "
-                    f"anyway."
+                    f"anyway. "
+                    + mark("Embedded Font Handling") + " is set to Always ask."
                 )
                 review_messages.append(msg)
                 review_tracks.extend((t, "styled") for t in styled)
