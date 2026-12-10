@@ -41,8 +41,23 @@ back to its default, and a bare RECYCLE_DIR starts being honoured
 instead), env_file by the dotenv test. The dotenv test also fails under
 the env_prefix mutant, but with a pydantic extra_forbidden error rather
 than its own assertion — it is the prefix tests that pin that one.
+
+PUID, PGID and UMASK (issue #65), verified by mutation, 4 applied, 4
+killed, each surviving the suite as it stood first:
+
+  • the template's PUID defaulting to 1000 → killed by test_the_unraid_
+                                             template_offers_puid_pgid_
+                                             and_umask
+  • the guide's table giving PUID as 1000  → killed by the same
+  • the template's PUID marked required    → killed by the same
+  • PUID missing from .env.example         → killed by test_env_example_
+                                             documents_puid_pgid_and_umask
+
+test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
+removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -294,6 +309,49 @@ def test_unraid_template_still_parses():
 
 def test_env_example_documents_the_recycle_dir():
     assert "REMUXARR_RECYCLE_DIR" in _read(".env.example")
+
+
+def test_the_unraid_template_offers_puid_pgid_and_umask():
+    """
+    Unraid's nobody:users (99:100) with UMASK 000, the values Unraid's
+    Sonarr template gives the same variables, and the values the guide's
+    table tells someone setting the container up by hand. Not required: a
+    required field cannot be cleared, and clearing both PUID and PGID is
+    how a container goes back to running as root. Each value is one the
+    entrypoint accepts, so the template cannot ship a container that stops
+    at its first start.
+    """
+    from app import entrypoint
+
+    root = ET.fromstring(_read("templates/remuxarr.xml"))
+    guide = _read("UNRAID_DEPLOYMENT.md")
+    for target, default in (("PUID", "99"), ("PGID", "100"), ("UMASK", "000")):
+        entry = next((c for c in root.findall("Config")
+                      if c.get("Target") == target), None)
+        assert entry is not None, f"the Unraid template has no {target} variable"
+        assert entry.get("Type") == "Variable"
+        assert entry.get("Default") == default, (
+            f"the template's {target} defaults to {entry.get('Default')!r}, "
+            f"not {default!r}")
+        assert (entry.text or "").strip() == default, (
+            f"the template's {target} is filled in with {entry.text!r}, "
+            f"not its default {default!r}")
+        assert entry.get("Required") == "false", (
+            f"{target} is required, so it cannot be cleared to run as root")
+        assert re.search(rf"\|\s*`{target}`\s*\|\s*`{re.escape(default)}`\s*\|",
+                         guide), (
+            f"UNRAID_DEPLOYMENT.md's table does not give {target} as "
+            f"{default}, as the template does")
+    assert entrypoint.read_ids({"PUID": "99", "PGID": "100"}) == (99, 100)
+    assert entrypoint.read_umask({"UMASK": "000"}) == 0
+
+
+def test_env_example_documents_puid_pgid_and_umask():
+    """Commented out, as unset is the default: root, as before."""
+    text = _read(".env.example")
+    for name in ("PUID", "PGID", "UMASK"):
+        assert re.search(rf"^# {name}=\d+$", text, re.M), (
+            f".env.example does not show {name}")
 
 
 # ── The other half of that promise ───────────────────────────────────────────

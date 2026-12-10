@@ -130,7 +130,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Leaves your own recordings alone** - a video from a phone or a camera is skipped whatever the settings, with the reason in History: Remuxarr is for downloaded films and series, and processing a recording would cost it what a download does not have, such as an iPhone video's metadata tracks or a phone's device tag. An MP4, M4V or MOV file counts as one when it has a data track of the kind cameras write, a GPS location, a device tag or a camera's file brand, which every QuickTime `.mov` has. A recording with none of these, such as one an editor or a messaging app has rewritten, looks like any download and is processed like one.
 - **Keeps what only Matroska holds** - a job that keeps a file Matroska writes it with FFmpeg, which drops a language's region (es-419 and es-ES both become plain Spanish), chapter editions after the first, nested chapters, a chapter's names in other languages and tags above or below the film's own level. When a file holds any of these and the job keeps them, it writes the file with MKVToolNix's mkvmerge instead, which keeps them, and puts back the date the file says it was made. A file mkvmerge would change in other ways, such as an old two-letter language code or a subtitle that is not UTF-8, stays with FFmpeg, and anything unexpected in mkvmerge's output sends the job back to FFmpeg.
 - **Never drops a file's own tags or its Dolby Vision unless told to** - before a processed file replaces the original, its tags are compared with the original's, and so is what marks its video as Dolby Vision: if any would be lost, the original is kept and History names what would have gone. AC3 Forge is checked the same way. Tags FFmpeg cannot write into an MP4, such as an IMDB ID in a Matroska, are found before any job runs, and **Tags an MP4 Can't Hold** decides what happens to a file Prefer MP4 Container would convert: left as it is (the default), converted without them, or kept in its container with its unwanted tracks still removed. A file already MP4 that would lose tags when rewritten, such as the content rating and cast an iTunes-tagged MP4 carries, is always left as it is, as is one that would lose the date it says it was made.
-- **Keeps who owns a file** - what a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from, and a subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it. Giving a file to its owner needs root, which the image runs as. Run as another user (`--user`), Remuxarr still keeps the permissions, but the file belongs to that user and the log says so.
+- **Keeps who owns a file** - what a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from, and a subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it. Giving a file to its owner needs root, which the image runs as unless `PUID` and `PGID` are set. Run as another user, through them or `--user`, Remuxarr still keeps the permissions, but a file that belonged to someone else then belongs to that user and the log says so.
 - **Leaves extras alone** - trailers, featurettes and other extras named the way Plex or Jellyfin expect, and Plex's optimised versions, are skipped by default, and your own exclude patterns keep Remuxarr away from any other folder or file. Always Include brings back any file either of them catches that you do want processed.
 - **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does.
 - **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on; see Settings → Integrations → Plex Analyze Backlog for why.
@@ -194,6 +194,12 @@ services:
 
     environment:
       - TZ=America/New_York   # see "Setting your time zone" below
+      # Optional: run as this user and group instead of root, and the
+      # umask for the files Remuxarr creates outside your library. Set
+      # both PUID and PGID or neither. See "Running as another user" below.
+      # - PUID=1000
+      # - PGID=1000
+      # - UMASK=022
 
     # Optional: stage FFmpeg's temp output in RAM instead of on the array.
     # Remuxarr checks free space first and falls back to the output file's
@@ -251,6 +257,31 @@ A few things that trip people up:
 To find your own, run `timedatectl list-timezones` on a Linux host (or check Unraid's **Settings → Date & Time**, which already displays it). After starting the container, `docker exec remuxarr date` confirms the setting took effect - and that is the check worth doing, since nothing in the web UI will look wrong if you get it incorrect.
 
 On Unraid, set this in the container's **TZ** variable rather than here; Unraid's own Date & Time page governs the host, not the container, so the two are separate settings. See [`UNRAID_DEPLOYMENT.md`](UNRAID_DEPLOYMENT.md).
+
+### Running as another user (PUID, PGID, UMASK)
+
+Remuxarr runs as root unless `PUID` and `PGID` are set. With them set, it starts as root only long enough to give that user the files it keeps for itself, then runs as that user and group from then on. At every start it gives that user:
+
+- the folder mapped to `/config`, and the database files in it (`remuxarr.db` and the files named after it);
+- the folder mapped to `/recycle`, if there is one, and the revert data in it;
+- the temp folder, `/tmp/remuxarr`.
+
+Only those, by name: nothing else in those folders, nothing in your library, and nothing a symlink points to. The container's log says so on each start, in a line beginning `Remuxarr entrypoint: running as`. Set both or neither: with only one set, or a value that is not a number, the container stops and its log says why.
+
+`UMASK` sets the permissions of the new files Remuxarr creates outside your library, such as the recycle bin's revert data and its temp files. It does not change the database, which SQLite creates writable only by its owner whatever the umask, or files in your library, which keep the permissions of the file they came from either way. Unset, the umask is left as the container starts with it.
+
+**Which IDs to use.** Usually the user and group that own your media, so that the files Remuxarr writes belong to the same user as the ones Sonarr, Radarr and Plex write. `stat -c '%u:%g' /path/to/a/file/in/your/library` on the host shows them by number; `id <username>` shows a user's. On Unraid they are `99` and `100`; see [`UNRAID_DEPLOYMENT.md`](UNRAID_DEPLOYMENT.md).
+
+**If your Remuxarr already runs as root**, nothing has to change: without `PUID` and `PGID` it runs as root, exactly as before. To switch:
+
+1. Add `PUID` and `PGID` (and `UMASK` if you want one) under `environment:` in your `docker-compose.yml`, as in the example above, or as `-e PUID=1000 -e PGID=1000` to `docker run`.
+2. If you started the container with `--user` (`user:` in compose), remove it. A container started that way never runs as root, so it cannot give itself its files and ignores `PUID` and `PGID`; an install that ran as root before then fails to start, because its database still belongs to root.
+3. Recreate the container: `docker compose up -d`, or remove and re-run it with `docker run`. A restart alone keeps the old environment.
+4. Check the log (`docker logs remuxarr`) for the line beginning `Remuxarr entrypoint: running as`, then that the Revert page does not say the recycle bin is unavailable, if you use it, and that the next job runs.
+
+Your settings, queue, history and revert points stay as they were, and the change itself touches nothing in your library. What a job does afterwards differs in one way: Remuxarr gives each file it writes the owner, group and permissions of the file it came from, but changing a file's owner needs root. Running as another user, a processed file that already belonged to that user still does; one that belonged to anyone else now belongs to that user, and the log has a line saying it could not give the file its old owner.
+
+**To go back to root**, remove both `PUID` and `PGID` and recreate the container. Root can read and change everything the other user left behind, so nothing else is needed.
 
 > **SELinux hosts (Fedora, RHEL, some Synology setups):** append `:Z` to the `/config` mount and `:z` to each media mount - the media ones are shared with your Sonarr/Radarr/Plex containers, so they must use the lowercase shared label. Both are harmless no-ops on non-SELinux hosts like stock Unraid. See this repo's own `docker-compose.yml` for a fully annotated example.
 
