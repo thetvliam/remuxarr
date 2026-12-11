@@ -276,8 +276,15 @@ Only those, by name: nothing else in those folders, nothing in your library, and
 
 1. Add `PUID` and `PGID` (and `UMASK` if you want one) under `environment:` in your `docker-compose.yml`, as in the example above, or as `-e PUID=1000 -e PGID=1000` to `docker run`.
 2. If you started the container with `--user` (`user:` in compose), remove it. A container started that way never runs as root, so it cannot give itself its files and ignores `PUID` and `PGID`; an install that ran as root before then fails to start, because its database still belongs to root.
-3. Recreate the container: `docker compose up -d`, or remove and re-run it with `docker run`. A restart alone keeps the old environment.
-4. Check the log (`docker logs remuxarr`) for the line beginning `Remuxarr entrypoint: running as`, then that the Revert page does not say the recycle bin is unavailable, if you use it, and that the next job runs.
+3. Check that the user can write to every folder in your library. Remuxarr writes a processed file next to the original before swapping them, so a job on a file in a folder that user cannot write to fails, with the original left untouched and the message `Failed staging output to destination (originals untouched)`. On the host, with your IDs and your library's path:
+
+   ```bash
+   find /path/to/your/library -type d ! -uid 1000 ! \( -gid 1000 -perm -g+w \) ! -perm -o+w
+   ```
+
+   It lists the folders that do not belong to that user, are not writable by that group and are not writable by everyone. Give each one it lists to the user (`chown 1000:1000 "<folder>"`). Files that belong to root need nothing: in a folder the user can write to, a job on one works, as below. A library Remuxarr worked on before 23 November 2026 will have some, as versions before then left every file they wrote belonging to root.
+4. Recreate the container: `docker compose up -d`, or remove and re-run it with `docker run`. A restart alone keeps the old environment.
+5. Check the log (`docker logs remuxarr`) for the line beginning `Remuxarr entrypoint: running as`, then that the Revert page does not say the recycle bin is unavailable, if you use it, and that the next job runs.
 
 Your settings, queue, history and revert points stay as they were, and the change itself touches nothing in your library. What a job does afterwards differs in one way: Remuxarr gives each file it writes the owner, group and permissions of the file it came from, but changing a file's owner needs root. Running as another user, a processed file that already belonged to that user still does; one that belonged to anyone else now belongs to that user, and the log has a line saying it could not give the file its old owner.
 

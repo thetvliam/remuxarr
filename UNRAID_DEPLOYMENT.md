@@ -160,23 +160,46 @@ exactly as before, and keeps working through this update.
 To run it as `nobody:users` from now on:
 
 1. On the **Docker** tab, click Remuxarr's icon and choose **Edit**.
-2. Switch on **Advanced View** at the top right and look for `PUID`,
-   `PGID` and `UMASK`. An update may or may not have added them to a
-   container you set up earlier. If they are there, check that they read
-   `99`, `100` and `000`.
-3. If they are not there, add each one with **Add another Path, Port,
-   Variable, or Device**: **Config Type** `Variable`, **Key** `PUID`,
-   **Value** `99`; then `PGID` with `100`; then `UMASK` with `000`. The
-   name you give each one does not matter; the key does.
+2. Add the three variables yourself. Updating the image or the template
+   does not add them to a container you set up before they existed.
+   Switch on **Advanced View** at the top right first, so you can see
+   them once added.
+3. Add each one with **Add another Path, Port, Variable, or Device**:
+   **Config Type** `Variable`, **Key** `PUID`, **Value** `99`; then
+   `PGID` with `100`; then `UMASK` with `000`. The name you give each one
+   does not matter; the key does.
 4. If **Extra Parameters** contains `--user` (for instance
    `--user 99:100`, a way of running as another user before these
    variables existed), remove it. A container started with `--user`
    never runs as root, so it cannot give itself its files and ignores
    `PUID` and `PGID`: an install that ran as root before then fails to
    start, because its database still belongs to root.
-5. Click **Apply**. Unraid recreates the container with the same folders
+5. Check that `nobody:users` can write to every folder in your library.
+   Remuxarr writes a processed file next to the original before swapping
+   them, so a job on a file in a folder `nobody:users` cannot write to
+   fails, with the original left untouched and the message
+   `Failed staging output to destination (originals untouched)`. In the
+   Unraid terminal, with your media share in place of `/mnt/user/Media`:
+
+   ```bash
+   find /mnt/user/Media -type d ! -uid 99 ! \( -gid 100 -perm -g+w \) ! -perm -o+w
+   ```
+
+   It lists the folders that do not belong to `nobody`, are not
+   writable by the `users` group and are not writable by everyone. If it
+   lists any, give each one to `nobody:users`:
+
+   ```bash
+   chown 99:100 "/mnt/user/Media/the folder it listed"
+   ```
+
+   Files that belong to root need nothing: in a folder `nobody:users` can
+   write to, a job on one works (see below). A library Remuxarr worked
+   on before 23 November 2026 will have some, as versions before then
+   left every file they wrote belonging to root.
+6. Click **Apply**. Unraid recreates the container with the same folders
    and settings.
-6. Open the container's log (click the icon, **Logs**) and look for the
+7. Open the container's log (click the icon, **Logs**) and look for the
    line beginning `Remuxarr entrypoint: running as 99:100`. Then, in
    Remuxarr, check that the Revert page does not say the recycle bin is
    unavailable, if you use it, and that the next job runs.
