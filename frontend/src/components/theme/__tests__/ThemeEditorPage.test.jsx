@@ -88,7 +88,7 @@ render(
   </ThemeContext.Provider>,
 );
 
-/* Only PALETTE is open on mount — 117 controls in one column is unusable
+/* Only PALETTE is open on mount — over a hundred controls in one column is unusable
  * otherwise. Anything reaching another group has to expand it first, so this
  * clicks every collapsed header. Driven off aria-expanded rather than a list
  * of group names, which would be the same hardcoded-list mistake the
@@ -319,7 +319,7 @@ describe("ThemeEditorPage — coverage of every input", () => {
   ? Object.entries(value).flatMap(([k, v]) => leafPaths(v, [...path, k]))
   : [path.join(".")];
 
-  it("offers a control for all 117 editable inputs", async () => {
+  it("offers a control for all 116 editable inputs", async () => {
     const user = userEvent.setup();
     renderEditor("terminal");
     await openEveryGroup(user);
@@ -327,8 +327,8 @@ describe("ThemeEditorPage — coverage of every input", () => {
     const paths = leafPaths(themeToInputs(themes.terminal));
 
     // Counted, not estimated: 4 identity, 13 palette, 14 tint, 15 surface,
-    // 31 type, 5 radius, 14 space, 21 size.
-    expect(paths).toHaveLength(117);
+    // 31 type, 5 radius, 14 space, 20 size.
+    expect(paths).toHaveLength(116);
 
     const missing = paths.filter((p) => screen.queryByLabelText(p) === null);
     expect(missing).toEqual([]);
@@ -510,7 +510,7 @@ describe("ThemeEditorPage — export", () => {
     await openEveryGroup(user);
 
     /* Set each value in one change event rather than typing it. With every
-     * group open there are 117 controls on the page, and under jsdom a
+     * group open there are over a hundred controls on the page, and under jsdom a
      * user-event clear costs close to a second and each keystroke a few
      * hundred milliseconds, while the re-render they cause costs a few
      * tens. Typed, this test took about 3.5s of its 5s budget here and

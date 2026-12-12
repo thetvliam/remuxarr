@@ -87,12 +87,29 @@ deselected), and all three survived:
                 not happen                                      killed
                 "them" for a single track                       killed
 
+Six for each review naming its setting, each run against the full
+3431-test suite before its test existed, and all six survived. Two
+swapped labels were first written in a form the label check in
+test_setting_refs cannot read, which it then failed for that reason
+alone; they were re-run as plain swaps:
+
+  the name      the image review not naming its setting          killed
+                the font review not naming its setting           killed
+                the image setting's name not marked              killed
+                the font setting's name not marked               killed
+                the image review naming the font setting         killed
+                the font review naming the image setting         killed
+
+A name that is not a settings label at all was already killed by that
+label check, and is not counted here.
+
 Run from the project root:
     pytest tests/test_font_attachment_review.py -v
 """
 import pytest
 
 from app.core.decision import analyze_file
+from app.core.setting_refs import mark
 from tests.conftest import make_file_info, make_track
 
 
@@ -489,6 +506,50 @@ def test_one_review_for_both_explains_both(settings):
 
     assert "image-based subtitle track" in decision.reason
     assert "17 embedded fonts" in decision.reason
+
+
+# ── The review names the setting that asked ───────────────────────────────────
+#
+# Both gates ask only because their setting is on Always ask (the settings page
+# and a settings import refuse any other value than the three options), and
+# someone reading the message on the queue had to guess which setting that
+# was. The name goes through mark(), so the page shows it as a setting chip
+# like the other names in reasons. The exact string is pinned: a plain name
+# would show as text, and the other gate's name would send the reader to the
+# wrong setting, and both would pass a check for the words alone.
+
+_IMAGE_ASKS = mark("Image-Based Subtitle Handling") + " is set to Always ask."
+_FONTS_ASK = mark("Embedded Font Handling") + " is set to Always ask."
+
+
+def test_an_image_review_names_its_setting(settings):
+    tracks = [
+        make_track(0, "video", codec="hevc", language="und"),
+        make_track(1, "audio", codec="aac", language="eng", is_default=True),
+        make_track(2, "subtitle", codec="hdmv_pgs_subtitle", language="eng"),
+    ]
+    decision = analyze_file(_mkv(fonts=0), tracks, settings)
+
+    assert decision.is_manual_review is True
+    assert decision.reason.endswith("keep or remove it. " + _IMAGE_ASKS)
+    assert "Embedded Font Handling" not in decision.reason
+
+
+def test_a_font_review_names_its_setting(settings):
+    decision = analyze_file(_mkv(), _anime_tracks(), settings)
+
+    assert decision.is_manual_review is True
+    assert decision.reason.endswith("anyway. " + _FONTS_ASK)
+    assert "Image-Based Subtitle Handling" not in decision.reason
+
+
+def test_a_review_for_both_names_each_setting_after_its_own_message(settings):
+    decision = analyze_file(_mkv(), _mixed_tracks(), settings)
+
+    image_part, font_part = decision.reason.split(_IMAGE_ASKS)
+    assert "image-based subtitle track" in image_part
+    assert font_part.startswith(" Carries 17 embedded fonts")
+    assert font_part.endswith(_FONTS_ASK)
 
 
 # ── Only the tracks the file keeps ────────────────────────────────────────────

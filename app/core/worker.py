@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import shutil
+import urllib.error
 from app.core.timeutil import utcnow
 
 from app.config import settings as app_settings
@@ -1029,6 +1030,9 @@ def _flag_subtitle_encoding_review(
             "is_forced":    bool(t.get("is_forced", False)),
             "title":        t.get("title"),
             "reason":       "encoding",
+            # Its own BCP 47 language, as the gates' entries carry it: the
+            # Review page shows its region or script (queue._shown_region).
+            "language_ietf": t.get("language_ietf"),
         }
         for t in tracks
         if t.get("track_type") == "subtitle"
@@ -1360,7 +1364,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                 os.makedirs(directory, exist_ok=True)
                 free = shutil.disk_usage(directory).free
                 if free < file_size:
-                    def _fmt(n: int) -> str:
+                    def _fmt(n: float) -> str:
                         for unit in ("B", "KB", "MB", "GB", "TB"):
                             if n < 1024 or unit == "TB":
                                 return f"{n:.1f} {unit}"
@@ -3041,6 +3045,11 @@ async def _find_then_notify(candidates: list[dict], loop: asyncio.AbstractEventL
                 entity_id = find_arr_id(candidate["service"], candidate["url"],
                                         candidate["api_key"], candidate["output_path"])
             except Exception as exc:
+                # An HTTP error holds the server's response, and the
+                # connection with it, until it is closed; left to the
+                # garbage collector, Python 3.14 reports it.
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
                 logger.warning("Could not look up %s in %s for %s: %s",
                                candidate["output_path"], candidate["service"],
                                context, exc)

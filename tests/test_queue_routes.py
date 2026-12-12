@@ -83,6 +83,20 @@ killed by test_a_cancel_landing_just_after_the_claim_is_refused:
   • Cancel's UPDATE not conditional on the job still waiting
   • the row count ignored
   • the refusal naming the status Cancel read rather than the current one
+
+Clear Queue had the same two moments: it read the pending jobs' files,
+then cancelled the jobs and reset those files, so a job claimed in between
+ran with its file marked skipped. Verified by mutation, 2 applied, 2
+killed, run against the full suite, each surviving it first:
+
+  • the files read before the first write, as they were (killed by
+    test_a_job_claimed_while_the_queue_is_cleared_keeps_its_file)
+  • the files chosen by every queue item rather than the pending ones,
+    which that test cannot see, as all its jobs are waiting (killed by
+    test_clearing_pending_leaves_a_running_jobs_file_alone)
+
+Cancelling the jobs before resetting their files was already killed by
+the sentinel tests, here and in test_queue_lifecycle.
 """
 import json
 
@@ -288,6 +302,24 @@ def test_clearing_pending_stamps_completed_at(db):
     clear_pending(db)
 
     assert db.get(QueueItem, 1).completed_at is not None
+
+
+def test_clearing_pending_leaves_a_running_jobs_file_alone(db):
+    """
+    Only the files of the jobs it cancels are reset. A file whose job is
+    running keeps its status, size and mtime, so the job's own finish
+    decides them.
+    """
+    from app.api.routes.queue import clear_pending
+
+    _file(db, file_id=1)
+    _item(db, item_id=1, file_id=1, status="pending")
+    _file(db, file_id=2)
+    _item(db, item_id=2, file_id=2, status="processing")
+
+    assert clear_pending(db) == {"cancelled": 1}
+    assert _sentinels(db, 1) == (-1, -1.0, "skipped")
+    assert _sentinels(db, 2) == (REAL_SIZE, REAL_MTIME, "queued")
 
 
 def test_clearing_pending_resets_every_affected_file(db):
@@ -1024,6 +1056,59 @@ def test_a_cancel_landing_just_after_the_claim_is_refused(claim_on_file):
     assert "processing" in reply.detail, reply.detail
 
 
+def test_a_job_claimed_while_the_queue_is_cleared_keeps_its_file(claim_on_file):
+    """
+    Clear Queue read the pending jobs' files, then cancelled the jobs and
+    marked those files skipped with the scan sentinels. A claim between the
+    read and the cancel left job 1 running while its file was marked
+    skipped, and a failed job leaves the sentinels in place.
+
+    The claim starts on a thread of its own just after Clear Queue's first
+    statement and is given two seconds, which it needed only milliseconds
+    of when nothing held the write lock. Whichever way it goes, every
+    running job's file must be as it was and every cancelled job's file
+    reset.
+    """
+    import threading
+
+    from sqlalchemy import event
+
+    from app.api.routes.queue import clear_pending
+    from app.database.models import MediaFile, QueueItem
+
+    rig = claim_on_file
+    fired, claimed = [], []
+    claim = threading.Thread(target=lambda: claimed.append(rig.worker._claim_next()))
+
+    def claim_after_clears_first_statement(conn, cursor, statement, parameters,
+                                           context, executemany):
+        if not fired and "queue_items" in statement:
+            fired.append(statement)
+            claim.start()
+            claim.join(2)
+    event.listen(rig.engine, "after_cursor_execute", claim_after_clears_first_statement)
+    try:
+        with rig.Session() as db:
+            clear_pending(db)
+    finally:
+        event.remove(rig.engine, "after_cursor_execute", claim_after_clears_first_statement)
+    claim.join(30)
+
+    assert fired, "Clear Queue never touched the queue"
+    assert not claim.is_alive(), "the claim never finished"
+    with rig.Session() as db:
+        for n in (1, 2):
+            job, media = db.get(QueueItem, n), db.get(MediaFile, n)
+            if job.status == "processing":
+                assert (media.status, media.size, media.mtime) == (
+                    "queued", REAL_SIZE, REAL_MTIME), (
+                    f"job {n} is running and its file was reset as if cancelled")
+            else:
+                assert job.status == "cancelled", job.status
+                assert (media.status, media.size, media.mtime) == ("skipped", -1, -1.0)
+    assert claimed in ([None], [1]), claimed
+
+
 # ── A review item with an explicit track list ────────────────────────────────
 #
 # The fixture the answer tests below build on. It used to belong to a section
@@ -1735,8 +1820,20 @@ def test_a_file_answered_and_skipped_at_once_fails_the_whole_request(db):
 #   • a row with nothing flagged listed as a card
 
 def _waiting(db, file_id, path, flagged, *, fonts=0):
-    """A file waiting in review, flagged as given: (stream, codec, lang, reason)."""
+    """
+    A file waiting in review, flagged as given: (stream, codec, lang,
+    reason), or with the track's BCP 47 language as a fifth. A four-part
+    entry has no language_ietf key at all, as a review raised before its
+    entries recorded one.
+    """
     from app.database.models import MediaFile, QueueItem
+
+    def entry(si, codec, lang, reason, *ietf):
+        e = {"stream_index": si, "codec": codec, "language": lang,
+             "is_forced": False, "title": None, "reason": reason}
+        if ietf:
+            e["language_ietf"] = ietf[0]
+        return e
 
     db.add(MediaFile(id=file_id, path=path, filename=path.rsplit("/", 1)[-1],
                      directory=path.rsplit("/", 1)[0], size=1, mtime=1.0,
@@ -1744,9 +1841,7 @@ def _waiting(db, file_id, path, flagged, *, fonts=0):
     db.add(QueueItem(id=file_id, file_id=file_id, status="manual_review",
                      review_reason="font_attachments",
                      review_subtitles=json.dumps(
-                         [{"stream_index": si, "codec": codec, "language": lang,
-                           "is_forced": False, "title": None, "reason": reason}
-                          for si, codec, lang, reason in flagged])))
+                         [entry(*t) for t in flagged])))
     db.commit()
 
 
@@ -1861,6 +1956,108 @@ def test_the_heading_comes_from_the_library_root(db, scan_paths, path, heading):
     _waiting(db, 1, path, _ANIME)
 
     assert _groups(db)["groups"][0]["heading"] == heading
+
+
+# ── A track's region on the card ──────────────────────────────────────────────
+#
+# One release's Latin American and Spanish subtitles read as the same line
+# on the card, and two episodes carrying them in opposite order were one
+# card, so its first Keep kept a different region in each file. Verified by
+# mutation, 4 applied, 4 killed. Each survived this file, the only one that
+# reaches this code, before these existed:
+#
+#   • no region given to the card
+#   • any tag given as the region, a bare "es" or "en" too
+#   • the signature ignoring the region
+#   • a region slot in every signature, which gave every card a new key
+
+_ES = [(2, "ass", "spa", "styled", "es-419"), (3, "ass", "spa", "styled", "es-ES")]
+_ES_SWAPPED = [(2, "ass", "spa", "styled", "es-ES"), (3, "ass", "spa", "styled", "es-419")]
+
+
+@pytest.mark.parametrize("tag, shown", [
+    ("es-419", "es-419"),
+    ("zh-Hant", "zh-Hant"),
+    ("es", None),
+    ("und", None),
+    ("", None),
+    (None, None),
+], ids=["region", "script", "bare", "und", "none recorded", "not known"])
+def test_a_card_shows_a_region_only_where_it_says_more(db, tag, shown):
+    """
+    mkvmerge writes a bare tag ("es") on the tracks of a file it writes,
+    which would only repeat the language beside it; a file FFmpeg wrote
+    records none.
+    """
+    _waiting(db, 1, "/media/tv/Show/Season 1/ep01.mkv",
+             [(2, "ass", "spa", "styled", tag)], fonts=17)
+
+    (group,) = _groups(db)["groups"]
+
+    assert [t["region"] for t in group["tracks"]] == [shown]
+
+
+def test_a_review_raised_before_regions_shows_none(db):
+    """Its entries have no language_ietf key at all."""
+    _waiting(db, 1, "/media/tv/Show/Season 1/ep01.mkv", _ANIME, fonts=17)
+
+    (group,) = _groups(db)["groups"]
+
+    assert [t["region"] for t in group["tracks"]] == [None, None]
+
+
+def test_tracks_in_opposite_order_by_region_are_two_cards(db):
+    """
+    The case behind it: the same two Spanish subtitles, swapped between two
+    episodes. On one card, a Keep on its first track would keep es-419 in
+    one file and es-ES in the other. Each card names its own file's regions.
+    """
+    _waiting(db, 1, "/media/tv/Show/Season 1/ep01.mkv", _ES, fonts=17)
+    _waiting(db, 2, "/media/tv/Show/Season 1/ep02.mkv", _ES_SWAPPED, fonts=17)
+
+    result = _groups(db)
+
+    assert result["total_groups"] == 2
+    by_file = {g["files"][0]["filename"]: [t["region"] for t in g["tracks"]]
+               for g in result["groups"]}
+    assert by_file == {"ep01.mkv": ["es-419", "es-ES"],
+                       "ep02.mkv": ["es-ES", "es-419"]}
+
+
+@pytest.mark.parametrize("second, expected_groups", [
+    (_ES, 1),
+    ([(2, "ass", "spa", "styled", "es-419"), (3, "ass", "spa", "styled", "es-MX")], 2),
+    ([(2, "ass", "spa", "styled", "es-419"), (3, "ass", "spa", "styled")], 2),
+], ids=["same regions", "one region different", "one region not recorded"])
+def test_the_signature_separates_tracks_by_region(db, second, expected_groups):
+    _waiting(db, 1, "/media/tv/Show/Season 1/ep01.mkv", _ES, fonts=17)
+    _waiting(db, 2, "/media/tv/Show/Season 1/ep02.mkv", second, fonts=17)
+
+    assert _groups(db)["total_groups"] == expected_groups
+
+
+@pytest.mark.parametrize("tags", [
+    (),
+    (None,),
+    ("",),
+    ("es",),
+], ids=["no key", "not known", "none recorded", "bare"])
+def test_a_card_without_a_region_keeps_the_key_it_had(db, tags):
+    """
+    The page keeps a card's staged answers under its key, so a card that
+    shows no region keeps the key it had before regions counted: answers
+    chosen on a page left open across an upgrade stay on their card, and
+    a bare tag beside none is the same question. The key below is the one
+    90efe5d gave this card.
+    """
+    _waiting(db, 1, "/media/tv/Show/Season 1/ep01.mkv",
+             [(2, "ass", "spa", "styled", *tags),
+              (3, "ass", "spa", "styled", *tags)], fonts=17)
+
+    (group,) = _groups(db)["groups"]
+
+    assert group["key"] == (
+        "1a3f0e8684f1aaccf96dda2936ad4cae05affa65c40449e1312adbed4a9dc70e")
 
 
 def test_each_file_brings_its_own_stream_numbers(db):

@@ -122,8 +122,6 @@ def translate_path_to_plex(local_path: str, mappings: list[str]) -> str | None:
     """
     pairs: list[tuple[str, str]] = []
     for entry in mappings:
-        if "=" not in entry:
-            continue
         local, _, plex = entry.partition("=")
         local, plex = local.strip(), plex.strip()
         if local and plex:
@@ -157,7 +155,12 @@ def _find_section_for_path(base_url: str, token: str, plex_path: str) -> int | N
     """
     try:
         data = _plex_request(base_url, token, "/library/sections")
-    except Exception:
+    except Exception as exc:
+        # An HTTP error holds the server's response, and the connection with
+        # it, until it is closed; left to the garbage collector, Python 3.14
+        # reports it. The same in each handler below that can receive one.
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
         logger.exception("Plex: failed to list library sections")
         return None
 
@@ -210,7 +213,9 @@ def _get_section_items(
         data = _plex_request(
             base_url, token, f"/library/sections/{section_id}/all",
         )
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
         logger.exception("Plex: failed to list items in section %d", section_id)
         return {}
 
@@ -240,6 +245,8 @@ def _get_section_items(
                 base_url, token, f"/library/metadata/{show_key}/grandchildren",
             )
         except Exception as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             logger.warning(
                 "Plex: failed to list episodes for show ratingKey %d: %s",
                 show_key, exc,
@@ -339,6 +346,8 @@ def _audio_languages_match(
     try:
         data = _plex_request(base_url, token, f"/library/metadata/{rating_key}")
     except Exception as exc:
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
         logger.warning(
             "Plex: language check failed for ratingKey %d: %s", rating_key, exc,
         )

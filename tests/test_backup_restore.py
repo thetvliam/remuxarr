@@ -66,11 +66,22 @@ set losing a key survived the whole suite: nothing pinned the export's copy.
 It is killed now by test_secrets_are_deleted_not_blanked and
 test_redaction_covers_exactly_the_four_credential_keys, which pin the one
 set both use.
+
+The import moved off the event loop into a thread, with a lock that keeps
+two imports in turn, as the loop used to. Mutation, 3 applied, 3 killed:
+each survived the whole 3412-test suite first. Back to async def (the
+upload still read from file.file) is killed by
+test_the_import_does_its_file_work_off_the_event_loop; a fresh lock per
+import in place of the shared one, and the lock released before the copy
+to the staging name, are killed by
+test_two_imports_at_once_are_staged_one_after_the_other.
 """
+import asyncio
 import io
 import json
 import os
 import sqlite3
+import threading
 import zipfile
 
 import pytest
@@ -695,3 +706,112 @@ def test_the_response_demands_a_restart(client, live, good_upload):
     body = r.json()
     assert body["success"] is True
     assert body["restart_required"] is True
+
+
+# ── Import: off the event loop, and in turn ──────────────────────────────────
+
+def _on_an_event_loop():
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def test_the_import_does_its_file_work_off_the_event_loop(
+        client, live, good_upload, monkeypatch):
+    """
+    The backup of the live database and the copy to the staging name, the
+    two slowest steps after extraction, run where no event loop is running:
+    in the thread FastAPI gives a plain def. As an async def they ran on the
+    loop and stalled every request and the WebSocket for as long as they
+    took (0.64 to 0.77 s for a 168 MB database, measured under uvicorn).
+    """
+    real_backup = live.module._wal_safe_backup
+    real_copy = live.module.shutil.copy2
+    seen = []
+
+    def _backup(src, dst):
+        seen.append(("backup", _on_an_event_loop()))
+        real_backup(src, dst)
+
+    def _copy(src, dst, *a, **kw):
+        if str(dst).endswith(".importing"):
+            seen.append(("copy", _on_an_event_loop()))
+        return real_copy(src, dst, *a, **kw)
+
+    monkeypatch.setattr(live.module, "_wal_safe_backup", _backup)
+    monkeypatch.setattr(live.module.shutil, "copy2", _copy)
+
+    r = _upload(client, good_upload)
+
+    assert r.status_code == 200, r.text
+    assert seen == [("backup", False), ("copy", False)], (
+        f"file work ran on the event loop: {seen}"
+    )
+
+
+def test_two_imports_at_once_are_staged_one_after_the_other(
+        client, live, tmp_path, monkeypatch):
+    """
+    In a thread, two imports can run at once, and both stage through the one
+    staging name. Each copy waits after writing it until the other has
+    written it too, or a second has passed: with the lock the second import
+    cannot start its copy until the first has renamed its own, so the first
+    waits the second out alone; without it both have written the one file
+    when the first rename takes it, and the second rename finds nothing.
+    Measured that way against the real app, before the lock: the second of
+    two imports answered 500 every time.
+
+    The two backups differ in content and size, so the file left waiting
+    must be byte for byte one of them, not a mix.
+
+    It says nothing about the old async handler. The test client runs each
+    request on an event loop of its own, so that handler overlapped here
+    too and fails this test, though on uvicorn's one loop two imports of it
+    never overlapped. It pins the lock, not the move off the loop.
+    """
+    sources = {}
+    for name, rows in (("first", 1), ("second", 400)):
+        path = _make_db(str(tmp_path / f"{name}.db"),
+                        {f"pad{i}": "x" * 200 for i in range(rows)}, marker=name)
+        with open(path, "rb") as f:
+            sources[name] = f.read()
+    assert len(sources["first"]) != len(sources["second"])
+
+    real_copy = live.module.shutil.copy2
+    both_written = threading.Barrier(2)
+
+    def _copy(src, dst, *a, **kw):
+        result = real_copy(src, dst, *a, **kw)
+        if str(dst).endswith(".importing"):
+            try:
+                both_written.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+        return result
+
+    monkeypatch.setattr(live.module.shutil, "copy2", _copy)
+
+    outcomes = {}
+
+    def _send(name):
+        upload = _zip({"manifest.json": _good_manifest(), "database.db": sources[name]})
+        try:
+            outcomes[name] = _upload(client, upload).status_code
+        except Exception as exc:  # the test client re-raises the server's error
+            outcomes[name] = repr(exc)
+
+    threads = [threading.Thread(target=_send, args=(n,)) for n in sources]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert outcomes == {"first": 200, "second": 200}
+    assert not os.path.exists(live.path + ".importing")
+    with open(live.path + ".pending-import", "rb") as f:
+        waiting = f.read()
+    assert waiting in (sources["first"], sources["second"]), (
+        "the file left waiting is neither backup whole"
+    )

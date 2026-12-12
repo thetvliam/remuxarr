@@ -608,9 +608,10 @@ SETTINGS_SCHEMA = [
                        "date, but not chapter editions after the first, nested "
                        "chapters, its other tags (see "
                        + mark("Tags an MP4 Can't Hold") + "), "
-                       "fonts and other attachments besides a cover, a language's "
-                       "region (en-GB becomes English) or which track is the "
-                       "default (players take the first of each kind). "
+                       "fonts and other attachments besides a cover, or a "
+                       "language's region (en-GB becomes English). It keeps "
+                       "which audio track is the default, though Plex ignores "
+                       "that and usually starts on the first. "
                        "When the job also removes a track or a font and "
                        + mark("Keep Removed Tracks") + " is on, reverting it "
                        "gives the Matroska all of them back.",
@@ -717,7 +718,11 @@ SETTINGS_SCHEMA = [
                        "whichever is chosen; one that Always Fix tags is "
                        "kept or removed by " + mark("Keep Subtitle Languages")
                        + ", like any "
-                       "tagged track. Extracted subtitles count as kept — "
+                       "tagged track, and so is one answered in Subtitle "
+                       "Language Review: one already extracted to a file "
+                       "beside the video is deleted when answered in a "
+                       "language that list does not keep. Extracted "
+                       "subtitles count as kept — "
                        "their language lives in the sidecar filename. Audio "
                        "is controlled separately by "
                        + mark("Fix Undefined Audio Language Tags") + ".",
@@ -891,7 +896,7 @@ SETTINGS_SCHEMA = [
                        "earlier one under its new number; rename it back if "
                        "you want it at its original name. Set language in "
                        "Subtitle Language Review renames an extracted "
-                       "subtitle by the same rule, except that it never "
+                       "subtitle it keeps by the same rule, except that it never "
                        "replaces a file: under Replace it takes the next "
                        "free number, as under Keep both.",
     },

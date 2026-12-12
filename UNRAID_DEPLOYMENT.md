@@ -63,7 +63,24 @@
 
    `docker exec remuxarr date` after starting confirms it took effect.
 
-7. Click **Apply**. Unraid pulls the image and starts the container — the
+7. Add three more variables, so Remuxarr runs as Unraid's `nobody:users`
+   rather than as root:
+
+   | Variable | Value |
+   |---|---|
+   | `PUID` | `99` |
+   | `PGID` | `100` |
+   | `UMASK` | `000` |
+
+   These are the values Unraid's Sonarr and Radarr templates use, so the
+   files Remuxarr writes belong to the same user as everything else in your
+   library. Set both `PUID` and `PGID`, or neither: leave both out and
+   Remuxarr runs as root, and with only one set the container stops and
+   its log says which is missing. See
+   [Running as nobody:users](#running-as-nobodyusers-puid-and-pgid) below
+   for what they change.
+
+8. Click **Apply**. Unraid pulls the image and starts the container — the
    first pull can take a minute or two.
 
 There's also a template at [`templates/remuxarr.xml`](templates/remuxarr.xml)
@@ -112,6 +129,101 @@ the same way it does for any other app; click it to pull and restart. Your
 config and database live in the persistent `/config` volume, untouched by
 this process.
 
+## Running as nobody:users (PUID and PGID)
+
+Remuxarr runs as root unless `PUID` and `PGID` are set. With them set, it
+starts as root only long enough to give that user the files it keeps for
+itself, then runs as that user and group from then on. What it gives, at
+every start:
+
+- the `config` folder, and the database files in it (`remuxarr.db` and the
+  files named after it);
+- the recycle bin folder, if you mapped one, and the revert data in it;
+- the temp folder, `/tmp/remuxarr-temp` on the host.
+
+Only those, by name: nothing else in those folders, nothing in your
+library, and nothing a symlink points to. The container's log says so on
+each start, in a line beginning `Remuxarr entrypoint: running as 99:100`.
+
+`UMASK` sets the permissions of the new files Remuxarr creates outside your
+library: with `000`, the revert data and temp files can be read and
+written by anyone. It does not change the database, which SQLite creates
+writable only by its owner whatever the umask, and it does not change
+files in your library, which keep the permissions of the file they came
+from either way.
+
+### If your Remuxarr already runs as root
+
+Nothing has to change. A container without `PUID` and `PGID` runs as root,
+exactly as before, and keeps working through this update.
+
+To run it as `nobody:users` from now on:
+
+1. On the **Docker** tab, click Remuxarr's icon and choose **Edit**.
+2. Add the three variables yourself. Updating the image or the template
+   does not add them to a container you set up before they existed.
+   Switch on **Advanced View** at the top right first, so you can see
+   them once added.
+3. Add each one with **Add another Path, Port, Variable, or Device**:
+   **Config Type** `Variable`, **Key** `PUID`, **Value** `99`; then
+   `PGID` with `100`; then `UMASK` with `000`. The name you give each one
+   does not matter; the key does.
+4. If **Extra Parameters** contains `--user` (for instance
+   `--user 99:100`, a way of running as another user before these
+   variables existed), remove it. A container started with `--user`
+   never runs as root, so it cannot give itself its files and ignores
+   `PUID` and `PGID`: an install that ran as root before then fails to
+   start, because its database still belongs to root.
+5. Check that `nobody:users` can write to every folder in your library.
+   Remuxarr writes a processed file next to the original before swapping
+   them, so a job on a file in a folder `nobody:users` cannot write to
+   fails, with the original left untouched and the message
+   `Failed staging output to destination (originals untouched)`. In the
+   Unraid terminal, with your media share in place of `/mnt/user/Media`:
+
+   ```bash
+   find /mnt/user/Media -type d ! -uid 99 ! \( -gid 100 -perm -g+w \) ! -perm -o+w
+   ```
+
+   It lists the folders that do not belong to `nobody`, are not
+   writable by the `users` group and are not writable by everyone. If it
+   lists any, give each one to `nobody:users`:
+
+   ```bash
+   chown 99:100 "/mnt/user/Media/the folder it listed"
+   ```
+
+   Files that belong to root need nothing: in a folder `nobody:users` can
+   write to, a job on one works (see below). A library Remuxarr worked
+   on before 23 November 2026 will have some, as versions before then
+   left every file they wrote belonging to root.
+6. Click **Apply**. Unraid recreates the container with the same folders
+   and settings.
+7. Open the container's log (click the icon, **Logs**) and look for the
+   line beginning `Remuxarr entrypoint: running as 99:100`. Then, in
+   Remuxarr, check that the Revert page does not say the recycle bin is
+   unavailable, if you use it, and that the next job runs.
+
+Everything else stays as it was: your settings, queue, history and revert
+points are in the same database, and the files in your library are not
+touched by the change itself.
+
+What a job does afterwards differs in one way. Remuxarr already gives each
+file it writes the owner, group and permissions of the file it came from,
+but changing a file's owner needs root. Running as `nobody:users`, a
+processed file that belonged to `nobody:users` still does; one that
+belonged to root or to anyone else now belongs to `nobody:users`, and the
+log has a line saying it could not give the file its old owner. On a
+library that Unraid's own apps wrote, files normally belong to
+`nobody:users` already.
+
+### Going back to root
+
+Clear both `PUID` and `PGID` (or delete both) and click **Apply**. Root can
+read and change everything the `nobody:users` container left behind, so
+nothing else is needed. Clearing only one of them stops the container,
+with a message in the log saying which one is missing.
+
 ## Quick reference
 
 ```
@@ -131,4 +243,7 @@ Variables:
   TZ = <your IANA zone>              e.g. Europe/London
                                      (empty means UTC, which changes when
                                       scheduled scans run)
+  PUID  = 99                         Unraid's nobody
+  PGID  = 100                        Unraid's users
+  UMASK = 000                        (no PUID or PGID means root)
 ```

@@ -8,14 +8,14 @@
  * theme.jsx.
  *
  * ── Inputs, not outputs ───────────────────────────────────────────────────
- * A theme object carries 155 leaf values, and 52 of them are not choices:
+ * A theme object carries 154 leaf values, and 52 of them are not choices:
  * statusColor (11), levelColor (5), toastTone (8) and actionCfg (28) are
  * built from the palette by the four functions in theme.jsx. The remaining
- * 103, plus the 14-value tint that never appears in the object at all, are
- * the 117 real inputs.
+ * 102, plus the 14-value tint that never appears in the object at all, are
+ * the 116 real inputs.
  *
  * So this module edits the INPUTS and regenerates the rest. The alternative
- * — treating a theme as a flat bag of 155 values and writing them all back
+ * — treating a theme as a flat bag of 154 values and writing them all back
  * out — loses the tint (it is an argument to buildActionCfg, not a stored
  * key), and lets the derived maps be edited into states no palette could
  * produce, so a theme's success colour and its toast success tone could

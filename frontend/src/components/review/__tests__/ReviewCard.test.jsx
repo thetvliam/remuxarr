@@ -24,6 +24,21 @@
  * yellow Keep uses: two choices that look alike are worse than no colour at
  * all. The test reads both tokens from the theme rather than a hex, so it
  * keeps meaning what it says when a theme changes.
+ *
+ * Two more, run against the whole suite with the line already in place,
+ * survived it before the tests under "how a track is described" existed
+ * and are killed there:
+ *
+ *   • the region never shown beside the language
+ *   • the region shown in place of the language
+ *
+ * And one for "forced", which survived the whole suite before the test
+ * saying which of two tracks is forced existed, and is killed there:
+ *
+ *   • forced never shown
+ *
+ * "forced" shown on every track was already killed by the region tests,
+ * whose lines have no "forced" in them, so it is not counted here.
  */
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -106,6 +121,32 @@ describe("what a track is offered", () => {
     const extract = screen.getByRole("button", { name: "Extract SRT" });
     expect(tokens.accent).not.toBe(tokens.blue);
     expect(extract.style.color).toBe(asRgb(tokens.blue));
+  });
+});
+
+describe("how a track is described", () => {
+  const SPANISH = { codec: "ass", language: "spa", is_forced: false,
+                    reason: "styled", title: null };
+
+  it("puts the region beside the language, so two Spanish tracks differ", () => {
+    show({}, [{ ...SPANISH, region: "es-419" }, { ...SPANISH, region: "es-ES" }]);
+
+    expect(screen.getByText("spa (es-419) · ass · styled")).toBeInTheDocument();
+    expect(screen.getByText("spa (es-ES) · ass · styled")).toBeInTheDocument();
+  });
+
+  it("gives the language alone where the server sends no region", () => {
+    show({}, [{ ...SPANISH, region: null }]);
+
+    expect(screen.getByText("spa · ass · styled")).toBeInTheDocument();
+  });
+
+  it("says which of two otherwise identical tracks is forced", () => {
+    show({}, [{ ...SPANISH, region: "es-419", is_forced: true },
+              { ...SPANISH, region: "es-419" }]);
+
+    expect(screen.getByText("spa (es-419) · forced · ass · styled")).toBeInTheDocument();
+    expect(screen.getByText("spa (es-419) · ass · styled")).toBeInTheDocument();
   });
 });
 

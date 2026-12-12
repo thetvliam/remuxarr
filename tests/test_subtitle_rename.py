@@ -44,6 +44,13 @@ Verified by mutation, 9 applied, 9 killed:
   • The fingerprint rewritten along with the path   → killed
   • The updated manifest not written back           → killed
 
+The language component's lookup moved into _language_component when
+Subtitle Language Review began removing a sidecar answered in a language
+that is not kept, as the removal reads the same component to find a forced
+suffix after it. "First matching component replaced, not the language one"
+was re-aimed there and run against the full suite before the move and
+after: killed by test_only_the_language_component_is_touched both times.
+
 Dropping the file_id filter is equivalent and recorded rather than
 tested: the path match already prevents another file's records being
 touched, and extracted subtitle paths derive from the media filename so

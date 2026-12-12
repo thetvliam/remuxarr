@@ -293,32 +293,33 @@ def _lone_undefined_track(
     The stream of the one untagged track of a type, when the file has only
     that one to ask about; None otherwise. Pure.
 
-    What is counted is every untagged track plus every track already given a
-    language in Language Review (`answered`, by stream). An answer is stored
-    against what the track is rather than its language, so it still names
-    its track after the job has written the tag; counted, a file whose two
-    untagged tracks the user has started to answer still has two, and the
-    one left is asked about rather than guessed at once the first is
-    written. `excluded` leaves out a track that is a copy of another (the
-    AC3 Forge track), which says nothing new about the file.
+    A track answered in Language Review (`answered`, by stream) counts as
+    tagged with its answer, not as untagged: the keep rules judge it by its
+    answer, so a job can drop it. Counted as untagged, it held a second
+    untagged track back from being the lone one until the job had dropped
+    it, and the next scan then tagged that track: two jobs for one
+    decision. In the case that showed it, a main audio track answered as a
+    language outside the keep list was dropped and the commentary beside it
+    kept, then tagged Primary Language. Counted as tagged, the first
+    decision already sees what the second would. The cost, under Always
+    Fix: answer one of a file's two untagged tracks, and the other is
+    tagged Primary Language at once rather than left to be asked about.
+    Answering both together avoids it. `excluded` leaves out a track that
+    is a copy of another (the AC3 Forge track), which says nothing new about
+    the file.
 
     Tracks never leave this count because a job dropped them: an untagged
     track is always kept (audio by the audio keep rule, subtitles by
-    _sub_is_kept), and so is an answered subtitle. The rules this replaces
-    counted tagged tracks as well, and a job dropping those changed the
-    answer on the next re-check.
-
-    An answered AUDIO track is not always kept, so the audio caller leaves
-    answered tracks out of `type_tracks` and passes no `answered`: see
-    _resolve_undefined_audio_language.
+    _sub_is_kept). The rules this replaces counted tagged tracks as well,
+    and a job dropping those changed the answer on the next re-check.
     """
-    untagged = {t["stream_index"] for t in type_tracks
-                if (t.get("language") or "und") == "und"}
-    counted = (untagged | (answered & {t["stream_index"] for t in type_tracks})) - excluded
+    counted = {t["stream_index"] for t in type_tracks
+               if (t.get("language") or "und") == "und"
+               and t["stream_index"] not in answered} - excluded
     if len(counted) != 1:
         return None
     (only,) = counted
-    return only if only in untagged and only not in answered else None
+    return only
 
 
 def _resolve_undefined_subtitle_language(
@@ -336,7 +337,9 @@ def _resolve_undefined_subtitle_language(
     other to be asked.
 
     It runs before keep/drop, so that a track taken as Primary Language is
-    judged by Keep Subtitle Languages as that language.
+    judged by Keep Subtitle Languages as that language. A track answered in
+    Subtitle Language Review counts as tagged with its answer: see
+    _lone_undefined_track.
     """
     # Subtitle mode, not the audio one — this pre-pass decides which
     # subtitles survive the keep/drop filter, so reading the wrong type
@@ -380,17 +383,7 @@ def _resolve_undefined_audio_language(
     always_ask resolve nothing. The fix pass tags exactly what this maps.
 
     A track answered in Audio Language Review counts as tagged with its
-    answer, not as untagged (subtitles still count it as untagged). An
-    answered audio track goes by the keep rules like a tagged one, so a job
-    can drop it; counted as untagged, it held a second untagged track back
-    from being the lone one until the job had dropped it, and the next scan
-    then tagged that track: two jobs for one decision. In the case that
-    showed it, a main track answered as a language outside the keep list
-    was dropped and the commentary beside it kept, then tagged Primary
-    Language. Counted as tagged, the first decision already sees what the
-    second would. The cost, under Always Fix: answer one of a file's two
-    untagged tracks, and the other is tagged Primary Language at once
-    rather than left to be asked about.
+    answer, as for subtitles: see _lone_undefined_track.
     """
     if _resolve_und_mode(settings, "audio") != "always_fix":
         return {}
@@ -398,8 +391,7 @@ def _resolve_undefined_audio_language(
     if original_language not in (None, primary):
         return {}
     excluded = frozenset() if forge_copy_si is None else frozenset({forge_copy_si})
-    lone = _lone_undefined_track(
-        [t for t in audio_tracks if t["stream_index"] not in answered], set(), excluded)
+    lone = _lone_undefined_track(audio_tracks, answered, excluded)
     if lone is None:
         return {}
     mapped = {lone: primary}
@@ -448,6 +440,38 @@ def _regional_match(track: dict, regions: tuple[str, ...], language: str) -> boo
     if tag and tag != "und":
         return any(tag == r or tag.startswith(r + "-") for r in regions)
     return any(canonical(r.split("-")[0]) == language for r in regions)
+
+
+def subtitle_language_kept(settings: dict, language: str, is_forced: bool,
+                           language_ietf: str | None = None) -> bool:
+    """
+    Whether the settings keep a subtitle of this language: Keep Subtitle
+    Languages, by its plain codes or its regional entries (language_ietf,
+    the subtitle's own BCP 47 language, None for one it has none of), Keep
+    Forced Subtitles for a forced one, and one still undefined ("und")
+    always. `language` is ISO 639-2/B, as canonical gives it.
+
+    One rule for both places a subtitle is judged by its language:
+    analyze_file, for a track in the file, and Subtitle Language Review, for
+    one extracted to a sidecar before it was answered. They used to be
+    separate questions, as an answered subtitle was kept whatever the list
+    said; once answers went by the list, a sidecar answered in a language
+    the list does not hold had to go the way the track would have gone, and
+    two copies of the rule would drift apart.
+    """
+    langs, regions = _keep_list(settings.get("keep_subtitle_languages", ["eng"]))
+    return (
+        language in langs
+        or _regional_match({"language_ietf": language_ietf}, regions, language)
+        or (settings.get("keep_forced_subtitles", True) and is_forced)
+        # A track still undefined is always kept, as an undefined audio
+        # track is. The keep list is about languages, and this track has
+        # not claimed one: dropping it for not matching removed the
+        # subtitle a file most often has, and under Always Ask removed it
+        # before it could be asked about (Keep Undefined Subtitles was off
+        # by default, and was the only way to keep it).
+        or language == "und"
+    )
 
 
 def preferred_languages(settings: dict) -> tuple[str, ...]:
@@ -508,7 +532,7 @@ def analyze_file(
         An answered track is judged by the keep rules as the answered
         language, as if the file were tagged with it: see "Language Review
         answers" below. subtitle_language_overrides, from Subtitle Language
-        Review, is different: an answered subtitle is always kept.
+        Review, is judged the same way.
     has_faststart : bool | None
         Result of is_faststart_mp4() for this file.  None means unknown
         (non-MP4 container, probe failed, or setting disabled).  Only
@@ -558,8 +582,6 @@ def analyze_file(
     # A regional entry (es-419) is matched against a track's BCP 47
     # language, a plain one against its old code (_keep_list).
     keep_audio_langs, keep_audio_regions = _keep_list(settings.get("keep_audio_languages", ["eng"]))
-    keep_sub_langs, keep_sub_regions = _keep_list(settings.get("keep_subtitle_languages", ["eng"]))
-    keep_forced_subs    = settings.get("keep_forced_subtitles",   True)
     keep_default_audio  = settings.get("keep_default_audio",      True)
     prefer_mp4          = settings.get("prefer_mp4_container",    True)
     convert_dv          = settings.get("convert_dolby_vision_to_mp4", False)
@@ -739,15 +761,16 @@ def analyze_file(
     #     would be, by the job that writes the other answers; the fallback
     #     still means the file keeps some audio. Always Fix's pre-pass
     #     counts an answered track as tagged as well
-    #     (_resolve_undefined_audio_language), so that it agrees.
-    #   • An answered subtitle is kept, whatever the keep list says (the
-    #     rule audio followed until a user answered a file's two untagged
-    #     tracks English and German, with only English kept, and found the
-    #     German one could not be removed). No subtitle's fate turns on
-    #     another's language, and an answered subtitle is kept by
-    #     _sub_is_kept, so _effective_sub_lang has no need of the answer.
-    #     A "remove" answer from manual review (subtitle_overrides, Delete
-    #     on the Review page) is a choice to remove, and still does.
+    #     (_lone_undefined_track), so that it agrees.
+    #   • Every subtitle rule does the same (_effective_sub_lang, below):
+    #     Keep Subtitle Languages and its regional entries read the answer,
+    #     and Keep Forced Subtitles still keeps a forced track whatever it
+    #     was answered. Subtitles used to keep every answered track, the
+    #     rule audio had until a user answered a file's two untagged tracks
+    #     English and German, with only English kept, and found the German
+    #     one could not be removed. A "remove" answer from manual review
+    #     (subtitle_overrides, Delete on the Review page) is a choice to
+    #     remove, and still does.
     #
     # Answers persist, carried from job to job (scanner.rekey_track_answers),
     # so the next scan reads the same answer and comes to the same decision,
@@ -755,35 +778,27 @@ def analyze_file(
     # answering and a Re-check decides by the new one.
 
     def _effective_sub_lang(track: dict) -> str:
-        return (und_sub_language.get(track["stream_index"])
+        # A Language Review answer first: see "Language Review answers"
+        # above. The pre-pass maps no answered track, so the two never
+        # meet on one track.
+        return (subtitle_language_overrides.get(track["stream_index"])
+                or und_sub_language.get(track["stream_index"])
                 or track["language"] or "und")
 
     def _sub_is_kept(track: dict) -> bool:
-        lang      = _effective_sub_lang(track)
-        is_forced = track.get("is_forced", False)
-        # A track still undefined is always kept, as an undefined audio track
-        # is. The keep list is about languages, and this track has not
-        # claimed one: dropping it for not matching removed the subtitle a
-        # file most often has, and under Always Ask removed it before it
-        # could be asked about (Keep Undefined Subtitles was off by
-        # default, and was the only way to keep it).
-        #
-        # Checked against the EFFECTIVE language, so it only applies to a
-        # track still undefined after resolution. Under always_fix an
-        # untagged track has already become a real language and is judged
-        # on that, which is the point of resolving first.
-        return (
-            lang in keep_sub_langs
-            # Its region; by its language when the job gives it one of its
-            # own, which replaces the region.
-            or _regional_match(track if track["stream_index"] not in und_sub_language
-                               else {**track, "language_ietf": None}, keep_sub_regions, lang)
-            or (keep_forced_subs and is_forced)
-            or lang == "und"
-            # Answered in Subtitle Language Review: see "Language Review
-            # answers" above.
-            or track["stream_index"] in subtitle_language_overrides
-        )
+        # Judged by the EFFECTIVE language, so "und is always kept" applies
+        # only to a track still undefined after resolution. Under always_fix
+        # an untagged track has already become a real language and is
+        # judged on that, which is the point of resolving first; so is an
+        # answered one, by its answer.
+        own = (track["stream_index"] not in und_sub_language
+               and track["stream_index"] not in subtitle_language_overrides)
+        # Its region counts only while the track has its own language: an
+        # answer or the Fix pass gives it one the job writes, which
+        # replaces the region, and it matches by that.
+        return subtitle_language_kept(
+            settings, _effective_sub_lang(track), track.get("is_forced", False),
+            track.get("language_ietf") if own else None)
 
     # ── Answers that cannot be carried out ───────────────────────────────────
     # An "extract" answer on a track the extraction branch cannot take is
@@ -874,7 +889,8 @@ def analyze_file(
                     f"Contains {n} image-based subtitle track{'s' if n > 1 else ''} "
                     f"({details}) that cannot be converted to external SRT — "
                     f"manual review required to decide whether to keep or remove "
-                    f"{'them' if n > 1 else 'it'}."
+                    f"{'them' if n > 1 else 'it'}. "
+                    + mark("Image-Based Subtitle Handling") + " is set to Always ask."
                 )
                 review_messages.append(msg)
                 review_tracks.extend((t, "image") for t in non_convertible)
@@ -956,7 +972,8 @@ def analyze_file(
                     f"fonts are lost if the file then converts to MP4 — "
                     f"manual review required to decide whether to keep {them} "
                     f"embedded, which keeps the file as MKV, or extract {them} "
-                    f"anyway."
+                    f"anyway. "
+                    + mark("Embedded Font Handling") + " is set to Always ask."
                 )
                 review_messages.append(msg)
                 review_tracks.extend((t, "styled") for t in styled)
@@ -996,6 +1013,10 @@ def analyze_file(
                     "is_forced":    t.get("is_forced", False),
                     "title":        t.get("title"),
                     "reason":       reason,
+                    # Its own BCP 47 language, which belongs with its own
+                    # language above: the Review page shows its region or
+                    # script (queue._shown_region).
+                    "language_ietf": t.get("language_ietf"),
                 }
                 for t, reason in review_tracks
             ],
@@ -1349,17 +1370,19 @@ def analyze_file(
 
         if not explicit_extract and not _sub_is_kept(track):
             # A track still undefined never gets here. One that arrived
-            # undefined has been taken as Primary Language by Fix Undefined
-            # Subtitle Language Tags, and that is what the keep list did not
-            # match; saying only "not in Keep Subtitle Languages" would read
-            # as though the file had tagged it so.
-            why = (
-                f"not in {mark('Keep Subtitle Languages')} (undefined, taken as "
-                f"{_effective_sub_lang(track)} by "
-                f"{mark('Fix Undefined Subtitle Language Tags')})"
-                if (track["language"] or "und") == "und"
-                else f"not in {mark('Keep Subtitle Languages')}"
-            )
+            # undefined was answered in Subtitle Language Review or taken as
+            # Primary Language by Fix Undefined Subtitle Language Tags, and
+            # that is what the keep list did not match; saying only "not in
+            # Keep Subtitle Languages" would read as though the file had
+            # tagged it so. An answered track's line shows the tag the
+            # answer replaces, so it names the answer, as audio's does.
+            why = f"not in {mark('Keep Subtitle Languages')}"
+            if si in subtitle_language_overrides:
+                why = (f"answered {_effective_sub_lang(track)} in Subtitle "
+                       f"Language Review: {why}")
+            elif (track["language"] or "und") == "und":
+                why = (f"{why} (undefined, taken as {_effective_sub_lang(track)} "
+                       f"by {mark('Fix Undefined Subtitle Language Tags')})")
             actions.append(Action(
                 action_type="drop_track",
                 description=(
@@ -1391,7 +1414,8 @@ def analyze_file(
             #
             # The keep/drop decision above already read the answer
             # (_sub_is_kept; see "Language Review answers"), so an answered
-            # track always reaches here or the embedded branch.
+            # track that reaches here, or the embedded branch, is one the
+            # keep rules keep as its answer.
             srt_lang = (subtitle_language_overrides.get(si) or "").strip().lower() or lang
             srt_path = _build_srt_path(
                 file_info.get("path", ""), srt_lang, is_forced, is_sdh, is_dub, used_srt_paths

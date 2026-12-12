@@ -2,8 +2,8 @@
 
 Two tools for finding behaviour nobody planned, outside the test suite:
 
-- `make_test_library.sh` builds a small library of unusual media: 45 files
-  across MKV, MP4, M4V, MOV, AVI, TS, M2TS, WMV, FLV and WebM, with PGS,
+- `make_test_library.sh` builds a small library of unusual media across
+  MKV, MP4, M4V, MOV, AVI, TS, M2TS, WMV, FLV and WebM, with PGS,
   VobSub, DVB, ASS, WebVTT, mov_text and FLV caption subtitles, fonts, cover art,
   chapters, untagged and two-letter language tags, non-UTF-8 subtitles,
   corrupt AAC packets, creation dates (a Matroska's to the microsecond, as
@@ -47,10 +47,10 @@ copy rather than only those with findings. Results go to
 `remuxarr-testlib-runs` in the system temp folder unless `--out` says
 otherwise, so a run from the repository root leaves the checkout alone.
 
-In the sandbox this was written in (two CPUs), the library built in 5 to
-16 seconds and all 23 profiles, review answers, Forge and reverts included, ran in
-about seven minutes at `-j 2`, check 29 adding about 15%. It has
-not been tried inside the Remuxarr container, and the image does not
+Building the library takes seconds; a full run takes far longer, and has
+varied severalfold between sandboxes with the same two CPUs. Time a run
+where you work, and use `--profile` to run one profile while iterating. It
+has not been tried inside the Remuxarr container, and the image does not
 include `tools/`.
 
 The exit status is 0 when nothing was found, 1 when something was, and 2
@@ -67,15 +67,18 @@ files. The library you pass in is only read.
 
 ## Profiles
 
-`default` is the app's own defaults. Twenty-one more vary the settings below
-and the runner's three choices, so that every pair of values
-of any two of them appears together in at least one profile. All
+`default` is the app's own defaults. The pairwise profiles, `p01` onwards,
+vary the settings below and the runner's three choices, so that every pair
+of values of any two of them appears together in at least one profile. All
 combinations would be about 10 million; the pairwise set is checked for
-full coverage each time it is built. Only pairs are covered, so the two
-Dolby Vision Matroska files are converted to MP4 in two profiles and
-reverted in both, and the anime Matroska with fonts is converted to MP4 in
-none: it was in one profile (Prefer MP4 Container on, fonts to be removed,
-its PGS track answered Remove) before Tags an MP4 Can't Hold was varied.
+full coverage each time it is built. Only pairs are covered, and a pair
+need appear in only one profile, so a file converted only under one pair of
+values can be converted in very few profiles, one that needs three or more
+settings at once in none, and adding a setting can change which. The Dolby
+Vision Matroska files (Prefer MP4 Container with Convert Dolby Vision Files
+to MP4) and the anime Matroska with fonts have both been such files. Each
+profile's `files` in `summary.json` give every file's `output`, so check
+there which profiles convert a file before relying on a run to cover it.
 
 `prefer_mp4_container`, `convert_dolby_vision_to_mp4`, `mp4_lost_tag_handling`,
 `add_faststart_to_mp4`,

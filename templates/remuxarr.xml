@@ -80,4 +80,24 @@
   Without it glibc would fall back to UTC and this field would silently do
   nothing. -->
   <Config Name="TZ" Target="TZ" Default="" Mode="" Description="Your IANA time zone, e.g. Europe/London or America/New_York. Leave empty and the container runs on UTC, which means scheduled scans and the Plex analyze window fire on UTC rather than your local time. Timestamps shown in the web UI are converted by your browser and are correct either way." Type="Variable" Display="always" Required="false" Mask="false"/>
+
+  <!-- The user and group Remuxarr runs as, read by the image's entrypoint
+  (app/entrypoint.py), and the umask for the files it creates outside the
+  library. 99, 100 and 000 are the defaults Unraid's Sonarr template gives
+  the same three variables: nobody:users.
+
+  Required="false" on purpose, unlike the usual Unraid template: clearing
+  both PUID and PGID is how a container goes back to running as root, and
+  a required field would refuse that. Clearing only one stops the
+  container with a message saying which is missing. Without the variables
+  at all (a container set up before they existed) it runs as root, as it
+  always did.
+
+  At each start, while still root, the entrypoint gives this user the
+  database, the recycle bin and the temp folder, so an install that ran as
+  root before carries on working. Nothing in the library is changed by
+  that. -->
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID Remuxarr runs as. 99 is Unraid's nobody. Clear both PUID and PGID to run as root." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID Remuxarr runs as. 100 is Unraid's users. Set both PUID and PGID, or neither." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="000" Mode="" Description="Umask for the files Remuxarr creates outside your library, such as the recycle bin's. Files in your library keep the permissions of the file they came from." Type="Variable" Display="advanced" Required="false" Mask="false">000</Config>
 </Container>

@@ -9,21 +9,24 @@ import { useState, useEffect } from "react";
  *  page layout. No tablet tier, no CSS media queries scattered through
  *  component files. Every responsive layout decision reads this one boolean.
  *  It was 640, where the desktop header did not fit. Measured in Chrome at
- *  its natural width, the full header needs 841px to 985px at rest depending
- *  on the theme; below that its buttons were squeezed until their labels
- *  wrapped onto two lines, and below 765px the right-hand controls ran off
- *  the screen. 860 is what the compact header below needs in the soft and
- *  linen themes with every label at its longest (854px). Nothing else on any
- *  page needs as much.
+ *  its natural width, the full header needed 841px to 985px at rest
+ *  depending on the theme; below that its buttons were squeezed until their
+ *  labels wrapped onto two lines, and below 765px the right-hand controls ran
+ *  off the screen. 860 is what the compact header below needed in the soft
+ *  and linen themes with every label at its longest (854px). Nothing else on
+ *  any page needed as much. Removing the header's ⚙ button later took 24 to
+ *  34px off every form of it, depending on the theme: the compact header now
+ *  needs up to 823px, measured with a four-digit review count.
  *
  *  isCompact: viewport width below 1140px. Read by the desktop header only,
  *  which is the one exception to the single breakpoint above. Its labels
  *  grow with state (a scan in progress shows "✕ STOP (12345/12345)", and
  *  RESUME, MANUAL, OFFLINE and a review count are all longer than what they
- *  replace), and at their longest the full header needs up to 1137px, in
- *  soft and linen. Below 1140 it shows a compact form instead, described in
- *  AppHeader. The page layout does not change here, so this is not a tablet
- *  tier.
+ *  replace), and at their longest the full header needed up to 1137px, in
+ *  soft and linen; up to 1106px since the ⚙ button went, measured with a
+ *  four-digit review count. Below 1140 it shows a compact form instead,
+ *  described in AppHeader. The page layout does not change here, so this is
+ *  not a tablet tier.
  *
  *  hasHover: whether the pointing device can hover at all. This is a separate
  *  question from width and must not be inferred from it — a tablet with a

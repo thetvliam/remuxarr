@@ -56,6 +56,8 @@ services:
     # is only for the handful of cases you actually want to override.
     env_file:
       - .env
+    # PUID, PGID and UMASK, to run as a chosen user and group instead of
+    # root, go in .env too: see the end of .env.example.
 
     # Stages FFmpeg's temp output here before the final move (see
     # _pick_temp_dir in app/core/ffmpeg.py) — tmpfs (RAM-backed) so

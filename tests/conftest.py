@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 
 # Must be set before ANY test module first imports app.database.session
 # (directly or transitively, e.g. via app.core.worker): that module's
@@ -117,6 +118,50 @@ def _the_revert_lock_is_released_when_a_test_ends():
             f"the test left the revert lock held ({held}); release it "
             f"when the test ends, or every later test in this process "
             f"steps round that file's jobs",
+            pytrace=False,
+        )
+
+
+_REVERT_THREAD = "remuxarr-revert"  # the name restore() gives its thread
+_REVERT_THREAD_WAIT = 10.0          # seconds; a test's revert ends in milliseconds
+
+
+@pytest.fixture(autouse=True)
+def _the_tests_revert_threads_have_ended(monkeypatch):
+    """
+    Fail a test that leaves a revert thread running, once the thread ends.
+
+    POST /api/revert/{id}/restore/ starts a daemon thread and returns, so
+    a test that only checks the response can end with the revert still
+    going. Three in test_revert_routes did. The thread then finished
+    during whichever test came next, and its last act is
+    revert_lock.release(): a scratch test that held the lock for half a
+    second after the first of them found it released, on both runs. Slowed
+    by 200 ms, two of the three were still running when the session ended.
+
+    Waits for the thread before failing, so the next test is never the one
+    it lands in. Requests monkeypatch so that it is set up after it and
+    torn down before its undo: the thread finishes with the state its test
+    gave it. Named to sort after the revert lock guard, so it tears down
+    first and the thread's own release comes before that guard looks. A
+    thread that was already running when the test started is not this
+    test's. tests/test_revert_lock_guard.py runs a leaking test through
+    this file to show it fails.
+    """
+    before = {t for t in threading.enumerate() if t.name == _REVERT_THREAD}
+    yield
+    left = [t for t in threading.enumerate()
+            if t.name == _REVERT_THREAD and t not in before and t.is_alive()]
+    for thread in left:
+        thread.join(_REVERT_THREAD_WAIT)
+    if left:
+        still = sum(t.is_alive() for t in left)
+        pytest.fail(
+            f"the test left {len(left)} revert thread(s) running"
+            + (f", {still} still running after {_REVERT_THREAD_WAIT:.0f} s" if still else "")
+            + "; wait for a revert the test starts (test_revert_routes' client "
+            "fixture does), or it ends during a later test and releases that "
+            "test's revert lock",
             pytrace=False,
         )
 

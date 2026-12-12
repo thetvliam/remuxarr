@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useTheme, alpha, ALPHA, LAYER } from "../../theme";
 import { LED } from "../atoms/LED";
-import { ApiBar } from "./ApiBar";
 import { HeaderToggle, ScanButton, headerToggles } from "./HeaderControls";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -13,11 +12,12 @@ import { HeaderToggle, ScanButton, headerToggles } from "./HeaderControls";
  *     word alone, and scan progress as "✕ 123/456" without STOP and the
  *     brackets. Each shortened control keeps its full meaning in its
  *     accessible name and tooltip. Measured in Chrome with every label at
- *     its longest, the full bar needs up to 1137px and this one up to 854px,
- *     so it fits from the 860px breakpoint up.
+ *     its longest (a four-digit review count), the full bar needs up to
+ *     1106px and this one up to 823px, so it fits from the 860px breakpoint
+ *     up. Both were about 34px wider while the header had its ⚙ button.
  * Mobile:  two-row layout.
  *   Row 1 (always visible): logo, current page label, SCAN, WS indicator,
- *     ⚙ button, ☰ hamburger. SCAN is here rather than in the drawer
+ *     ☰ hamburger. SCAN is here rather than in the drawer
  *     deliberately — see the comment at the button itself.
  *   Drawer (toggled by ☰): nav links, plus the action controls that are NOT
  *     in row 1 — dry run, auto/manual start, pause/resume — as full-width
@@ -129,7 +129,6 @@ const Logo = ({ variant = "mark", height = 28 }) => {
 export const AppHeader = ({
   page, setPage,
   reviewCount,
-  api, setApi, showApiBar, setShowApiBar,
   dryRun, onToggleDryRun,
   autoStart, onToggleAutoStart,
   workerPaused, onTogglePause,
@@ -234,30 +233,6 @@ export const AppHeader = ({
 
       <div style={{ flex: 1 }} />
 
-      {/* Inline API configurator */}
-      {showApiBar && (
-        <div style={{ marginRight: space.lg }}>
-        <ApiBar current={api} onSave={(v) => { setApi(v); setShowApiBar(false); }} />
-        </div>
-      )}
-
-      {/* ⚙ API URL */}
-      <button
-      onClick={() => setShowApiBar(v => !v)}
-      // title is a tooltip, not an accessible name: it is announced
-      // inconsistently and never appears on touch. aria-label is what a
-      // screen reader reads, and aria-expanded says whether the bar is open.
-      aria-label={`API URL: ${api}`}
-      aria-expanded={showApiBar}
-      title={`API: ${api}`}
-      style={{
-        background: "none", border: "none",
-        color: showApiBar ? palette.amber : palette.dim,
-        fontSize: type.size.xl, cursor: "pointer",
-        padding: `0 ${space.xs + 2}px`, fontFamily: type.family,
-      }}
-      >⚙</button>
-
       {toggles.map(t => (
         <HeaderToggle key={t.key} toggle={t} form="bar" compact={isCompact} onClick={t.onToggle} />
       ))}
@@ -329,19 +304,6 @@ export const AppHeader = ({
             <LED color={wsConnected ? palette.green : palette.red} pulse={wsConnected} size={size.ledSize} />
             </span>
 
-            {/* ⚙ API */}
-            <button
-            onClick={() => setShowApiBar(v => !v)}
-            aria-label={`API URL: ${api}`}
-            aria-expanded={showApiBar}
-            style={{
-              background: "none", border: "none",
-              color: showApiBar ? palette.amber : palette.dim,
-              fontSize: type.size.h2, cursor: "pointer",
-              padding: `0 ${space.xxs}px`, fontFamily: type.family,
-            }}
-            >⚙</button>
-
             {/* ☰ Hamburger */}
             <button
             onClick={() => setDrawerOpen(v => !v)}
@@ -358,27 +320,6 @@ export const AppHeader = ({
             {drawerOpen ? "✕" : "☰"}
             </button>
             </header>
-
-            {/* API URL bar — its own row directly under the header, NOT inside the
-              drawer. It used to live in the drawer, so tapping ⚙ with the drawer
-              closed toggled state that nothing was rendering: the button looked
-              broken, and the input only appeared if you happened to open the
-              hamburger afterwards. Out here it behaves like the desktop layout —
-              ⚙ shows and hides it directly, drawer open or closed. */}
-              {showApiBar && (
-                <div style={{
-                  padding: `${space.md}px ${space.xl}px`,
-                  background: palette.card,
-                  borderBottom: `1px solid ${palette.border}`,
-                  position: "relative",
-                  zIndex: LAYER.headerRow,
-                }}>
-                <ApiBar
-                current={api}
-                onSave={(v) => { setApi(v); setShowApiBar(false); }}
-                />
-                </div>
-              )}
 
               {/* Drawer */}
               {drawerOpen && (

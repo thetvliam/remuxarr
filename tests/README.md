@@ -1,8 +1,8 @@
 # Remuxarr test suite
 
-3363 tests across 154 test files, plus 837 frontend tests under
-`frontend/src/**/__tests__/`. Backend line coverage is around 87%, though it is
-not the measure used here — see How these tests are written below.
+3483 tests across 157 test files, plus 845 frontend tests under
+`frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
+How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
 `tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
@@ -22,13 +22,15 @@ directory of its own for the database and for `TEMP_DIR`, removed when it ends,
 unless `REMUXARR_DATABASE_PATH` or `REMUXARR_TEMP_DIR` is set. A path that is
 set is shared by every process, so run serially with either one set. A test
 that leaves the revert lock held fails (conftest's guard): in a parallel run
-the next test in a worker can come from any module. So does a test that leaves
-an app module different from how it found it: a new name, a name holding a
-different object (even an equal one), or a set, dict, list or deque with
-different contents. Change module state with `monkeypatch.setattr` (with
-`raising=False` for a new name) or `monkeypatch.setitem`, which undo it when
-the test ends. Tests that look for their own processes match on an
-argument unique to the run.
+the next test in a worker can come from any module. So does a test that ends
+with a revert still running, once the revert has finished: a revert's last act
+is to release the lock, which in the next test is that test's lock. So does a
+test that leaves an app module different from how it found it: a new name, a
+name holding a different object (even an equal one), or a set, dict, list or
+deque with different contents. Change module state with
+`monkeypatch.setattr` (with `raising=False` for a new name) or
+`monkeypatch.setitem`, which undo it when the test ends. Tests that look for
+their own processes match on an argument unique to the run.
 
 ## What's here
 
@@ -50,8 +52,8 @@ each test decides a file, applies the plan and decides again, which must find
 nothing to do. Judged as untagged, it used to be kept, tagged, and removed by
 the next scan.
 `test_language_answers_keep.py` covers Language Review answers in the keep
-decision: an answered track is judged as the answered language and always
-kept, deciding, applying and deciding again as above. Judged by its old tag,
+decision: an answered track is judged as the answered language, by the keep
+list like a tagged one, deciding, applying and deciding again as above. Judged by its old tag,
 a track answered in a language the keep list does not hold was kept, tagged,
 and removed by the next scan.
 `test_avi_language_tags.py` scans a real AVI under Always Fix with Prefer MP4
@@ -243,6 +245,15 @@ Forge add and undo (issue #65): everything a run wrote belonged to root, with
 the mode its umask left. Giving a file to another owner needs root, so CI,
 which runs the tests as an ordinary user, checks the mode on real files and
 the owner through a recorded `os.chown`.
+`test_entrypoint.py` covers the image's entrypoint, which runs the container as
+PUID:PGID with UMASK: the database, the recycle bin and the temp directory
+given to that user by name and nothing else, then the drop, in the order that
+leaves no root group behind; neither set leaving root and every file as they
+were; one without the other, or a value that is not a number, stopping the
+container. Its unit tests record every call that changes the process, so a run
+as root cannot drop the test process itself; one child process runs it for
+real everywhere, and one, only as root, drops to 99:100 and gives real files
+away.
 `test_kept_file_tags.py` covers the check before a job's or a Forge run's
 output replaces the file: one that would lose any of the file's own tags is
 refused with the file untouched, and a scan does not queue it again while its
@@ -273,7 +284,10 @@ commentary and the rest) through a job, an AC3 Forge add and an undo. FFmpeg
 marks the first of two or more streams of a type default when none is, unless
 the command sets a flag itself, so an MKV's first subtitle used to be turned
 on. The AC3 a Forge add makes takes its AAC's flags but default, so a file
-never gains a second default audio track.
+never gains a second default audio track. A job converting to MP4 keeps which
+audio track is the default, as the one the MP4 enables; FFmpeg decides that,
+not the job's command, so the test is what shows an FFmpeg upgrade changing
+it.
 `test_uncopyable_audio.py` covers audio that cannot be stream-copied (corrupt
 frames, or packets with no timestamps): the job fails once, in both execution
 branches, with a plain explanation, and nothing is re-encoded. It used to be
@@ -390,11 +404,15 @@ nothing.
 `test_subtitle_rename.py`, `test_font_attachment_review.py`,
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
-`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`.
+`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
+`test_answered_sidecar_removal.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
-is what Plex reads.
+is what Plex reads. `test_answered_sidecar_removal.py` covers the other
+outcome: one answered in a language Keep Subtitle Languages does not keep is
+removed, as the track would have been dropped had it been answered before its
+job, unless a revert point records it as changed since the job wrote it.
 `test_font_attachment_review.py` covers the third review gate: a file carrying
 embedded fonts, which only Matroska can hold and which its styled subtitles
 reference by name. Extracting the styled tracks flattens ASS to SRT, so text

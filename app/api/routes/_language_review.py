@@ -44,10 +44,11 @@ from sqlalchemy.orm import Session
 from app.core.scanner import (ScanStats, _load_track_answers, _process_file, probe_ahead,
                               next_free_srt_name,
                               _track_to_dict, descriptors_by_stream)
+from app.core.decision import subtitle_language_kept
 from app.core.langcodes import canonical, two_letter
 from app.core.plex import refresh_in_background
 from app.core import revert_lock
-from app.core.revert_capture import repoint_created_file
+from app.core.revert_capture import created_file_changed, repoint_created_file
 from app.core.sidecar_names import other_code, pending_original
 from app.database.models import MediaFile, QueueItem, RenamedSidecar, Track
 from app.database.session import get_app_settings, get_db
@@ -114,6 +115,85 @@ def _switches_for(kind: LanguageReviewKind, flags) -> set[str]:
     return {by_origin[flag.origin] for flag in flags}
 
 
+def _language_component(parts: list[str], detected: str) -> int | None:
+    """
+    Where the language sits in an extracted subtitle's name, split on dots
+    (Show.und.forced.srt: 1), or None when the name does not carry it. The
+    last match, as the language comes after the video's own name, which can
+    hold the same letters, and before any suffix the extraction added.
+
+    The name may carry either form of the detected code, so the raw one and
+    its mapping are both tried. In practice subtitle flags are always "und"
+    (unmapped, identical both ways); an audio-side caller with a real code
+    would otherwise silently fail to find it.
+    """
+    for needle in (detected, two_letter(detected)):
+        try:
+            return len(parts) - 1 - parts[::-1].index(needle)
+        except ValueError:
+            continue
+    return None
+
+
+def _remove_if_not_kept(flag, lang: str, cfg: dict, db) -> str:
+    """
+    Remove a flagged track's extracted subtitle when its answer is a
+    language the settings do not keep: "removed", "failed" (logged; the
+    question stays), or "rename" for one the caller renames as before.
+
+    A subtitle answered while still in the file goes by Keep Subtitle
+    Languages in the job the answer queues (decision.py, "Language Review
+    answers"): one answered German, with English kept, is dropped. One
+    answered after its job extracted it is no longer in the file for a job
+    to drop, so the answer settles it here, by the same rule
+    (decision.subtitle_language_kept). Renamed and kept, as it used to be,
+    the same answer left a German sidecar or none depending on whether it
+    came before the job or after.
+
+    Renamed instead, not removed:
+
+      • a language the settings keep, a forced subtitle under Keep Forced
+        Subtitles included (the name says forced, as the extraction wrote
+        it after the language);
+      • a name that does not carry the language it was extracted under, so
+        is not recognisably the file the question is about; the rename then
+        declines and the question stays;
+      • a file a revert point records with a different size or modification
+        time, edited or replaced since the job wrote it
+        (revert_capture.created_file_changed): a revert leaves such a file
+        alone, and so does this.
+
+    With revert on, the job's revert point still holds the track, and a
+    revert puts it back in the file; its record of the sidecar is left as
+    it is, as a revert passes over a created file that has gone. With
+    revert off nothing holds it: the answer, given beside the file's name
+    on the Review page, is the decision.
+    """
+    path = flag.extracted_path
+    parts = os.path.basename(path).split(".")
+    index = _language_component(parts, flag.detected_language or "und")
+    if index is None:
+        return "rename"
+    if subtitle_language_kept(cfg, lang, "forced" in parts[index + 1:-1]):
+        return "rename"
+    if created_file_changed(db, flag.file_id, path):
+        logger.info(
+            "Not removing %s, answered %s: it has changed since the job "
+            "wrote it, so it is renamed instead", path, lang,
+        )
+        return "rename"
+    try:
+        os.remove(path)
+    except OSError as exc:
+        logger.warning("Could not remove %s: %s", path, exc)
+        return "failed"
+    logger.info(
+        "Removed %s: answered %s in Subtitle Language Review, which Keep "
+        "Subtitle Languages does not keep", path, lang,
+    )
+    return "removed"
+
+
 def _rename_extracted_subtitle(flag, lang: str, db=None,
                                mode: str = "keep_both") -> str | None:
     """
@@ -173,18 +253,7 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
     lang_tag = two_letter(lang)
 
     parts = name.split(".")
-    # The extracted name may carry either form of the detected code, so try
-    # the raw one and its mapping before giving up. In practice subtitle
-    # flags are always "und" (unmapped, identical both ways); an audio-side
-    # caller with a real code would otherwise silently fail to find it.
-    detected = flag.detected_language or "und"
-    index = None
-    for needle in (detected, two_letter(detected)):
-        try:
-            index = len(parts) - 1 - parts[::-1].index(needle)
-            break
-        except ValueError:
-            continue
+    index = _language_component(parts, flag.detected_language or "und")
     if index is None:
         logger.info(
             "Not renaming %s: its name does not carry the language it was "
@@ -472,6 +541,13 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
         # nor an error. They were reported as errors, and the Review page
         # turned that into a red "not updated" toast.
         results = {"applied": 0, "errors": [], "deferred": [], "dry_run": dry_run}
+        # Subtitle Language Review also lists the extracted subtitles an
+        # answer removed, as their language is not kept
+        # (_remove_if_not_kept), for the Review page to say so: it deletes a
+        # file, which a rename never did. Audio has no sidecars, so its reply
+        # has nothing to list.
+        if kind.slug == "subtitle":
+            results["removed"] = []
         # Files this leaves with nothing to change them, for Plex once
         # everything is committed. See queue.left_alone_after_review.
         left_alone: list[str] = []
@@ -621,9 +697,25 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                 # file is reported among the errors, which the Review page
                 # counts. An answer for a track still in the file is stored
                 # above and needs no file, so its question goes regardless.
-                not_renamed = []
+                #
+                # An extracted subtitle answered in a language the settings
+                # do not keep is removed rather than renamed, as the track
+                # would have been dropped had it been answered before its
+                # job (_remove_if_not_kept). One that cannot be removed
+                # keeps its question, as one that cannot be renamed does.
+                # Only subtitle flags have sidecars, so audio never gets
+                # this far.
+                not_renamed, not_removed = [], []
                 srt_mode = app_cfg.get("existing_srt_handling", "keep_both")
                 for flag in flags:
+                    if flag in extracted:
+                        outcome = _remove_if_not_kept(flag, lang, app_cfg, db)
+                        if outcome == "removed":
+                            results["removed"].append(flag.extracted_path)
+                            continue
+                        if outcome == "failed":
+                            not_removed.append(flag)
+                            continue
                     settled = _rename_extracted_subtitle(flag, lang, db, srt_mode)
                     if flag in extracted and settled is None:
                         not_renamed.append(flag)
@@ -634,9 +726,20 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                 # because the track itself is gone from the file and only the
                 # filename is still correctable.
                 for flag in flags:
-                    if flag not in not_renamed:
+                    if flag not in not_renamed and flag not in not_removed:
                         db.delete(flag)
                 db.commit()
+                if not_removed:
+                    names = ", ".join(os.path.basename(f.extracted_path)
+                                      for f in not_removed)
+                    results["errors"].append({
+                        "file_id": file_id,
+                        "error": (
+                            f"{names} could not be removed (see the log for "
+                            f"why), so {'it is' if len(not_removed) == 1 else 'they are'} "
+                            f"still asked about in Review"
+                        ),
+                    })
                 if not_renamed:
                     names = ", ".join(os.path.basename(f.extracted_path)
                                       for f in not_renamed)

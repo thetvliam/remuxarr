@@ -12,6 +12,17 @@ beside them.
 
 The AC3 a Forge add makes takes the flags of the AAC it is encoded from,
 all but default, so a file never gains a second default audio track.
+
+A job converting to MP4 keeps which audio track is the default. Verified
+by mutation, 3 applied, 3 killed, run against the full suite before and
+after the test was added: build_ffmpeg_command without KEEP_STREAM_FLAGS
+(killed by the command and MKV job tests before and after; the MP4 test
+passes under it, as an MP4's enabled flags do not depend on it), mapping
+the kept audio in reverse order (killed by 18 tests before, the MP4 test
+too after), and clearing every audio track's default, standing in for an
+FFmpeg that stopped writing the enabled flag (survived the suite before;
+killed only by the MP4 test, which then found German, the first track,
+enabled).
 """
 
 import asyncio
@@ -133,6 +144,55 @@ def test_a_job_leaves_every_kept_streams_flags_as_they_were(tmp_path, settings):
     result = asyncio.run(execute_ffmpeg(str(source), str(source), decision, tracks, job_id=1))
     assert result.success, result.error
     assert _flags(result.output_path) == before[:5]
+
+
+@ffmpeg_required
+def test_a_job_converting_to_mp4_keeps_which_audio_track_is_the_default(tmp_path, settings):
+    """
+    The README and Prefer MP4 Container's description say an MP4 keeps
+    which audio track is the default; they used to say it lost it. An MP4
+    has no default flag: FFmpeg enables the default track of each kind and
+    disables the rest of its kind, and ffprobe reads enabled as default.
+    The jobs' KEEP_STREAM_FLAGS changes nothing in an MP4 (measured with
+    FFmpeg 8.1.3), so FFmpeg decides this, and an FFmpeg that stopped doing
+    it fails here rather than leaving those two texts wrong. The default
+    here is the second audio track, so taking the first of each kind, which
+    the muxer does when there is no default, cannot pass. The tracks keep
+    their order, which is what a player that ignores the flag (Plex) goes
+    by.
+    """
+    from app.core.ffmpeg import execute_ffmpeg
+
+    video, surround, stereo = _inputs(tmp_path)
+    source = tmp_path / "source.mkv"
+    _ffmpeg("-i", video, "-i", surround, "-i", stereo,
+            "-map", "0", "-map", "1", "-map", "2", "-c", "copy",
+            "-metadata:s:a:0", "language=ger", "-metadata:s:a:1", "language=jpn",
+            "-disposition:v:0", "0", "-disposition:a:0", "0", "-disposition:a:1", "default",
+            str(source))
+    before = _flags(source)
+    assert before == [("video", set()), ("audio", set()), ("audio", {"default"})], \
+        "fixture changed"
+
+    tracks = extract_tracks(probe_file(str(source)))
+    decision = analyze_file(
+        make_file_info(path=str(source), container="mkv"), tracks,
+        {**settings, "prefer_mp4_container": True, "keep_audio_languages": ["deu", "jpn"]},
+    )
+    assert decision.target_container == "mp4", "fixture changed"
+    assert not [a for a in decision.actions if a.action_type == "drop_track"], "fixture changed"
+
+    result = asyncio.run(execute_ffmpeg(str(source), str(tmp_path / "source.mp4"),
+                                        decision, tracks, job_id=1))
+    assert result.success, result.error
+    streams = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_streams", "-of", "json", result.output_path],
+        capture_output=True, text=True, check=True,
+    ).stdout)["streams"]
+    assert [(s["codec_type"], (s.get("tags") or {}).get("language")) for s in streams] == \
+        [("video", "und"), ("audio", "ger"), ("audio", "jpn")]
+    assert _flags(result.output_path) == \
+        [("video", {"default"}), ("audio", set()), ("audio", {"default"})]
 
 
 # ── AC3 Forge ───────────────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ The restore endpoint returns as soon as the work is RUNNING, so the tests
 assert what it refuses and what it starts, not what it produces. What it
 produces is tested against real files in test_revert_execution.py.
 
-Verified by mutation, 30 applied, 30 killed:
+Verified by mutation, 33 applied, 33 killed:
 
   • Single-flight check removed                      → killed
   • Flag not rolled back when the thread fails to
@@ -74,11 +74,21 @@ surviving the suite as it stood first:
 Two for whether a point stores tracks, each surviving this file and
 test_revert_match.py first: the attached listing, and the unmatched one,
 always saying it does. Both killed by
-test_the_listing_says_whether_each_point_stores_tracks.
+test_the_listing_says_whether_each_point_stores_tracks. (They took the
+count to 32; the header still said 30 until the next one was added.)
+
+One for the client fixture waiting for a revert its test started, which
+it once did not: three tests ended with the revert still running, and
+its release() landed in the next test. Leaving the wait out survived three
+full parallel runs with conftest's thread guard in place, as those
+reverts often ended in time; it is killed by
+test_the_fixture_waits_for_a_revert_the_test_started, whose revert is
+slowed so that it outlasts the test.
 
 No equivalent mutants.
 """
 import json
+import threading
 
 import pytest
 
@@ -134,9 +144,18 @@ def client(tmp_path, monkeypatch):
     from app.main import app
 
     app.dependency_overrides[session_mod.get_db] = lambda: factory()
+    already_running = {t for t in threading.enumerate() if t.name == "remuxarr-revert"}
     try:
         yield TestClient(app), factory(), recycle
     finally:
+        # Wait for any revert the test started before putting anything
+        # back. Three tests here checked only restore()'s response and
+        # ended with its thread still going; it ran on into the next test
+        # and released that test's revert lock (conftest's
+        # _the_tests_revert_threads_have_ended fails a test that does so).
+        for thread in threading.enumerate():
+            if thread.name == "remuxarr-revert" and thread not in already_running:
+                thread.join(10)
         app.dependency_overrides.clear()
         revert_lock.release()
 
@@ -452,6 +471,32 @@ def test_a_finished_queue_item_does_not_block_a_revert(client):
     started = api.post(f"/api/revert/{point.id}/restore/")
 
     assert started.status_code == 200
+
+
+def test_the_fixture_waits_for_a_revert_the_test_started(client, monkeypatch):
+    """
+    The client fixture waits for a revert its test started. Whether the
+    three tests that start one end with it still running depends on
+    timing: in a full parallel run they often finished in time, so leaving
+    the wait out passed. Slowed here, the revert outlasts the test every
+    time, and conftest's guard fails the test unless the fixture waited.
+    """
+    import time
+
+    import app.api.routes.revert as revert_routes
+
+    api, db, recycle = client
+    _media, point, _sidecar = _seed(db, recycle)
+    real = revert_routes._run_revert
+
+    def slow(*args):
+        time.sleep(0.3)
+        real(*args)
+
+    monkeypatch.setattr(revert_routes, "_run_revert", slow)
+
+    assert api.post(f"/api/revert/{point.id}/restore/").status_code == 200
+    assert any(t.name == "remuxarr-revert" for t in threading.enumerate())
 
 
 def test_a_second_revert_is_refused_while_one_is_running(client, monkeypatch):

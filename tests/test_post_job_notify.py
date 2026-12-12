@@ -88,6 +88,12 @@ here; the job's dispatch is killed in test_post_job_broadcast.py. The
 tenth, the enabled check removed, was already killed by
 test_a_service_switched_off_is_not_notified, since the lookup shares that
 check with the notifications, and is not claimed.
+
+An HTTP error from the Sonarr or Radarr lookup is closed where it is
+caught, as it holds the service's response. One mutant, the close removed,
+surviving the whole suite first and killed by
+test_an_http_error_from_a_lookup_is_closed (and, through Python 3.14's
+report of the error left open, by the test after it in its worker).
 """
 import asyncio
 import json
@@ -1083,6 +1089,22 @@ def test_a_failed_sonarr_lookup_still_asks_radarr(monkeypatch):
 
     assert [service for service, _ in asked] == ["sonarr", "radarr"]
     assert [n[0] for n in notified] == ["Radarr"]
+
+
+def test_an_http_error_from_a_lookup_is_closed(monkeypatch):
+    """
+    It holds the service's response, and the connection with it, until it
+    is closed; left to the garbage collector, Python 3.14 reports it.
+    """
+    import io
+    import urllib.error
+
+    error = urllib.error.HTTPError("u", 503, "Unavailable", {}, io.BytesIO(b""))
+
+    asked, notified, _ = _drive_find(monkeypatch, {"sonarr": error, "radarr": 22})
+
+    assert [service for service, _ in asked] == ["sonarr", "radarr"]
+    assert error.fp.closed, "the handler left the error, and its response, open"
 
 
 def test_a_file_neither_service_holds_tells_neither(monkeypatch):

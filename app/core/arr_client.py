@@ -63,7 +63,7 @@ def _request(
     return json.loads(raw) if raw else None
 
 
-def arr_post(base_url: str, api_key: str, body: dict) -> dict:
+def arr_post(base_url: str, api_key: str, body: dict):
     """POST to /api/v3/command. See _request for the base_url rule."""
     return _request(base_url, api_key, "/api/v3/command", "POST", body=body)
 

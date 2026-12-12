@@ -428,3 +428,32 @@ describe("App — Ask again in the details window", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /ASK AGAIN/ })).toBeNull());
   });
 });
+
+/**
+ * Every request goes to the page's own address. App hands useAppData's api
+ * to the pages and panels, and the header used to have a box for changing
+ * it. With the box gone the address cannot be corrected from the screen, so
+ * the hand-over is pinned here. The fetch stub answers by the path anywhere
+ * in the URL, so it alone cannot tell "undefined/api/..." from the real
+ * address; this test reads the URLs themselves. useAppData's tests pin how
+ * the address is worked out.
+ *
+ * Verified by mutation, 1 applied, 1 killed: useAppData's return leaving out
+ * api, which survived the whole frontend suite with useAppData's address
+ * tests in place. Release notes and History (opened from its tab) fetch with
+ * the api App gives them.
+ */
+describe("App — the address its requests go to", () => {
+  it("sends every request to the page's own address", async () => {
+    render(<ThemeProvider><App /></ThemeProvider>);
+    expect(await screen.findByText("Queue is empty")).toBeTruthy();
+
+    fireEvent.click(tab("HISTORY"));
+    expect(await screen.findByPlaceholderText("Search all history by filename…")).toBeTruthy();
+
+    const urls = () => fetch.mock.calls.map(([url]) => String(url));
+    await waitFor(() => expect(urls().some((u) => u.includes("/api/release-notes"))).toBe(true));
+    await waitFor(() => expect(urls().some((u) => u.includes("/api/history"))).toBe(true));
+    expect(urls().filter((u) => !u.startsWith(`${window.location.origin}/api/`))).toEqual([]);
+  });
+});

@@ -407,6 +407,14 @@ describe("useActions — dismissItem", () => {
 
 /* ── Queue actions ──────────────────────────────────────────────────────── */
 
+/* A refused removal gives the server's reason, as a refused retry does: the
+ * job has started (400, "Cannot cancel item with status 'processing'") or is
+ * gone (404). Every refusal read "Failed to remove item".
+ *
+ * Verified by mutation, 2 applied, 2 killed, both surviving the whole
+ * frontend suite without the refusal test first (with this block's two
+ * toasts brought to the new wording): the reason left out, and read from
+ * another field. */
 describe("useActions — dismissQueueItem", () => {
   it("treats a non-ok response as a failure, not just a thrown one", async () => {
     // fetch only rejects on a network failure, so a catch alone let a 500
@@ -414,16 +422,26 @@ describe("useActions — dismissQueueItem", () => {
     mockFetch({ ok: false });
     await useSubject().dismissQueueItem(ITEM);
 
-    expect(deps.toast).toHaveBeenCalledWith("Failed to remove item", "error");
+    expect(deps.toast).toHaveBeenCalledWith("Could not remove Movie.mkv", "error");
     expect(deps.toast).not.toHaveBeenCalledWith(
       expect.stringMatching(/removed from queue/i), expect.anything());
+  });
+
+  it("gives the server's reason when it refuses", async () => {
+    // The worker can take the job between the queue showing it and the
+    // click; the refusal says so, and the toast used to drop it.
+    mockFetch({ ok: false, body: { detail: "Cannot cancel item with status 'processing'" } });
+    await useSubject().dismissQueueItem(ITEM);
+
+    expect(deps.toast).toHaveBeenCalledWith(
+      "Could not remove Movie.mkv: Cannot cancel item with status 'processing'", "error");
   });
 
   it("reports failure on a network error too", async () => {
     mockFetch({ throws: true });
     await useSubject().dismissQueueItem(ITEM);
 
-    expect(deps.toast).toHaveBeenCalledWith("Failed to remove item", "error");
+    expect(deps.toast).toHaveBeenCalledWith("Could not remove Movie.mkv", "error");
   });
 
   it("tags the invalidation 'failed', because the item becomes 'cancelled'", async () => {

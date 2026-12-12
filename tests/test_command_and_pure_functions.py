@@ -20,11 +20,12 @@ FASTSTART
   observable by inspecting the produced file.
 
 PATH TRANSLATION AND SCHEDULE WINDOWS
-  translate_path_to_plex (plex.py, 11% covered) and _within_window
-  (scheduler.py, 14% covered) are pure functions with no I/O and no fixtures
-  required. Both decide whether an external side effect happens at all — a
-  wrong mapping silently notifies nothing, a wrong window silently scans at
-  the wrong time — so both fail quietly by construction.
+  translate_path_to_plex (plex.py, 11% covered before these tests) and
+  _within_window (scheduler.py, 14% before these tests) are pure functions
+  with no I/O and no fixtures required. Both decide whether an external side
+  effect happens at all — a wrong mapping silently notifies nothing, a wrong
+  window silently scans at the wrong time — so both fail quietly by
+  construction.
 """
 import pytest
 

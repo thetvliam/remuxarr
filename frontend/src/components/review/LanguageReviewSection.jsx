@@ -343,6 +343,18 @@ export const LanguageReviewSection = ({
                         preview ? "preview" : "success",
                     );
                 }
+                // Extracted subtitles the answer removed, because their
+                // language is not kept. Said separately from the line above:
+                // that one counts files answered, and this answer deleted a
+                // file beside the video, which a rename never did.
+                const removed = Array.isArray(data.removed) ? data.removed.length : 0;
+                if (removed > 0) {
+                    toast?.(
+                        `Removed ${removed} subtitle file${removed === 1 ? "" : "s"} ` +
+                        `answered in a language ⟦Keep Subtitle Languages⟧ does not keep`,
+                        "neutral",
+                    );
+                }
                 if (deferred > 0) {
                     toast?.(
                         `${lang.toUpperCase()} saved for ${deferred} file${deferred === 1 ? "" : "s"} ` +

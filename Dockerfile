@@ -98,7 +98,9 @@ COPY --from=ffmpeg-downloader /usr/local/bin/ffmpeg  /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-downloader /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
 # MKVToolNix (mkvmerge, mkvpropedit, mkvextract), pinned to one exact
-# package, checked by its SHA-256, as FFmpeg is. Nothing runs it yet.
+# package, checked by its SHA-256, as FFmpeg is. What the app runs each of
+# them for, and what it does without them, is in app/config.py beside
+# their paths.
 #
 # Why not Debian's own package: trixie ships 92.0 and moves it with point
 # releases, and CI runs on Ubuntu, whose archive has another version again
@@ -210,6 +212,14 @@ ENV REMUXARR_DATABASE_PATH=/config/remuxarr.db \
     REMUXARR_RECYCLE_DIR=/recycle \
     REMUXARR_VERSION=$VERSION \
     REMUXARR_COMMIT=$COMMIT
+
+# Runs CMD, as the user and group PUID and PGID name when they are set,
+# after giving that user Remuxarr's database, recycle bin and temp
+# directory; as root, as before, when neither is set. app/entrypoint.py
+# says why it does each of these and what it leaves alone. Exec form, and
+# the entrypoint execs CMD in its place, so uvicorn is still PID 1. Python
+# rather than setpriv or gosu, so nothing is installed for it.
+ENTRYPOINT ["python", "-m", "app.entrypoint"]
 
 CMD ["uvicorn", "app.main:app", \
      "--host", "0.0.0.0", \

@@ -92,7 +92,10 @@ test_a_keep_list_changed_after_answering_decides_at_the_next_recheck run
 item 32 for real: an audio answer goes by the keep list, and an answered
 track outside it is removed. test_answering_one_of_two_untagged_tracks_
 tags_the_other_in_the_same_job is the real re-check of what Always Fix
-does once an answer counts as a tag. Their mutation record is in
+does once an answer counts as a tag. test_a_subtitle_answer_outside_the_
+keep_list_removes_the_track and test_a_keep_list_changed_after_answering_
+decides_a_subtitle_at_the_next_recheck run item 33 the same way for
+subtitles, on a file the scan leaves alone. Their mutation record is in
 test_language_answers_keep.py.
 
 Since then the lib fixture, and the re-key test, keep Japanese as well as
@@ -995,3 +998,105 @@ def test_a_keep_list_changed_after_answering_decides_at_the_next_recheck(lib):
 
     _recheck(lib)
     assert not _pending(lib), "the second re-check queued another job"
+
+
+# ── Item 33 for real: subtitle answers go by the keep list ──────────────────
+
+def _subtitle_languages(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "s",
+         "-show_entries", "stream_tags=language", "-of", "json", str(path)],
+        capture_output=True, text=True, check=True)
+    return [(s.get("tags") or {}).get("language") for s in json.loads(out.stdout)["streams"]]
+
+
+@pytest.fixture
+def subs(database):
+    """
+    Movie.mkv with English audio and two untagged text subtitles, scanned
+    under Ask for subtitles with extraction off and the file kept Matroska:
+    nothing to do, and each subtitle a question in Subtitle Language Review.
+    """
+    from app.core import scanner
+    from app.database.models import AppSetting, QueueItem, SubtitleLanguageFlag
+
+    factory, library = database.Session, database.library
+    srts = []
+    for n in (1, 2):
+        srt = library.parent / f"line{n}.srt"
+        srt.write_text(f"1\n00:00:00,000 --> 00:00:00,900\nLine {n}\n")
+        srts.append(srt)
+    video = library / "Movie.mkv"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=1",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+        "-i", str(srts[0]), "-i", str(srts[1]),
+        "-map", "0:v", "-map", "1:a", "-map", "2", "-map", "3",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-c:s", "srt", "-metadata:s:a:0", "language=eng",
+        "-f", "matroska", str(video)], check=True)
+
+    with factory() as db:
+        for key, value in (("fix_undefined_language", "always_ask"),
+                           ("extract_text_subtitles_to_srt", False),
+                           ("prefer_mp4_container", False),
+                           ("keep_audio_languages", ["eng"]),
+                           ("keep_forced_subtitles", False)):
+            db.merge(AppSetting(key=key, value=json.dumps(value)))
+        db.commit()
+        scanner.scan_library(db, [str(library)], force_probe=True)
+        assert [q.status for q in db.query(QueueItem)] == ["skipped"], "the scan queued a job"
+        assert db.query(SubtitleLanguageFlag).count() == 2, "no questions to answer"
+    assert _subtitle_languages(video) == [None, None]
+    return database
+
+
+def _answer_subtitle(lib, stream, language):
+    from app.api.routes._language_review import ApplyRequest
+    from app.api.routes.subtitle_language import apply_language
+    from app.database.models import SubtitleLanguageFlag
+
+    with lib.Session() as db:
+        flag = (db.query(SubtitleLanguageFlag)
+                .filter(SubtitleLanguageFlag.stream_index == stream).one())
+        return apply_language(ApplyRequest(flag_ids=[flag.id], target_language=language), db)
+
+
+def test_a_subtitle_answer_outside_the_keep_list_removes_the_track(subs):
+    """
+    Item 33: two untagged subtitles, English kept, answered German and
+    English together. The German one is removed in the job that tags the
+    English one. It used to be tagged German and kept, and Re-check Scanned
+    Files kept it too.
+    """
+    _set(subs, "keep_subtitle_languages", ["eng"])
+    _answer_subtitle(subs, 2, "ger")
+    _answer_subtitle(subs, 3, "eng")
+    _run_next(subs)
+    assert _subtitle_languages(_state(subs).path) == ["eng"]
+
+    _recheck(subs)
+    assert not _pending(subs), "the re-check queued another job"
+
+
+def test_a_keep_list_changed_after_answering_decides_a_subtitle_at_the_next_recheck(subs):
+    """
+    Both answers given while German is kept: both subtitles are tagged and
+    kept. German is then taken out of the keep list, and Re-check Scanned
+    Files removes the German subtitle.
+    """
+    _set(subs, "keep_subtitle_languages", ["eng", "ger"])
+    _answer_subtitle(subs, 2, "ger")
+    _answer_subtitle(subs, 3, "eng")
+    _run_next(subs)
+    assert _subtitle_languages(_state(subs).path) == ["ger", "eng"]
+
+    _set(subs, "keep_subtitle_languages", ["eng"])
+    _recheck(subs)
+    assert len(_pending(subs)) == 1, "the re-check queued no job"
+    _run_next(subs)
+    assert _subtitle_languages(_state(subs).path) == ["eng"]
+
+    _recheck(subs)
+    assert not _pending(subs), "the second re-check queued another job"

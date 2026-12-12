@@ -37,13 +37,24 @@ so the tests exercise the real response-shape handling — the nested
 Metadata/Media/Part/Stream walking is where the actual bugs recorded in this
 module's docstrings live.
 
-Verified by mutation: 51 mutations of plex.py, of which 50 are killed by at
-least one test here. The survivors are equivalent, checked rather than
-assumed:
+Verified by mutation when this file was written (c02412d): 48 mutations of
+plex.py, 46 killed by at least one test here. No total has been kept since:
+08cde4b moved the path prefix rule, and the mutants aimed at it, to
+pathmap.swap_prefix without recounting, and each later addition below
+records its own. Two mutants survived, both equivalent, checked rather than
+assumed, and both run again against the whole suite when this record was
+corrected (it had read 51 and 50 while listing these two). The first has
+since been retired by deleting the line it mutated, so one survivor is left:
 
   • dropping `if "=" not in entry: continue` from translate_path_to_plex —
-    the later `if local and plex` guard rejects the same entries, and the
-    outputs are identical across every malformed mapping shape.
+    the later `if local and plex` guard rejected the same entries: one with
+    no "=" partitions to an empty Plex half. The line was removed rather
+    than kept with nothing able to defend it. The guard now does that job
+    alone, and both of its halves are pinned: `if local:` is killed by the
+    "/media=" case of test_malformed_mappings_are_ignored and by
+    test_command_and_pure_functions'
+    test_path_translation_ignores_malformed_entries, `if plex:` by the
+    "=/data" case.
   • `if translated is not None` becoming `if translated` in
     translate_path_to_plex, after the prefix rule moved to
     pathmap.swap_prefix. The two differ only when swap_prefix returns an
@@ -72,6 +83,14 @@ kills narrowing notify_plex_new_file's `except urllib.error.HTTPError`,
 which used to survive here as equivalent: the bare `except Exception`
 below it caught the same error and only the log line changed, but that
 clause does not close it.
+
+Four handlers for any failure can receive one as well (the section
+listing, a section's items, the episode listing and the language check),
+and now close it. Four mutants, one close removed from each, all surviving
+the whole suite first and each killed by its own case of the same test.
+Each also failed the test after it in its worker: the error left open was
+collected there, and Python 3.14 reported it, which is what the close is
+for.
 """
 import urllib.error
 
@@ -719,17 +738,44 @@ def _connection_check_fails(plex, error):
     plex.test_plex_connection(URL, TOKEN)
 
 
-@pytest.mark.parametrize("fail", [_refresh_fails, _analyze_fails, _connection_check_fails],
-                         ids=["refresh", "analyze", "connection check"])
+def _section_listing_fails(plex, error):
+    plex._routes["/library/sections"] = error
+    assert plex._find_section_for_path(URL, TOKEN, "/data/tv/ep.mkv") is None
+
+
+def _section_items_fail(plex, error):
+    plex._routes["/library/sections/3/all"] = error
+    assert plex._get_section_items(URL, TOKEN, 3) == {}
+
+
+def _episode_listing_fails(plex, error):
+    # A top-level item with no file of its own is a show, whose episodes
+    # are asked for next.
+    plex._routes["/library/sections/3/all"] = {"MediaContainer": {"Metadata": [{"ratingKey": 40}]}}
+    plex._routes["/library/metadata/40/grandchildren"] = error
+    assert plex._get_section_items(URL, TOKEN, 3) == {}
+
+
+def _language_check_fails(plex, error):
+    plex._routes["/library/metadata/9"] = error
+    assert plex._audio_languages_match(URL, TOKEN, 9, ["eng"]) is None
+
+
+@pytest.mark.parametrize(
+    "fail",
+    [_refresh_fails, _analyze_fails, _connection_check_fails, _section_listing_fails,
+     _section_items_fail, _episode_listing_fails, _language_check_fails],
+    ids=["refresh", "analyze", "connection check", "section listing", "section items",
+         "episode listing", "language check"])
 def test_an_http_error_plex_returns_is_closed_where_it_is_caught(plex, fail):
     """
     The error a failed request raises holds the server's response, and the
     connection with it, until something closes it. Left to the garbage
     collector, Python 3.14 reports it (ResourceWarning: Implicitly cleaning
     up <HTTPError ...>), and earlier versions clean up without a word. One
-    case for each place plex.py catches an HTTPError by name. The test keeps
-    its own reference to the error, so nothing but that handler can have
-    closed it.
+    case for each place plex.py catches an HTTPError, by name or in a
+    handler for any failure. The test keeps its own reference to the error,
+    so nothing but that handler can have closed it.
     """
     import io
 
