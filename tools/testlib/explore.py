@@ -38,7 +38,11 @@ Each profile is checked against invariants instead:
      title above all. Its language is check 4's, and DURATION and ENCODER
      are the muxer's own. A Matroska track's other tags going in a
      conversion to MP4, which has no place for them, is an accepted loss:
-     a conversion is not refused over one, the user's call.
+     a conversion is not refused over one, the user's call. The same goes
+     after each AC3 Forge add and undo below, against the file before the
+     add and leaving out the AC3 an add makes, reported under this number
+     too: there any lost tag is a finding, as Forge copies every track into
+     the same container.
  27. Every kept video stream keeps its Dolby Vision configuration record,
      field for field. The same goes after each AC3 Forge add and undo and
      each revert below, reported under this number too.
@@ -55,7 +59,10 @@ Each profile is checked against invariants instead:
      kept in the same second in an MP4, which holds whole seconds. A
      conversion to MP4 under Tags an MP4 Can't Hold's drop_tags may lose
      the tags the worker found an MP4 would lose, an accepted loss, and no
-     others.
+     others. The same goes after each AC3 Forge add and undo below, against
+     the file before the add, reported under this number too: there any
+     lost tag is a finding, as the worker refuses a Forge run that would
+     lose one before it replaces the file (check 20).
  31. Every kept track of a Matroska original whose language has a region
      or a script (BCP 47, as mkvmerge reads it: en-GB, zh-Hans) keeps
      exactly that tag, unless the plan gives the track a language.
@@ -71,7 +78,10 @@ Each profile is checked against invariants instead:
      mkvmerge wrote. After each revert below, reported under these numbers,
      any loss is a finding: a revert writes them all back from its point,
      unless mkvmerge numbers the original's tracks differently from
-     ffprobe, where it writes none.
+     ffprobe, where it writes none. After each AC3 Forge add and undo below
+     of a Matroska, against the file before the add and leaving out the AC3
+     an add makes, reported under these numbers too, any loss is a finding:
+     nothing decides one.
  34. A Matroska output is written by mkvmerge exactly when it keeps
      something FFmpeg drops (31 to 33) and nothing stops it: a WebM, tracks
      numbered differently from ffprobe, a kept track's old language code
@@ -136,6 +146,7 @@ function and the worker runs the Forge jobs:
      packet for packet.
  25. No Forge temp file or unfinished Forge job is left, and nothing in
      the library changed but the forged files.
+Checks 26, 27, 30 and 31 to 33 above run after each add and each undo too.
 
 Then, with revert on, every revert point is restored through the app's own
 restore_revert_point (a file check 7 found queued again is skipped, as the
@@ -1689,8 +1700,9 @@ def run_child(spec_path: str) -> None:
 def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: bool) -> dict:
     """
     Queue every Forge candidate through the app's own route function, run
-    the Forge jobs through the worker, and check the result (20 to 23);
-    with `undo`, undo every add the same way and check that (24). Then 25.
+    the Forge jobs through the worker, and check the result (20 to 23, and
+    26, 27, 30 and 31 to 33); with `undo`, undo every add the same way and
+    check that (24, and the same five). Then 25.
     Returns counts for summary.json.
     """
     import asyncio
@@ -1716,13 +1728,14 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
             media = db.get(MediaFile, item["id"])
             pre = probe(media.path)
             pre_holds = stream_hashes(media.path, pre)
+            pre_meta = matroska_meta(media.path)
             try:
                 job = add_to_queue(QueueForgeRequest(file_id=media.id), db)
             except HTTPException as exc:
                 find(20, media.path, f"a Forge candidate was refused: {exc.detail}")
                 continue
             added[media.id] = {"job": job["id"], "path": media.path, "pre": pre,
-                               "pre_holds": pre_holds}
+                               "pre_holds": pre_holds, "pre_meta": pre_meta}
     asyncio.run(run_forge_jobs())
 
     forged = []
@@ -1795,6 +1808,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
             dovi = dovi_difference(j["pre"], post, "after the add")
             if dovi:
                 find(27, j["path"], dovi)
+            _forge_tag_checks(find, j, post, marked[0], rest == was, "after the add")
             j["post"] = post
 
     # 23. A rescan queues nothing for a forged file that had nothing left to
@@ -1849,6 +1863,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
                     dovi = dovi_difference(j["pre"], post, "after the undo")
                     if dovi:
                         find(27, j["path"], dovi)
+                    _forge_tag_checks(find, j, post, None, now == was, "after the undo")
                     holds = stream_hashes(j["path"], post)
                     if j["pre_holds"] is None or holds is None:
                         if j["pre_holds"] is not None:   # check 21 said so otherwise
@@ -1883,6 +1898,42 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
         if rec["exception"]:
             find(20, "", f"exception logged by {rec['logger']}: {rec['message']}")
     return {"candidates": len(added), "forged": len(forged), "undone": undone}
+
+
+def _forge_tag_checks(find, j: dict, post: dict, ac3: int | None, paired: bool,
+                      where: str) -> None:
+    """
+    Checks 26, 30 and 31 to 33 between a file before an AC3 Forge add
+    (j["pre"], j["pre_meta"]) and after the add or its undo (post), ac3
+    being the stream the add made (None after an undo). A Forge run copies
+    every track into the same container, so nothing here is an accepted
+    loss: the worker refuses one that would lose a file's own tag before it
+    replaces the file (check 20 lists that), and nothing decides any other.
+    Track tags are paired only where checks 21 and 24 found the same
+    streams in the same order (paired); otherwise those report it.
+    """
+    path, pre = j["path"], j["pre"]
+    lost = lost_own_tags(pre, post, whole_seconds=is_mp4(post))
+    if lost:
+        find(30, path, f"lost or changed its own tag(s) {', '.join(lost)} {where}")
+    if paired:
+        kept = [st for st in post["streams"] if st["index"] != ac3]
+        for s, t in zip(pre["streams"], kept):
+            lost = lost_track_tags(s, t)
+            if lost:
+                find(26, path, f"{s.get('codec_type')} stream {s['index']} lost or changed "
+                               f"its tag(s) {', '.join(lost)} {where}")
+    was = j["pre_meta"]
+    if was is None or was["chapters"] is None:
+        return
+    now = matroska_meta(path)
+    if now is None or now["chapters"] is None:
+        find(31, path, f"mkvmerge does not read it as Matroska {where}")
+        return
+    # The AC3 is a track of the file mkvmerge reads too, numbered as
+    # ffprobe numbers it (matroska_meta): it is not one of the original's.
+    now = {**now, "tracks": [t for t in now["tracks"] if t["id"] != ac3]}
+    _matroska_checks(find, [], "", path, was, now, None, None, where)
 
 
 # ── Review answers (checks 16 to 19) ────────────────────────────────────────

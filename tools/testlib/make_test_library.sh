@@ -3,9 +3,8 @@
 #  make_test_library.sh: build a small media library of unusual containers,
 #  codecs and tracks for explore.py to run through Remuxarr.
 #
-#  40 media files plus a folder layout of copies for the extras / exclude /
-#  existing-sidecar / name-collision rules (56 files, about 30 MB, at the
-#  default 6 s length).
+#  A set of media files plus a folder layout of copies for the extras /
+#  exclude / existing-sidecar / name-collision rules.
 #  Every file shows its own name on screen and every track says what it is
 #  ("ENG SDH", "GER 550 Hz"), so you can watch or listen to an output and
 #  tell which track went where.
@@ -672,7 +671,17 @@ f45() {  # Flash video with onTextData captions, which FFmpeg reads as a "text" 
   "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -c:s text -f flv "$OUT/45 - flash with captions.flv"
 }
 
-for n in $(seq -w 1 45); do
+f46() {  # AC3 Forge on an MP4 with its own tags, all of which FFmpeg's MP4 muxer writes back: a title, a show, a season and an episode, a comment and a description, with a titled English AAC 5.1 beside a French track. Forge must keep every one through the add and the undo (checks 26 and 30). A Keep Audio without English drops the AAC 5.1, and with it the candidate.
+  local a=(); add a video_in "46 forge tagged mp4"; add a tone_in 440; add a tone_in 330
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:0 title="Main mix" -metadata:s:a:1 language=fre \
+    -disposition:a:0 default -disposition:a:1 0 \
+    -metadata title="A Forged Episode" -metadata show="A Show" -metadata season_number=2 \
+    -metadata episode_sort=5 -metadata comment="A comment" -metadata description="A description" \
+    -movflags +faststart -f mp4 "$OUT/46 - forge tagged mp4.mp4"
+}
+
+for n in $(seq -w 1 46); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
