@@ -238,9 +238,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     after each AC3 Forge add and its undo of a Matroska file, compared with
     the file before the add and leaving out the AC3 the add makes, and
     there too every loss is a finding: Forge writes its output with FFmpeg
-    whatever the file holds, and nothing records a decision that it may
-    lose these. No file of the library is yet a Matroska Forge candidate
-    holding any of them, so for now these find nothing.
+    and puts all of these back with mkvpropedit, as a revert does. File 47
+    is a Matroska Forge candidate holding each kind.
 34. A Matroska output is written by mkvmerge exactly when it should be: when
     it keeps something FFmpeg drops (any of 31 to 33's losses, but a
     chapter's language alone) and nothing stops it. What stops it, as the

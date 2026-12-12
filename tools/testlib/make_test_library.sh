@@ -30,7 +30,7 @@
 #  Needs: FFmpeg with libx264, libx265, libvpx-vp9, libopus, libmp3lame,
 #  libxvid, and the dovi_rpu bitstream filter (the BtbN 8.1 build the
 #  Dockerfile pins has all of them), Python 3 (stdlib only) for the two
-#  helpers next to this script, and MKVToolNix's mkvmerge for files 39 and 40,
+#  helpers next to this script, and MKVToolNix's mkvmerge for the files
 #  which hold what FFmpeg cannot write: regional languages, chapter editions
 #  and tag levels.
 #
@@ -70,7 +70,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
-command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); files 39 and 40 need MKVToolNix"
+command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 for helper in make_pgs.py corrupt_aac.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
@@ -681,7 +681,52 @@ f46() {  # AC3 Forge on an MP4 with its own tags, all of which FFmpeg's MP4 muxe
     -movflags +faststart -f mp4 "$OUT/46 - forge tagged mp4.mp4"
 }
 
-for n in $(seq -w 1 46); do
+f47() {  # AC3 Forge on a Matroska holding what only mkvmerge keeps: an en-GB AAC 5.1 with a comment aimed at it, a de-AT stereo track to drop, an en-GB subtitle, two chapter editions, a nested chapter, a chapter named in English and French, the collection's title at level 70, and the film's title and an IMDB ID at 50, which Tags an MP4 Can't Hold keeps out of MP4 unless set to drop_tags, so Forge meets it as Matroska in most profiles. Forge writes with FFmpeg and puts all of this back (mkvtoolnix.put_back_after_forge): checks 26, 30 and 31 to 33 after the add and the undo.
+  local a=(); add a video_in "47 forge matroska kept whole"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f47.mkv"
+  srt "$A/f47_engb.srt" "EN-GB"
+  local mid; mid="$(printf '%02d:%02d:%02d.000' $(( DUR / 2 / 3600 )) $(( DUR / 2 % 3600 / 60 )) $(( DUR / 2 % 60 )))"
+  cat > "$A/f47_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionFlagDefault>1</EditionFlagDefault>
+  <ChapterAtom><ChapterUID>471</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay>
+   <ChapterDisplay><ChapterString>Partie un</ChapterString><ChapLanguageIETF>fr</ChapLanguageIETF></ChapterDisplay>
+   <ChapterAtom><ChapterUID>472</ChapterUID><ChapterTimeStart>00:00:01.000</ChapterTimeStart>
+    <ChapterDisplay><ChapterString>Nested</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+  </ChapterAtom>
+  <ChapterAtom><ChapterUID>473</ChapterUID><ChapterTimeStart>${mid}</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry>
+  <ChapterAtom><ChapterUID>474</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Director's cut</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  cat > "$A/f47_tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>70</TargetTypeValue></Targets><Simple><Name>TITLE</Name><String>The Collection</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>
+  <Simple><Name>TITLE</Name><String>The Forged Film</String></Simple>
+  <Simple><Name>IMDB</Name><String>tt0000047</String></Simple></Tag>
+</Tags>
+XML
+  cat > "$A/f47_track.xml" <<XML
+<?xml version="1.0"?>
+<Tags><Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>
+ <Simple><Name>COMMENT</Name><String>Main mix</String></Simple></Tag></Tags>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/47 - forge matroska kept whole.mkv" \
+    --chapters "$A/f47_chapters.xml" --global-tags "$A/f47_tags.xml" \
+    --language 1:en-GB --tags 1:"$A/f47_track.xml" \
+    --language 2:de-AT --default-track-flag 2:0 "$A/f47.mkv" \
+    --language 0:en-GB --default-track-flag 0:0 "$A/f47_engb.srt"
+}
+
+for n in $(seq -w 1 47); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

@@ -565,6 +565,143 @@ def write_matroska_record(path: str, probe_data: dict, record: RecordToWrite) ->
     return None
 
 
+def put_back_after_forge(input_path: str, produced_path: str, *,
+                         added_audio: int | None = None,
+                         removed_audio: int | None = None,
+                         source: int | None = None) -> str | None:
+    """
+    Put back into an AC3 Forge run's output what FFmpeg dropped of the
+    Matroska file it was made from: each track's BCP 47 language and UID,
+    the attachments' UIDs, the segment's title and UIDs, the chapters and
+    the tags (write_matroska_record, as a revert does). Forge writes every
+    file with FFmpeg, and measured on the test library an add and an undo
+    each lost a file's regions, chapter editions after the first, nested
+    chapters, chapter names in other languages and tags at other levels,
+    and a film-level TITLE tag replaced the segment's title.
+
+    added_audio is the audio track an add made, counted among the output's
+    audio tracks, and removed_audio the one an undo removes, counted among
+    the input's: the AC3, which the commands place and strip by the same
+    count. Every other track is paired in order with the input's. Covers
+    and other attachments are not tracks: Forge attaches a cover again
+    after every other stream, so pairing them by position failed on a file
+    whose cover came before a font, and write_matroska_record finds each by
+    its name, size and type instead.
+
+    The AC3 is given the BCP 47 language of the AAC it was made from
+    (source, its stream index), as the AAC is given its own back; without
+    it, a Keep Audio Languages entry with a region treated the two
+    differently (a track with no BCP 47 language is kept by an entry in its
+    language), and a rescan dropped the AACs a job had kept. The tags are
+    the original's, with those FFmpeg wrote on the AC3 after an add, which
+    carry Forge's marker (FORGE_AC3_HANDLER_NAME, how an undo finds the
+    track), and without those aimed at the AC3 an undo removes, which
+    would aim at nothing.
+
+    It never stops a run: when nothing can be put back, the output stays as
+    FFmpeg wrote it, as every Forge run's output was before this. None for
+    a file that is not Matroska and when the record was written; otherwise
+    the reason nothing, or not everything, was put back, for the log: no
+    MKVToolNix, a file that could not be read, tracks that do not pair or
+    that mkvmerge numbers differently from ffprobe, or mkvpropedit failing.
+    """
+    from app.core.probe import ProbeError, probe_file
+
+    try:
+        before = probe_file(input_path, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"its Matroska properties were not put back, as it could not be read: {exc}"
+    if ("matroska" in ((before.get("format") or {}).get("format_name") or "")
+            and not available()):
+        return "its Matroska properties were not put back: MKVToolNix was not found"
+    record = matroska_record(input_path, before)
+    if record is None:
+        return None
+    if record["languages"] is None or record["track_uids"] is None:
+        return ("its Matroska properties were not put back: mkvmerge numbers "
+                "its tracks differently from ffprobe")
+    try:
+        after = probe_file(produced_path, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"its Matroska properties were not put back, as the output could not be read: {exc}"
+
+    def tracks(info: dict) -> list[dict]:
+        return [s for s in info.get("streams", [])
+                if s.get("codec_type") in ("video", "audio", "subtitle")
+                and not (s.get("disposition") or {}).get("attached_pic")]
+
+    def audio_at(streams: list[dict], n: int | None) -> int | None:
+        audio = [s["index"] for s in streams if s.get("codec_type") == "audio"]
+        return audio[n] if n is not None and 0 <= n < len(audio) else None
+
+    was_all, now_all = tracks(before), tracks(after)
+    removed = audio_at(was_all, removed_audio)
+    added = audio_at(now_all, added_audio)
+    was = [s for s in was_all if s["index"] != removed]
+    now = [s for s in now_all if s["index"] != added]
+    if ((removed_audio is not None and removed is None)
+            or (added_audio is not None and added is None)
+            or [s.get("codec_type") for s in was] != [s.get("codec_type") for s in now]):
+        return "its Matroska properties were not put back: its tracks do not pair with the output's"
+    to = {w["index"]: n["index"] for w, n in zip(was, now)}
+    languages = {to[k]: v for k, v in record["languages"].items() if k in to and v}
+    uids = {to[k]: v for k, v in record["track_uids"].items() if k in to and v}
+
+    ac3_tags: list[ET.Element] = []
+    if added is not None:
+        if source is not None and record["languages"].get(source):
+            languages[added] = record["languages"][source]
+        produced = _tracks_as_probed(produced_path, after, _identify(produced_path))
+        if produced is None:
+            return ("its Matroska properties were not put back: mkvmerge numbers "
+                    "the output's tracks differently from ffprobe")
+        ac3_uid = next(((t.get("properties") or {}).get("uid")
+                        for t in produced if t["id"] == added), None)
+        written = _xml(produced_path, "tags")
+        if written is False:
+            return "its Matroska properties were not put back, as the output's tags could not be read"
+        ac3_tags = [tag for tag in ([] if written is None else written.findall("Tag"))
+                    if _aimed_at(tag) == {ac3_uid}]
+    gone = {record["track_uids"].get(removed)} - {None} if removed is not None else set()
+    tags = record["tags"]
+    if tags is not None and (ac3_tags or gone):
+        tags = _forge_tags(tags, ac3_tags, gone)
+
+    return write_matroska_record(produced_path, after, RecordToWrite(
+        languages=languages, track_uids=uids or None, attachments=record["attachments"],
+        info=record["info"], chapters=record["chapters"], tags=tags))
+
+
+def _aimed_at(tag: ET.Element) -> set[int]:
+    """The track UIDs a tag's Targets name."""
+    return {int(e.text) for e in tag.findall("Targets/TrackUID") if (e.text or "").strip()}
+
+
+def _forge_tags(xml: str, add: list[ET.Element], gone: set[int]) -> str:
+    """
+    A file's tags as mkvextract wrote them (xml, "" for none), with the tags
+    in add appended and every aim at a track UID in gone taken away: a tag
+    aimed only at those is dropped, one aimed at other tracks too keeps
+    those.
+    """
+    root = ET.fromstring(xml) if xml.strip() else ET.Element("Tags")
+    for tag in list(root.findall("Tag")):
+        aims = _aimed_at(tag)
+        if not aims & gone:
+            continue
+        if not aims - gone:
+            root.remove(tag)
+            continue
+        targets = tag.find("Targets")
+        for e in list(targets.findall("TrackUID")):
+            if int(e.text) in gone:
+                targets.remove(e)
+    root.extend(add)
+    if not len(root):
+        return ""
+    return '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
 def matroska_record(path: str, probe_data: dict) -> dict | None:
     """
     What a revert point records of a Matroska original that ffprobe cannot
