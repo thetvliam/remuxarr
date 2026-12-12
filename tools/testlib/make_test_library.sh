@@ -726,7 +726,12 @@ XML
     --language 0:en-GB --default-track-flag 0:0 "$A/f47_engb.srt"
 }
 
-for n in $(seq -w 1 47); do
+f48() {  # File 42 with file 27's English AAC 5.1 added by mkvmerge, so AC3 Forge lists it. Where a job relabels the English Main track Japanese and drops the Japanese one (a language question answered Japanese, as in p05 and p15), the kept track looks exactly like the dropped one in every field revert matching compares. Forge's revert capture used to match the two, store Main again and lose the Japanese track (check 11 after the revert); it now follows each track around the AC3 as a job's capture does.
+  "$MKVMERGE" -q --no-date -o "$OUT/48 - forge after a relabel.mkv" "$OUT/42 - series episode.mkv" \
+    -D -S -B -M --no-chapters --no-global-tags -a 1 --language 1:en "$OUT/27 - forge mkv.mkv"
+}
+
+for n in $(seq -w 1 48); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

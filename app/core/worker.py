@@ -3868,6 +3868,10 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
             job_id        = job_id,
             app_cfg       = job_data["app_cfg"],
             forge         = True,
+            # Where the AC3 is, so the capture follows every other track
+            # rather than matching it from the files (revert_capture.capture).
+            added_audio   = None if job_data["is_undo"] else job_data["audio_track_count"],
+            removed_audio = job_data["undo_audio_output_index"] if job_data["is_undo"] else None,
         )
         if result:
             captured.append(result)

@@ -108,6 +108,24 @@ forwarding it, the point not recorded, and a capture refusal ignored.
 The two tests after them check the forge jobs a revert leaves behind; their
 mutants are recorded in test_forge_undo_resolution.
 
+The two relabel tests after those came with Forge's revert capture
+following each track around its AC3 (revert_capture._forge_moved), found
+by the testlib explorer's check 11. Both fail against the capture before
+it on the packets, with the kept track's audio restored twice. Mutants run
+against the suite as it stood first, all surviving the 217 tests that reach
+this code, all killed now by these two, on the packets:
+
+  • the add not followed (matched from the files)  → both
+  • the undo not followed                          → the undo
+  • _pins not leaving the added AC3 out            → both
+  • the worker passing the AC3's place one too low → both
+  • the worker passing no place at all (wiring)    → both
+
+The one too low survived the first version of the fixture, which had no
+AC3 of its own: told the wrong track, the capture only stored the AAC 5.1
+again and the revert came out right. The fixture's own French AC3, last,
+is what that mutant gets wrong.
+
 The file's-own-tags tests at the end came with manifest["format_tags"]. All
 four fail against the code before it. Mutants run against the suite as it
 stood first, all surviving it, all killed now — here and by unit tests in
@@ -216,11 +234,15 @@ def lib(tmp_path, monkeypatch):
             "tmp": tmp_path, "pristine": _summarise(path)}
 
 
-def _run_job(lib, ffmpeg_args, *, job_id, extracts=None):
+def _run_job(lib, ffmpeg_args, *, job_id, extracts=None, removed=None):
     """
     Do to the file what a real job would, with capture in the same window:
     FFmpeg writes a temp output, capture runs while both files exist, then
     the temp is swapped in and the revert point recorded.
+
+    removed, the input streams the job drops, makes capture follow every
+    kept track to where the job put it, as the worker's capture does; left
+    out, capture matches the streams from the files.
     """
     from app.core.revert_capture import capture
     from app.core.worker import _record_revert_point
@@ -238,6 +260,7 @@ def _run_job(lib, ffmpeg_args, *, job_id, extracts=None):
         input_path=str(lib["path"]), produced_path=str(produced),
         file_id=lib["media"].id, job_id=job_id,
         app_cfg={"revert_enabled": True, "revert_require_point": False},
+        removed=removed,
     ))
     assert error is None, error
 
@@ -1632,6 +1655,79 @@ def test_undoing_a_forged_track_the_original_had_keeps_it_restorable(forge_lib):
     outcome = _revert(lib)
     assert outcome.success is True, outcome.error
     assert _codecs(outcome.restored_path) == before_the_job
+
+
+@pytest.fixture
+def relabel_lib(forge_lib):
+    """
+    forge_lib's set-up with another file: English "Main" stereo, Japanese
+    stereo, English AAC 5.1 and the file's own French AC3 5.1, each a
+    different tone, so each stream's packets say which it is. Then a job,
+    captured as the worker captures, drops the Japanese track and relabels
+    Main Japanese: the kept track now looks exactly like the dropped one in
+    every field revert matching compares, and is the only one that does.
+
+    The French AC3 comes last on purpose. Told the wrong track for the one
+    the forge added, the capture would pair it with the forged AC3, alike
+    in codec, channels and sample rate, and a revert would put the forged
+    audio in its place; without it, any wrong track it was told would only
+    be stored again, and the revert would still come out right.
+    """
+    lib = forge_lib
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=880:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=660:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=10",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a", "-map", "4:a",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:0", "title=Main",
+        "-metadata:s:a:1", "language=jpn", "-metadata:s:a:2", "language=eng",
+        "-metadata:s:a:3", "language=fre",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-c:a:3", "ac3", "-ac:a:0", "2", "-ac:a:1", "2", "-ac:a:2", "6",
+        "-ac:a:3", "6", "-b:a", "64k",
+        "-f", "matroska", str(lib["path"])], check=True)
+    stat = lib["path"].stat()
+    lib["media"].size, lib["media"].mtime = stat.st_size, stat.st_mtime
+    lib["db"].commit()
+    lib["pristine"] = (_codecs(lib["path"]), _packets(lib["path"], "a"))
+    _run_job(lib, ["-map", "0:0", "-map", "0:1", "-map", "0:3", "-map", "0:4", "-c", "copy",
+                   "-metadata:s:a:0", "language=jpn"],
+             job_id=1, removed=frozenset({2}))
+    return lib
+
+
+def test_a_forge_add_after_a_relabel_keeps_the_dropped_track_restorable(relabel_lib):
+    """
+    The forge's capture used to match the original's streams to the forged
+    file by their metadata alone. The dropped Japanese original then paired
+    with the relabelled Main, the only Japanese stereo AAC in the file, so
+    the capture counted Japanese as still there and Main as lost: it stored
+    Main again, rebuilt the sidecar without the Japanese track and deleted
+    the old one. A revert gave back Main's audio in both places, the
+    Japanese one gone for good. Found by the testlib explorer's check 11.
+    """
+    lib = relabel_lib
+    assert _forge(lib).status == "success"
+
+    outcome = _revert(lib)
+    assert outcome.success is True, outcome.error
+    restored = outcome.restored_path
+    assert (_codecs(restored), _packets(restored, "a")) == lib["pristine"]
+
+
+def test_a_forge_undo_after_a_relabel_keeps_the_dropped_track_restorable(relabel_lib):
+    """The same, for the undo: its capture matched from the files too."""
+    lib = relabel_lib
+    assert _forge(lib).status == "success"
+    assert _forge(lib, undo=True).status == "undone"
+
+    outcome = _revert(lib)
+    assert outcome.success is True, outcome.error
+    restored = outcome.restored_path
+    assert (_codecs(restored), _packets(restored, "a")) == lib["pristine"]
 
 
 def test_forging_a_file_with_no_revert_point_creates_none(forge_lib):
