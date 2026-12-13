@@ -164,6 +164,18 @@ def _atom(element: ET.Element) -> ChapterAtom:
 _STATISTICS = frozenset({"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES", "ENCODER"})
 
 
+def is_statistics_tag(name: str) -> bool:
+    """
+    Whether a Matroska tag, by its name without a language, is one a muxer
+    writes about a track's packets (mkvmerge's statistics, with their
+    _STATISTICS_ bookkeeping, and FFmpeg's ENCODER and DURATION) rather
+    than one someone wrote about the content. read_matroska leaves these
+    out, and AC3 Forge keeps them from passing from an AAC to the AC3 made
+    from it (forge.inherited_statistics).
+    """
+    return name in _STATISTICS or name.startswith("_STATISTICS")
+
+
 def read_matroska(path: str) -> MatroskaInfo | None:
     """
     What mkvmerge and mkvextract read of a Matroska file. None for a file
@@ -202,7 +214,7 @@ def read_matroska(path: str) -> MatroskaInfo | None:
                          if child.tag.endswith("UID"))
         for simple in tag.findall("Simple"):
             name = simple.findtext("Name") or ""
-            if name in _STATISTICS or name.startswith("_STATISTICS"):
+            if is_statistics_tag(name):
                 continue
             found.append(Tag(level=level, aims=aims, name=name,
                              nested=simple.find("Simple") is not None,

@@ -3715,6 +3715,7 @@ async def _forge_run(job_data, input_path, temp_path, covers,
             rebuilt_tracks    = job_data.get("rebuilt_tracks", ()),
             creation_time     = job_data.get("creation_time"),
             dolby_vision      = job_data.get("dolby_vision", ()),
+            clear_tags        = job_data.get("inherited_statistics", ()),
         )
 
     result = await run_forge_command(

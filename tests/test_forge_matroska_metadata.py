@@ -18,7 +18,8 @@ FFmpeg wrote it, as before.
 The real-file tests run the real scan, Forge queue and worker, with FFmpeg
 and MKVToolNix, and skip without them.
 
-Verified by mutation, 12 applied, 12 killed. Each was first run against the
+Verified by mutation, 21 applied, 21 killed: 12 here, 9 for the statistics
+below. The 12 were each first run against the
 88 tests the suite already had that reach this code (17 files, found with a
 sys.monitoring scope plugin), with the change in place. 9 survived them;
 3 were already killed there, marked below. Killed now:
@@ -47,6 +48,30 @@ sys.monitoring scope plugin), with the change in place. 9 survived them;
   • the undo's AC3 not found                    → the undo, the cover
   • a tag aimed at the AC3 and another track
     dropped whole                               → _forge_tags
+
+The AC3 no longer inherits its AAC's statistics (forge.inherited_statistics,
+PARKED item 64): 9 applied, 9 killed, each run against the whole suite.
+Run first against the suite without these tests, with the change in place:
+8 survived, and the one clearing every tag was already killed by 13 tests
+(the AC3 lost its language and Forge's marker). Killed now:
+
+  • the builder ignoring what to clear          → both adds, the builder
+  • the clears aimed at the audio track before
+    the AC3 (the write-back puts that track's
+    tags back, so nothing else saw it)          → both adds, the builder
+  • a key's language not taken off              → the add with a language,
+                                                  the picker
+  • _STATISTICS_ tags not counted as statistics
+    (the rule read_matroska shares, which no
+    test pinned there either)                   → both adds, the picker
+  • a bare ENCODER cleared, taking FFmpeg's own
+    off the AC3                                 → both adds, the picker
+  • every tag cleared (already killed)          → both adds, the picker
+  • the job data carrying nothing to clear      → both adds
+  • the worker not passing it on (wiring)       → both adds
+  • the first audio stream read in place of the
+    AAC (alike in the real fixture, where the
+    AAC 5.1 comes first)                        → the picker
 """
 import asyncio
 import json
@@ -58,6 +83,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from app.config import settings as app_settings
+from app.core import forge as forge_mod
 from app.core import mkvtoolnix
 from tests import test_quicktime_files as _qt
 from tests.test_quicktime_files import _WS
@@ -299,6 +325,108 @@ def test_a_cover_before_a_font_does_not_stop_the_tracks_pairing(rig, tmp_path):
                 for t in was["tracks"]])
     assert (sorted((a["file_name"], a["properties"]["uid"]) for a in now["attachments"])
             == sorted((a["file_name"], a["properties"]["uid"]) for a in was["attachments"]))
+
+
+# ── The AC3 does not inherit its AAC's statistics ───────────────────────────
+
+_COUNTS = ("BPS", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES")
+
+
+def _stream_tags(path):
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", str(path)],
+        capture_output=True, text=True, check=True).stdout)
+    return [s.get("tags") or {} for s in probe["streams"]]
+
+
+def _with_statistics(path, language):
+    """
+    Give the AAC 5.1 the bare ENCODER FFmpeg writes, beside the statistics
+    mkvmerge wrote and its comment, and with language every statistic the
+    TagLanguage older mkvmerge versions gave them, which ffprobe shows as
+    BPS-eng.
+    """
+    aac = str(_identify(path)["tracks"][1]["properties"]["uid"])
+    root = ET.fromstring(subprocess.run(["mkvextract", str(path), "tags", "-"],
+                                        capture_output=True, text=True, check=True).stdout)
+    for tag in root.findall("Tag"):
+        for simple in tag.findall("Simple"):
+            if language and mkvtoolnix.is_statistics_tag(simple.findtext("Name")):
+                ET.SubElement(simple, "TagLanguage").text = language
+        if [e.text for e in tag.findall("Targets/TrackUID")] == [aac]:
+            encoder = ET.SubElement(tag, "Simple")
+            ET.SubElement(encoder, "Name").text = "ENCODER"
+            ET.SubElement(encoder, "String").text = "Lavc aac"
+    xml = path.parent.parent / "statistics.xml"
+    xml.write_text('<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode"))
+    _run("mkvpropedit", "-q", path, "--tags", f"all:{xml}")
+
+
+@needs_tools
+@pytest.mark.parametrize("language", [None, "eng"], ids=["bare", "with a language"])
+def test_an_added_ac3_carries_none_of_its_aacs_statistics(rig, tmp_path, language):
+    """
+    FFmpeg gives the AC3 the tags of the AAC it is encoded from, so it came
+    out with the AAC's BPS, frame and byte counts and the _STATISTICS_ tags
+    vouching for them, all untrue of an AC3 (measured on the test library's
+    file 47: BPS 330405 on a 640 kb/s AC3, 260 frames where it has 173).
+    What it keeps: FFmpeg's own ENCODER and DURATION, the comment, which
+    describes the mix it is made from, and Forge's marker.
+    """
+    source = _kept_whole(tmp_path)
+    _with_statistics(source, language)
+    suffix = f"-{language}" if language else ""
+    was = _stream_tags(source)
+    assert {f"BPS{suffix}", f"_STATISTICS_TAGS{suffix}", f"DURATION{suffix}",
+            "ENCODER", "COMMENT"} <= set(was[1]), "fixture"
+
+    assert _forge(rig, source, undo=False) == ("success", None)
+
+    now = _stream_tags(source)
+    [at] = _marked(source)
+    ac3 = now.pop(at)
+    inherited = [k for k in ac3 if k.split("-", 1)[0] in _COUNTS
+                 or k.startswith(("_STATISTICS", "DURATION-"))]
+    assert inherited == [], ac3
+    assert ac3["ENCODER"].endswith(" ac3") and "DURATION" in ac3
+    assert ac3["COMMENT"] == "Main mix"
+    # Every other track keeps its own, the AAC's statistics included.
+    assert now == was
+
+
+def test_the_statistics_are_read_from_the_aac_the_ac3_is_made_from():
+    probe = {"streams": [
+        {"index": 0, "codec_type": "video", "tags": {"BPS": "1"}},
+        {"index": 1, "codec_type": "audio", "tags": {"BPS-ger": "2", "language": "ger"}},
+        {"index": 2, "codec_type": "audio", "tags": {
+            "language": "eng", "title": "Surround", "COMMENT": "Main mix",
+            "handler_name": "SoundHandler", "vendor_id": "[0][0][0][0]",
+            "ENCODER": "Lavc aac", "ENCODER-eng": "old", "BPS": "330405",
+            "NUMBER_OF_FRAMES-eng": "260", "_STATISTICS_TAGS": "BPS",
+            "DURATION": "00:00:06.037", "DURATION-eng": "00:00:06.037"}},
+        {"index": 3, "codec_type": "audio",
+         "tags": {"language": "eng", "handler_name": "SoundHandler", "name": "Surround"}},
+    ]}
+
+    assert forge_mod.inherited_statistics(probe, 2) == (
+        "ENCODER-eng", "BPS", "NUMBER_OF_FRAMES-eng", "_STATISTICS_TAGS",
+        "DURATION", "DURATION-eng")
+    # An MP4's AAC has none, and nothing is found for a stream not there.
+    assert forge_mod.inherited_statistics(probe, 3) == ()
+    assert forge_mod.inherited_statistics(probe, 9) == ()
+
+
+def test_each_statistic_is_cleared_on_the_ac3_alone():
+    plain = forge_mod.build_add_ac3_command("/m/in.mkv", "/m/t.tmp", 1, 2, container="mkv")
+    cleared = forge_mod.build_add_ac3_command("/m/in.mkv", "/m/t.tmp", 1, 2, container="mkv",
+                                              clear_tags=("BPS", "DURATION-eng"))
+
+    # Aimed at the AC3, audio index 2 after the file's two.
+    extra = ["-metadata:s:a:2", "BPS=", "-metadata:s:a:2", "DURATION-eng="]
+    [at] = [i for i in range(len(cleared)) if cleared[i:i + 4] == extra]
+    assert cleared[:at] + cleared[at + 4:] == plain
+    assert forge_mod.build_add_ac3_command("/m/in.mkv", "/m/t.tmp", 1, 2, container="mkv",
+                                           clear_tags=()) == plain
 
 
 # ── When nothing can be put back, the run goes ahead as before ──────────────
