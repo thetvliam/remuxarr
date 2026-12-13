@@ -92,5 +92,19 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-# Ensure temp dir exists at import time
-Path(settings.TEMP_DIR).mkdir(parents=True, exist_ok=True)
+# Ensure temp dir exists at import time. Under PUID this runs as root, in
+# the entrypoint, which then gives the directory it made to PUID:PGID
+# (app/entrypoint.py), so it stays here rather than moving to startup.
+#
+# A TEMP_DIR that cannot be created must not stop the app, as it used to:
+# the error escaped this import and uvicorn never started (measured with
+# the real app: as 99:100 under a root-owned folder, and as root, PUID or
+# not, under a read-only mount or with a file in the way). Everything that
+# writes there already copes with its absence: _pick_temp_dir stages beside
+# the media file instead. Not logged here: under PUID this is root, before
+# the drop, and the log viewer's handler is added later in app/main.py.
+# main._report_temp_dir says it at startup, as the user the app runs as.
+try:
+    Path(settings.TEMP_DIR).mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass

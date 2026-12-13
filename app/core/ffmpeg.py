@@ -1604,7 +1604,8 @@ def _pick_temp_dir(reference_path: str) -> str:
     Prefers TEMP_DIR (often RAM-backed tmpfs on Unraid — fast, avoids array
     I/O during encoding).  Falls back to the directory that contains the
     reference path (the output/source file on the array) when TEMP_DIR does
-    not have enough free space, or cannot be written to.
+    not have enough free space, cannot be written to, or does not exist
+    and cannot be created.
 
     Why this matters: tmpfs on Unraid is sized to a fraction of system RAM.
     A large video file (2–4 GB) can easily exhaust it, producing the
@@ -1623,6 +1624,19 @@ def _pick_temp_dir(reference_path: str) -> str:
     preferred = app_settings.TEMP_DIR
     try:
         os.makedirs(preferred, exist_ok=True)
+    except OSError as exc:
+        # Its own message. A failed create used to fall to the general
+        # except below, which logged "Could not check TEMP_DIR space
+        # ([Errno 13] Permission denied ...)" and so blamed space. Reached
+        # only when TEMP_DIR is missing: app.config creates it at import
+        # when it can, and an existing one passes here whatever its mode.
+        logger.warning(
+            "TEMP_DIR %s cannot be created as %d:%d (%s); falling back "
+            "to source directory", preferred, os.getuid(), os.getgid(),
+            exc.strerror or exc,
+        )
+        return _beside(reference_path)
+    try:
         # W_OK and X_OK both: creating a file needs search permission on the
         # directory as well as write. Measured as 99:100 against a real
         # create and a real FFmpeg write in nine shapes of directory (root's
