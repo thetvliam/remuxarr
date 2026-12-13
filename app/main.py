@@ -181,9 +181,9 @@ def _cleanup_orphaned_temp_files() -> None:
            MEDIA_EXTENSIONS, so the scanner skips it.
 
          • _pick_temp_dir() falls back to os.path.dirname(reference_path) when
-           TEMP_DIR is short on space — again the media directory. That
-           fallback fires precisely when disk is already tight, which is
-           exactly when leaked temps hurt most.
+           TEMP_DIR is short on space or cannot be written to — again the
+           media directory. The first fires precisely when disk is already
+           tight, which is exactly when leaked temps hurt most.
 
     Deleting one of these is safe: it is a staged copy that has not yet been
     os.replace()'d into position, or the temp it was copied from, so the

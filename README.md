@@ -203,8 +203,9 @@ services:
 
     # Optional: stage FFmpeg's temp output in RAM instead of on the array.
     # Remuxarr checks free space first and falls back to the output file's
-    # own directory when a file is too large for it, so this is safe to
-    # leave enabled - and safe to delete if you'd rather not use RAM.
+    # own directory when a file is too large for it, or when it cannot
+    # write there, so this is safe to leave enabled - and safe to delete
+    # if you'd rather not use RAM.
     tmpfs:
       - /tmp/remuxarr
 ```

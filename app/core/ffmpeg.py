@@ -1604,17 +1604,42 @@ def _pick_temp_dir(reference_path: str) -> str:
     Prefers TEMP_DIR (often RAM-backed tmpfs on Unraid — fast, avoids array
     I/O during encoding).  Falls back to the directory that contains the
     reference path (the output/source file on the array) when TEMP_DIR does
-    not have enough free space.
+    not have enough free space, or cannot be written to.
 
     Why this matters: tmpfs on Unraid is sized to a fraction of system RAM.
     A large video file (2–4 GB) can easily exhaust it, producing the
     misleading "No space left on device" error even though the array has
     plenty of room.  Checking first and falling back keeps the fast-path
     benefit while safely handling files that exceed available RAM.
+
+    A TEMP_DIR this process cannot write to used to be chosen all the same,
+    so every job, AC3 Forge run and revert failed with "Permission denied"
+    before touching the file (measured with the real app running as 99:100
+    and TEMP_DIR root's, mode 755). PUID's entrypoint gives TEMP_DIR away,
+    so that is left to a container started with --user, a temp folder
+    mounted read-only (which refuses root too) and one whose owner changes
+    while the app runs. Each of those now falls back, as a full one does.
     """
     preferred = app_settings.TEMP_DIR
     try:
         os.makedirs(preferred, exist_ok=True)
+        # W_OK and X_OK both: creating a file needs search permission on the
+        # directory as well as write. Measured as 99:100 against a real
+        # create and a real FFmpeg write in nine shapes of directory (root's
+        # at 755, 777 and 1777, group-writable, the user's own at 555, 300,
+        # 600 and 755, a read-only mount): W_OK | X_OK agreed with both in
+        # every one, as root too, and W_OK alone said yes for the user's own
+        # at 600, where the create fails. os.access asks about the real ids,
+        # which are the effective ones under --user and after the
+        # entrypoint's setuid (measured). Asked rather than proven with a
+        # probe file, which agreed as well but writes on every call and is
+        # left behind by a kill.
+        if not os.access(preferred, os.W_OK | os.X_OK):
+            logger.warning(
+                "TEMP_DIR %s cannot be written to as %d:%d; falling back "
+                "to source directory", preferred, os.getuid(), os.getgid(),
+            )
+            return _beside(reference_path)
         # How large is the reference file?  Use it as the size estimate for
         # the temp output (remuxed output is typically similar size to input).
         try:
@@ -1635,7 +1660,12 @@ def _pick_temp_dir(reference_path: str) -> str:
     except Exception as exc:
         logger.warning("Could not check TEMP_DIR space (%s); falling back", exc)
 
-    # Fall back: write temp file next to the final output (on the array).
+    return _beside(reference_path)
+
+
+def _beside(reference_path: str) -> str:
+    """_pick_temp_dir's fallback: the folder holding the reference file (on
+    the array)."""
     fallback = os.path.dirname(reference_path)
     return fallback if fallback else "."
 
