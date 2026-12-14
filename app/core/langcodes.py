@@ -28,11 +28,11 @@ from_arr_language() reads the language objects Sonarr and Radarr send, such
 as a series' or movie's original language, which carry an English name and
 an id rather than a code.
 
-keep_list_choices() is for a language picker for Keep Audio and Subtitle
-Languages on the Settings page, which still shows a text box for now: an
-English name for each of the 184 languages, a dozen to show before
-anything is typed, and regions and scripts people keep apart. Only codes
-are saved; the names are there to show and to search.
+keep_list_choices() is what the Settings page's language picker for Keep
+Audio and Subtitle Languages offers (LanguageKeepInput.jsx): an English
+name for each of the 184 languages, a dozen it shows before anything is
+typed, and regions and scripts people keep apart. Only codes are saved;
+the names are there to show and to search.
 
 The tables are the ISO 639-2 registry as published (184 two-letter codes;
 the twenty languages whose /T code differs from /B), generated from

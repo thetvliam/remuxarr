@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTheme } from "../../theme";
 import { TagInput } from "./TagInput";
+import { LanguageKeepInput } from "./LanguageKeepInput";
 import { OnOffSwitch } from "../atoms/OnOffSwitch";
 
 /* Kept separate so its draft state exists only for the control that needs it.
@@ -119,6 +120,19 @@ export const SettingInput = ({ field, value, onChange }) => {
         fontFamily: type.family,
         fontSize: type.size.md,
       }}
+      />
+    );
+  }
+
+  // A list whose schema entry carries language choices (the two keep lists)
+  // is picked from them; any other list is typed.
+  if (field.type === "string_list" && field.choices) {
+    return (
+      <LanguageKeepInput
+      label={field.label || field.key}
+      values={Array.isArray(value) ? value : []}
+      onChange={onChange}
+      choices={field.choices}
       />
     );
   }

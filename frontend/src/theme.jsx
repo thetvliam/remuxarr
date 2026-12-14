@@ -107,6 +107,10 @@ export const ALPHA = {
 export const LAYER = {
   stickySaveBar:  5,     // settings save bar, sticks under the page header
   stickyNav:      6,     // mobile settings nav
+  popover:        50,    // the keep lists' language list and region panel
+                         // (LanguageKeepInput), over the sticky bars a
+                         // scrolled page brings up against them, under the
+                         // drawer and the header
   drawerScrim:    490,   // mobile drawer backdrop
   drawer:         500,   // mobile drawer panel, above its own scrim
   header:         600,   // the header bar

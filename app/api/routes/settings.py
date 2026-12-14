@@ -535,9 +535,9 @@ def _json_kind(value: Any) -> str:
 
 # ── Schema (consumed by the config UI) ────────────────────────────────────────
 
-# Language names, the languages to show first, and common regions, for a
-# picker for the two keep lists (the Settings page does not use them yet).
-# Built once; both entries carry the same lists.
+# Language names, the languages to show first, and common regions, for the
+# two keep lists' language picker (LanguageKeepInput.jsx). Built once; both
+# entries carry the same lists.
 _KEEP_LIST_CHOICES = keep_list_choices()
 
 SETTINGS_SCHEMA = [

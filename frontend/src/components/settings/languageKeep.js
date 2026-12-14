@@ -1,5 +1,5 @@
-/* Keep Audio and Subtitle Languages as a language picker reads them. The
- * Settings page does not use this yet: it still shows a text box.
+/* Keep Audio and Subtitle Languages as their language picker reads them
+ * (LanguageKeepInput.jsx).
  *
  * Everything here works on the list of codes the setting saves and the
  * choices its schema entry carries (langcodes.keep_list_choices: every
