@@ -47,7 +47,15 @@ appended. All three are killed here. 9 applied, 9 killed.
 
 The rescan flag that tells the Settings page which saves to offer a re-check
 for came with the re-check scan's controls: the flag left unset survived the
-whole 2094-test suite and is killed by the last test. 10 applied, 10 killed.
+whole 2094-test suite and is killed by
+test_the_settings_page_is_told_which_saves_to_offer_a_recheck_for. 10
+applied, 10 killed.
+
+The keep lists' language choices came with langcodes.keep_list_choices():
+the choices moved from Keep Subtitle Languages to Primary Language, and
+Keep Subtitle Languages left without them, both survived the whole
+3513-test suite and are killed by
+test_only_the_keep_lists_carry_language_choices. 12 applied, 12 killed.
 """
 import re
 from pathlib import Path
@@ -337,3 +345,17 @@ def test_the_settings_page_is_told_which_saves_to_offer_a_recheck_for():
     from app.api.routes.settings import APPLIES_ON_RESCAN
 
     assert {entry["key"] for entry in SETTINGS_SCHEMA if entry.get("rescan")} == APPLIES_ON_RESCAN
+
+
+def test_only_the_keep_lists_carry_language_choices():
+    """
+    The choices are for picking keep-list entries, the codes keep_entry()
+    saves, regions included. Primary Language is one code written into a
+    track's tag and saved through canonical(), not keep_entry().
+    """
+    from app.core.langcodes import keep_list_choices
+
+    carried = {entry["key"]: entry["choices"] for entry in SETTINGS_SCHEMA
+               if "choices" in entry}
+    assert carried == {"keep_audio_languages": keep_list_choices(),
+                       "keep_subtitle_languages": keep_list_choices()}
