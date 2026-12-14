@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3483 tests across 157 test files, plus 845 frontend tests under
+3511 tests across 159 test files, plus 845 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -186,7 +186,8 @@ acts on it.
 `test_timecode_track.py`, `test_data_streams.py`,
 `test_recording_signs.py`, `test_creation_date.py`,
 `test_forge_creation_date.py`, `test_kept_file_tags.py`,
-`test_dolby_vision.py`, `test_ffprobe_path_setting.py`. Some run a
+`test_dolby_vision.py`, `test_ffprobe_path_setting.py`,
+`test_temp_dir_choice.py`. Some run a
 real subprocess against real temp files; a few need real ffmpeg/ffprobe and
 skip when the binaries are absent (CI installs them, so they always run
 there).

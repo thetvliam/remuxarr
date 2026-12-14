@@ -26,12 +26,13 @@ All of these fail before the change because app.entrypoint did not
 exist, and the Dockerfile test because it had no ENTRYPOINT; their
 evidence is the mutants below.
 
-Verified by mutation, 13 applied to app/entrypoint.py, 13 killed, run as
-root against this file, test_deployment_config.py and the files that read
-app/'s sources as text. Two were run against the suite as it stood first
-(no setgroups, unset meaning 99:100) and survived, as nothing imported the
-entrypoint. Every one is also killed by a test that runs as an ordinary
-user, as CI runs them, not only by the root-only one:
+Verified by mutation, 17 applied to app/entrypoint.py, 17 killed, run as
+root. The first 13 against this file, test_deployment_config.py and the
+files that read app/'s sources as text. Two of them were run against the
+suite as it stood first (no setgroups, unset meaning 99:100) and survived,
+as nothing imported the entrypoint. Every one of the 13 is also killed by
+a test that runs as an ordinary user, as CI runs them, not only by the
+root-only one:
 
   • No setgroups                          → killed by the drop-order test
                                             and test_root_by_number_...
@@ -69,6 +70,24 @@ user, as CI runs them, not only by the root-only one:
   • The root check removed, so a process
     started with --user tries to drop     → killed by both started-as tests
 
+Four for the log line (PARKED item 67), each run against the whole suite,
+and first against the suite as it stood, which all four survived (it
+checked only "running as 99:100"):
+
+  • Every place named, there or not (the
+    old line)                             → killed by both leaves-out tests
+  • The database's folder always named    → killed by the database folder
+                                            test
+  • Only the first place named            → killed by the names-every-
+                                            place test, the database
+                                            folder test and the root-only
+                                            test
+  • The places looked at after the drop   → killed only by the root-only
+                                            test, so not in CI: under
+                                            pytest's 700 temp root,
+                                            99:100 sees none of them, and
+                                            the line named nothing
+
 And one to the Dockerfile, run first against the three test files that
 read it, which it survived:
 
@@ -79,6 +98,7 @@ read it, which it survived:
 No equivalent mutants.
 """
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -197,6 +217,48 @@ def test_root_by_number_is_a_valid_choice(layout, calls):
     _run({"PUID": "0", "PGID": "0"})
     assert _names(calls)[-4:] == ["setgroups", "setgid", "setuid", "execvp"]
     assert calls[-2][1] == (0,)
+
+
+# ── The log line names the places that are there (PARKED item 67) ──────────
+#
+# It named the database's folder, the recycle bin and TEMP_DIR whatever was
+# there, so a recycle bin not mounted (the usual way to leave revert points
+# off), or a TEMP_DIR that could not be created, read as given away.
+
+def _line(capsys):
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if "running as 99:100" in line]
+    assert len(lines) == 1, err
+    return lines[0]
+
+
+def test_the_log_line_names_every_place_that_is_there(layout, calls, capsys):
+    _run({"PUID": "99", "PGID": "100"})
+    assert (f" in {layout / 'config'}, {layout / 'recycle'} and "
+            f"{layout / 'tmp'} to 99:100") in _line(capsys)
+
+
+def test_the_log_line_leaves_out_a_place_that_is_not_there(layout, calls, capsys):
+    shutil.rmtree(layout / "recycle")
+    shutil.rmtree(layout / "tmp")
+    _run({"PUID": "99", "PGID": "100"})
+    line = _line(capsys)
+    assert f" in {layout / 'config'} to 99:100" in line
+    assert str(layout / "recycle") not in line
+    assert str(layout / "tmp") not in line
+
+
+def test_the_log_line_leaves_out_a_database_folder_not_made_yet(layout, calls, capsys, monkeypatch):
+    """A REMUXARR_DATABASE_PATH whose folder does not exist yet: nothing in
+    the entrypoint makes it (app.database.session does, after the drop,
+    measured), so nothing there is given."""
+    missing = layout / "elsewhere"
+    monkeypatch.setattr(app_settings, "DATABASE_PATH",
+                        str(missing / "remuxarr.db"), raising=False)
+    _run({"PUID": "99", "PGID": "100"})
+    line = _line(capsys)
+    assert str(missing) not in line
+    assert f" in {layout / 'recycle'} and {layout / 'tmp'} to 99:100" in line
 
 
 @pytest.mark.parametrize("env,missing", [({"PUID": "99"}, "PGID"),
@@ -418,6 +480,10 @@ def test_as_root_a_real_process_drops_and_real_files_are_given(tmp_path):
                "sh", "-c", 'echo "$(id -u) $(id -g) $(id -G) $(umask)"')
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["99", "100", "100", "0000"]
+    # Named as root: pytest's own temp root is 700 and root's, so after the
+    # drop none of the three could be seen (PARKED item 67).
+    assert (f" in {config}, {recycle} and {tmp_path / 'tmp'} to 99:100"
+            in r.stderr), r.stderr
 
     def owner(p):
         st = os.lstat(p)

@@ -3,9 +3,8 @@
 #  make_test_library.sh: build a small media library of unusual containers,
 #  codecs and tracks for explore.py to run through Remuxarr.
 #
-#  40 media files plus a folder layout of copies for the extras / exclude /
-#  existing-sidecar / name-collision rules (56 files, about 30 MB, at the
-#  default 6 s length).
+#  A set of media files plus a folder layout of copies for the extras /
+#  exclude / existing-sidecar / name-collision rules.
 #  Every file shows its own name on screen and every track says what it is
 #  ("ENG SDH", "GER 550 Hz"), so you can watch or listen to an output and
 #  tell which track went where.
@@ -31,7 +30,7 @@
 #  Needs: FFmpeg with libx264, libx265, libvpx-vp9, libopus, libmp3lame,
 #  libxvid, and the dovi_rpu bitstream filter (the BtbN 8.1 build the
 #  Dockerfile pins has all of them), Python 3 (stdlib only) for the two
-#  helpers next to this script, and MKVToolNix's mkvmerge for files 39 and 40,
+#  helpers next to this script, and MKVToolNix's mkvmerge for the files
 #  which hold what FFmpeg cannot write: regional languages, chapter editions
 #  and tag levels.
 #
@@ -71,7 +70,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
-command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); files 39 and 40 need MKVToolNix"
+command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 for helper in make_pgs.py corrupt_aac.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
@@ -672,7 +671,67 @@ f45() {  # Flash video with onTextData captions, which FFmpeg reads as a "text" 
   "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -c:s text -f flv "$OUT/45 - flash with captions.flv"
 }
 
-for n in $(seq -w 1 45); do
+f46() {  # AC3 Forge on an MP4 with its own tags, all of which FFmpeg's MP4 muxer writes back: a title, a show, a season and an episode, a comment and a description, with a titled English AAC 5.1 beside a French track. Forge must keep every one through the add and the undo (checks 26 and 30). A Keep Audio without English drops the AAC 5.1, and with it the candidate.
+  local a=(); add a video_in "46 forge tagged mp4"; add a tone_in 440; add a tone_in 330
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:0 title="Main mix" -metadata:s:a:1 language=fre \
+    -disposition:a:0 default -disposition:a:1 0 \
+    -metadata title="A Forged Episode" -metadata show="A Show" -metadata season_number=2 \
+    -metadata episode_sort=5 -metadata comment="A comment" -metadata description="A description" \
+    -movflags +faststart -f mp4 "$OUT/46 - forge tagged mp4.mp4"
+}
+
+f47() {  # AC3 Forge on a Matroska holding what only mkvmerge keeps: an en-GB AAC 5.1 with a comment aimed at it, a de-AT stereo track to drop, an en-GB subtitle, two chapter editions, a nested chapter, a chapter named in English and French, the collection's title at level 70, and the film's title and an IMDB ID at 50, which Tags an MP4 Can't Hold keeps out of MP4 unless set to drop_tags, so Forge meets it as Matroska in most profiles. Forge writes with FFmpeg and puts all of this back (mkvtoolnix.put_back_after_forge): checks 26, 30 and 31 to 33 after the add and the undo.
+  local a=(); add a video_in "47 forge matroska kept whole"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f47.mkv"
+  srt "$A/f47_engb.srt" "EN-GB"
+  local mid; mid="$(printf '%02d:%02d:%02d.000' $(( DUR / 2 / 3600 )) $(( DUR / 2 % 3600 / 60 )) $(( DUR / 2 % 60 )))"
+  cat > "$A/f47_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionFlagDefault>1</EditionFlagDefault>
+  <ChapterAtom><ChapterUID>471</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay>
+   <ChapterDisplay><ChapterString>Partie un</ChapterString><ChapLanguageIETF>fr</ChapLanguageIETF></ChapterDisplay>
+   <ChapterAtom><ChapterUID>472</ChapterUID><ChapterTimeStart>00:00:01.000</ChapterTimeStart>
+    <ChapterDisplay><ChapterString>Nested</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+  </ChapterAtom>
+  <ChapterAtom><ChapterUID>473</ChapterUID><ChapterTimeStart>${mid}</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry>
+  <ChapterAtom><ChapterUID>474</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Director's cut</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  cat > "$A/f47_tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>70</TargetTypeValue></Targets><Simple><Name>TITLE</Name><String>The Collection</String></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>
+  <Simple><Name>TITLE</Name><String>The Forged Film</String></Simple>
+  <Simple><Name>IMDB</Name><String>tt0000047</String></Simple></Tag>
+</Tags>
+XML
+  cat > "$A/f47_track.xml" <<XML
+<?xml version="1.0"?>
+<Tags><Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>
+ <Simple><Name>COMMENT</Name><String>Main mix</String></Simple></Tag></Tags>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/47 - forge matroska kept whole.mkv" \
+    --chapters "$A/f47_chapters.xml" --global-tags "$A/f47_tags.xml" \
+    --language 1:en-GB --tags 1:"$A/f47_track.xml" \
+    --language 2:de-AT --default-track-flag 2:0 "$A/f47.mkv" \
+    --language 0:en-GB --default-track-flag 0:0 "$A/f47_engb.srt"
+}
+
+f48() {  # File 42 with file 27's English AAC 5.1 added by mkvmerge, so AC3 Forge lists it. Where a job relabels the English Main track Japanese and drops the Japanese one (a language question answered Japanese, as in p05 and p15), the kept track looks exactly like the dropped one in every field revert matching compares. Forge's revert capture used to match the two, store Main again and lose the Japanese track (check 11 after the revert); it now follows each track around the AC3 as a job's capture does.
+  "$MKVMERGE" -q --no-date -o "$OUT/48 - forge after a relabel.mkv" "$OUT/42 - series episode.mkv" \
+    -D -S -B -M --no-chapters --no-global-tags -a 1 --language 1:en "$OUT/27 - forge mkv.mkv"
+}
+
+for n in $(seq -w 1 48); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

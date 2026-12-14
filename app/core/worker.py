@@ -3715,6 +3715,7 @@ async def _forge_run(job_data, input_path, temp_path, covers,
             rebuilt_tracks    = job_data.get("rebuilt_tracks", ()),
             creation_time     = job_data.get("creation_time"),
             dolby_vision      = job_data.get("dolby_vision", ()),
+            clear_tags        = job_data.get("inherited_statistics", ()),
         )
 
     result = await run_forge_command(
@@ -3844,6 +3845,18 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
         changed = changed_on_disk()
         if changed:
             return changed
+        # What FFmpeg dropped of a Matroska file is put back first, so the
+        # tag check and the capture see the file that will replace it
+        # (mkvtoolnix.put_back_after_forge). It never stops the run: when it
+        # cannot, the output stays as FFmpeg wrote it, as every Forge
+        # output did before.
+        problem = await asyncio.get_running_loop().run_in_executor(None, functools.partial(
+            mkvtoolnix.put_back_after_forge, input_path, produced_path,
+            added_audio=None if job_data["is_undo"] else job_data["audio_track_count"],
+            removed_audio=job_data["undo_audio_output_index"] if job_data["is_undo"] else None,
+            source=None if job_data["is_undo"] else job_data["aac_stream_index"]))
+        if problem:
+            logger.warning("Forge job %d: %s: %s", job_id, input_path, problem)
         # An add or an undo that would lose the file's own tags is refused
         # as a job is (_lost_tags_error), before the capture.
         lost = await _lost_tags_error(input_path, produced_path)
@@ -3856,6 +3869,10 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
             job_id        = job_id,
             app_cfg       = job_data["app_cfg"],
             forge         = True,
+            # Where the AC3 is, so the capture follows every other track
+            # rather than matching it from the files (revert_capture.capture).
+            added_audio   = None if job_data["is_undo"] else job_data["audio_track_count"],
+            removed_audio = job_data["undo_audio_output_index"] if job_data["is_undo"] else None,
         )
         if result:
             captured.append(result)

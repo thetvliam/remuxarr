@@ -452,11 +452,15 @@ def _pins(
     removed: frozenset[int],
     *,
     extend: bool,
+    added: frozenset[int] = frozenset(),
 ) -> dict[int, int | None]:
     """
     Where this run put each original stream it was handed, for
     match_streams' pinned: a manifest stream's "index" -> the processed
-    stream it became, or None for one the run removed.
+    stream it became, or None for one the run removed. added is the
+    output streams the run made from nothing, the AC3 a Forge add writes:
+    left out before pairing, they would otherwise make positional_pairs
+    leave every audio track out, as the count it kept no longer matches.
 
     A stream is found in the input by the index it has there: its own index
     on a first job, where the input is the original; the processed_index
@@ -467,7 +471,9 @@ def _pins(
     those are matched from the files, as before.
     """
     mapping, _left_out = positional_pairs(
-        extract_tracks(input_probe), extract_tracks(produced_probe), removed)
+        extract_tracks(input_probe),
+        [t for t in extract_tracks(produced_probe) if t["stream_index"] not in added],
+        removed)
     pins: dict[int, int | None] = {}
     for stream in manifest.get("streams", []):
         source = stream.get("processed_index") if extend else stream.get("index")
@@ -478,6 +484,33 @@ def _pins(
         elif source in mapping:
             pins[stream["index"]] = mapping[source]
     return pins
+
+
+def _forge_moved(
+    input_probe: dict,
+    produced_probe: dict,
+    added_audio: int | None,
+    removed_audio: int | None,
+) -> tuple[frozenset[int] | None, frozenset[int]]:
+    """
+    The input stream an AC3 Forge undo strips, and the output stream an add
+    makes, for _pins: (removed, added), each a stream index found from the
+    AC3's place among the audio tracks. (None, empty) when neither is given
+    or the place is not there, so capture matches from the files.
+    """
+    def audio(probe: dict) -> list[int]:
+        return [t["stream_index"] for t in extract_tracks(probe)
+                if t["track_type"] == "audio"]
+
+    if added_audio is not None:
+        made = audio(produced_probe)
+        if 0 <= added_audio < len(made):
+            return frozenset(), frozenset([made[added_audio]])
+    elif removed_audio is not None:
+        had = audio(input_probe)
+        if 0 <= removed_audio < len(had):
+            return frozenset([had[removed_audio]]), frozenset()
+    return None, frozenset()
 
 
 def _keep_reencoded_lost(
@@ -678,6 +711,8 @@ async def capture(
     app_cfg: dict,
     forge: bool = False,
     removed: frozenset[int] | None = None,
+    added_audio: int | None = None,
+    removed_audio: int | None = None,
 ) -> tuple[CapturedRevertPoint | None, str | None]:
     """
     Produce a sidecar for whatever this job destroyed.
@@ -690,8 +725,20 @@ async def capture(
     removed is the input stream indices this run dropped or extracted. Given,
     each kept track is followed to where the job put it rather than matched
     by its metadata (_pins, match_streams' pinned). None matches every
-    stream from the files alone, as an AC3 Forge run does: it rewrites no
-    track's language, which is what the matching cannot see past.
+    stream from the files alone.
+
+    An AC3 Forge run gives instead the place of its AC3 among the audio
+    tracks: added_audio in the output for an add, removed_audio in the
+    input for an undo, as its commands place and strip it. Its tracks are
+    pinned the same way, around that AC3 (_forge_moved). Matching them from
+    the files alone was a bug. A Forge run relabels nothing, but an earlier
+    job may have: one that dropped a Japanese track and relabelled a kept
+    English one Japanese left a file where the matching paired the dropped
+    original with the relabelled track, as alike in every field it compares
+    and the only such pair. Forge's capture then counted the Japanese track
+    as still in the file, rebuilt the sidecar without it and deleted the
+    old one, and a revert put the English track's audio in both places.
+    Where the AC3 cannot be found, the files are matched as before.
 
     Returns (captured, error). A non-None error is returned straight to the
     staging hook and aborts the run with the source file untouched; it is
@@ -797,8 +844,13 @@ async def capture(
             input_probe = original_probe
 
         pinned = None
+        added: frozenset[int] = frozenset()
+        if forge and removed is None:
+            removed, added = _forge_moved(input_probe, produced_probe,
+                                          added_audio, removed_audio)
         if removed is not None:
-            pinned = _pins(manifest, input_probe, produced_probe, removed, extend=extend)
+            pinned = _pins(manifest, input_probe, produced_probe, removed, extend=extend,
+                           added=added)
         matches = _keep_reencoded_lost(
             match_streams(manifest, produced_probe, pinned))
         lost = [stream for stream, index in matches if index is None]

@@ -40,7 +40,7 @@ from app.config import settings as app_settings
 from app.core.ffmpeg import (
     KEEP_STREAM_FLAGS, CoverArt, cover_attach_args, dolby_vision_args, find_matroska_covers,
 )
-from app.core.mkvtoolnix import bcp47_languages, with_bcp47
+from app.core.mkvtoolnix import bcp47_languages, is_statistics_tag, with_bcp47
 from app.core.probe import (DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
                             rebuilt_track_indices, probe_file, recording_signs)
 from app.core.probe import creation_time as source_creation_time
@@ -220,6 +220,7 @@ def build_add_ac3_command(
     rebuilt_tracks:    Sequence[int] = (),
     creation_time:     str | None = None,
     dolby_vision:      Sequence[DolbyVision | None] = (),
+    clear_tags:        Sequence[str] = (),
 ) -> list[str]:
     """
     Copy all existing streams unchanged, then append a new AC3 5.1 track
@@ -231,6 +232,10 @@ def build_add_ac3_command(
     dolby_vision is the file's video streams in order, each with its Dolby
     Vision or None (load_forge_job_data), which the copy keeps
     (ffmpeg.dolby_vision_args).
+
+    clear_tags are the AAC's tags the AC3 must not inherit
+    (inherited_statistics), each set empty on the AC3, which FFmpeg takes
+    as leaving it out.
 
     rebuilt_tracks are the file's chapter and timecode tracks, left out of
     the copy: the muxer writes them itself (probe.rebuilt_track_indices).
@@ -285,6 +290,9 @@ def build_add_ac3_command(
         # replaces any handler name the copy inherits from the AAC. See
         # FORGE_AC3_HANDLER_NAME.
         f"-metadata:s:a:{ac3_idx}", f"handler_name={FORGE_AC3_HANDLER_NAME}",
+        # The AAC's statistics, which the AC3 would otherwise inherit with
+        # its other tags. See inherited_statistics.
+        *[arg for key in clear_tags for arg in (f"-metadata:s:a:{ac3_idx}", f"{key}=")],
         # Every copied stream keeps its own flags; see KEEP_STREAM_FLAGS.
         *KEEP_STREAM_FLAGS,
         # The AC3 takes its flags from the AAC it is encoded from; all but
@@ -954,6 +962,36 @@ def _video_dolby_vision(probe_data: dict) -> list[DolbyVision | None]:
             if s.get("codec_type") == "video"]
 
 
+def inherited_statistics(probe_data: dict, stream_index: int) -> tuple[str, ...]:
+    """
+    The tags of the stream at stream_index (the AAC an add encodes from)
+    that an AC3 made from it would inherit untrue, as ffprobe names them:
+    its statistics (mkvtoolnix.is_statistics_tag), with or without a
+    language after a hyphen.
+
+    FFmpeg gives an encoded stream the tags of the stream it came from, and
+    replaces only the handler name (Forge's marker), ENCODER and DURATION.
+    So an AC3 made from an AAC mkvmerge had written came out with the AAC's
+    BPS, NUMBER_OF_FRAMES and NUMBER_OF_BYTES and the _STATISTICS_ tags
+    vouching for them (measured: BPS 330405 on a 640 kb/s AC3, 260 frames
+    where it has 173), and MediaInfo showed the AAC's stream size and frame
+    count for it. Older mkvmerge versions gave statistics a language, which
+    ffprobe shows as BPS-eng; those came over too, DURATION-eng with them,
+    beside FFmpeg's own DURATION. Tags about the content, such as a title
+    or a comment, still pass to the AC3: they describe the mix it is made
+    from as much as the AAC.
+
+    A bare ENCODER is left alone: FFmpeg's own on the AC3 replaces it, and
+    clearing it took FFmpeg's away too (measured). A bare DURATION is
+    cleared with the rest; FFmpeg writes the AC3's own when it finishes,
+    cleared or not (measured).
+    """
+    stream = next((s for s in probe_data.get("streams") or []
+                   if s.get("index") == stream_index), {})
+    return tuple(key for key in (stream.get("tags") or {})
+                 if key != "ENCODER" and is_statistics_tag(key.split("-", 1)[0]))
+
+
 def load_forge_job_data(job_id: int) -> dict | None:
     """
     Return everything the worker needs to execute a forge job.
@@ -1140,6 +1178,10 @@ def load_forge_job_data(job_id: int) -> dict | None:
             # Matroska's covers are taken out.
             "dolby_vision":       _video_dolby_vision(probe_data),
             "aac_stream_index":   job.aac_stream_index,
+            # From the same probe: what the AC3 an add makes must not take
+            # from its AAC.
+            "inherited_statistics": () if job.is_undo
+                                    else inherited_statistics(probe_data, job.aac_stream_index),
             "audio_track_count":  job.audio_track_count,
             "undo_audio_output_index": undo_audio_output_index,
             # Each track's title by its index in the output, which the

@@ -154,9 +154,12 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     language is check 4's, and `DURATION` and `ENCODER` are the muxer's own.
     A Matroska track's other tags going in a conversion to MP4, which has no
     place for them, is listed as an accepted loss, not a finding: Remuxarr
-    does not refuse a conversion over one. Only this tool checks track tags;
-    the worker checks the file's own (see the main README), and check 30
-    shows that it did.
+    does not refuse a conversion over one. The same goes after each AC3
+    Forge add and its undo, compared with the file before the add and
+    leaving out the AC3 the add makes, reported under this number too:
+    there every lost tag is a finding, as Forge copies each track into the
+    same container. Only this tool checks track tags; the worker checks the
+    file's own (see the main README), and check 30 shows that it did.
 27. Every kept video stream keeps its Dolby Vision configuration record,
     field for field, and so does the file after an AC3 Forge add, its undo
     and a revert, each reported under this number. The record (an MP4's
@@ -196,7 +199,10 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never
     `creation_time`. The worker makes the same comparison before a file is
-    replaced, and this check is what shows it held.
+    replaced, and this check is what shows it held. The same goes after
+    each AC3 Forge add and its undo, compared with the file before the add
+    and reported under this number too, where every lost tag is a finding:
+    the worker refuses a Forge run that would lose one (check 20).
 31. Every kept track of a Matroska original whose language has a region or
     a script keeps exactly that tag. ffprobe reports only a track's old
     three-letter code, so checks 4 and 26 cannot see this: these read
@@ -228,7 +234,12 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     wrote. The same checks run after each revert, where every loss is a
     finding: a revert writes the regions, the chapters and the tags back
     with mkvpropedit from its point, unless mkvmerge numbers the original's
-    tracks differently from ffprobe, where it writes none.
+    tracks differently from ffprobe, where it writes none. They run too
+    after each AC3 Forge add and its undo of a Matroska file, compared with
+    the file before the add and leaving out the AC3 the add makes, and
+    there too every loss is a finding: Forge writes its output with FFmpeg
+    and puts all of these back with mkvpropedit, as a revert does. File 47
+    is a Matroska Forge candidate holding each kind.
 34. A Matroska output is written by mkvmerge exactly when it should be: when
     it keeps something FFmpeg drops (any of 31 to 33's losses, but a
     chapter's language alone) and nothing stops it. What stops it, as the
@@ -309,6 +320,8 @@ route function, and the worker runs the Forge jobs:
 25. No Forge temp file is left, no Forge job is still pending, processing
     or waiting to undo, and nothing in the library changed but the forged
     files.
+
+Checks 26, 27, 30 and 31 to 33 above run after each add and each undo too.
 
 Then, in each profile with revert on (17 of the 24; pairwise, so every value
 of every other setting meets revert on at least once), every revert point is

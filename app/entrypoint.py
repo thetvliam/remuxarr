@@ -48,8 +48,8 @@ installed. The command replaces this process (os.execvp keeps the PID), so
 uvicorn is still PID 1 and gets `docker stop`'s SIGTERM itself.
 
 Imports nothing from the app until it has to (app.config makes the temp
-directory as it is imported, as root, which the handover then gives away),
-so with no PUID set nothing of the app runs here at all.
+directory as it is imported, as root, when it can, which the handover then
+gives away), so with no PUID set nothing of the app runs here at all.
 """
 from __future__ import annotations
 
@@ -171,6 +171,13 @@ def drop_to(uid: int, gid: int) -> None:
     os.setuid(uid)
 
 
+def _listed(items: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def _say(message: str) -> None:
     print(f"Remuxarr entrypoint: {message}", file=sys.stderr, flush=True)
 
@@ -195,13 +202,23 @@ def main(argv: list[str] | None = None,
         uid, gid = ids
         if os.geteuid() == 0:
             from app.config import settings
+            # The places named in the log line: only those that are
+            # folders. It used to name all three whatever was there, so a
+            # recycle bin not mounted, or a TEMP_DIR that could not be
+            # created, read as given away (measured), and the app's own
+            # warning about TEMP_DIR then said the opposite. Looked at here,
+            # as root: after the drop a folder under one only root can
+            # enter looks absent, given away or not (measured as 99:100
+            # under a root-owned 700 folder).
+            config_dir = os.path.dirname(os.path.abspath(settings.DATABASE_PATH))
+            places = [p for p in (config_dir, settings.RECYCLE_DIR,
+                                  settings.TEMP_DIR) if os.path.isdir(p)]
             given = hand_over(owned_paths(settings.DATABASE_PATH,
                                           settings.RECYCLE_DIR,
                                           settings.TEMP_DIR), uid, gid)
             drop_to(uid, gid)
-            _say(f"running as {uid}:{gid}; gave {given} path(s) in "
-                 f"{os.path.dirname(os.path.abspath(settings.DATABASE_PATH))}, "
-                 f"{settings.RECYCLE_DIR} and {settings.TEMP_DIR} to "
+            where = f" in {_listed(places)}" if places else ""
+            _say(f"running as {uid}:{gid}; gave {given} path(s){where} to "
                  f"{uid}:{gid}")
         elif (os.getuid(), os.getgid()) != (uid, gid):
             _say(f"PUID and PGID ignored: the container was started as "

@@ -144,6 +144,7 @@ async def _cancel_background_tasks() -> None:
 async def lifespan(app: FastAPI):
     logger.info("━━━ %s starting ━━━", settings.APP_NAME)
     init_db()
+    _report_temp_dir()
     _cleanup_orphaned_temp_files()
     await start_worker()
     # Webhooks accepted before the last stop but never queued.
@@ -155,6 +156,32 @@ async def lifespan(app: FastAPI):
     await stop_worker()
     await _cancel_background_tasks()
     logger.info("━━━ %s stopped ━━━", settings.APP_NAME)
+
+
+def _report_temp_dir() -> None:
+    """
+    Say once, at startup, that TEMP_DIR is missing and could not be made.
+
+    app.config tries to create it at import and carries on when it cannot,
+    as stopping there kept the app from starting at all. Without this line
+    nothing would say so until the first job, and under PUID the
+    entrypoint's own message lists TEMP_DIR among the places it gave away
+    whether or not it was there (measured), which reads as all being well.
+    Each job, AC3 Forge run and revert still logs the reason as it falls
+    back (_pick_temp_dir). Only a missing folder is reported here: one that
+    exists and cannot be written to is left to those per-job warnings, as
+    before.
+    """
+    if os.path.isdir(settings.TEMP_DIR):
+        return
+    logger.warning(
+        # The user it runs as, not "could not be made as": under PUID the
+        # attempt at import was root's.
+        "TEMP_DIR %s is not a folder and could not be made one; jobs, "
+        "AC3 Forge runs and reverts will write their temp files beside the "
+        "file they work on (Remuxarr runs as %d:%d)",
+        settings.TEMP_DIR, os.getuid(), os.getgid(),
+    )
 
 
 def _cleanup_orphaned_temp_files() -> None:
@@ -181,9 +208,9 @@ def _cleanup_orphaned_temp_files() -> None:
            MEDIA_EXTENSIONS, so the scanner skips it.
 
          • _pick_temp_dir() falls back to os.path.dirname(reference_path) when
-           TEMP_DIR is short on space — again the media directory. That
-           fallback fires precisely when disk is already tight, which is
-           exactly when leaked temps hurt most.
+           TEMP_DIR is short on space or cannot be written to — again the
+           media directory. The first fires precisely when disk is already
+           tight, which is exactly when leaked temps hurt most.
 
     Deleting one of these is safe: it is a staged copy that has not yet been
     os.replace()'d into position, or the temp it was copied from, so the
