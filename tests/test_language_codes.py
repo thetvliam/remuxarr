@@ -70,8 +70,23 @@ two, in the schema, are recorded in test_settings_schema.py:
                                                    typed as
   • the terminologic codes left out              → every code it can be
                                                    typed as
+
+The last two tests came with languageKeep.js, the frontend's mirror of
+keep_entry(), and the fixtures its tests read. Nothing on this side read
+the fixtures before them. Two mutants, each run against this file:
+
+  • the frontend's copy of the choices with a name
+    changed (Spanish)                            → the copy is current
+  • a shared case expecting es-mx, which
+    keep_entry() saves as es-MX                  → the cases are read as
+                                                   keep_entry() reads them
+
+languageKeep.test.js fails on both as well: on the case itself, and on the
+renamed language its search no longer finds. Its own record covers the
+mirror.
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -532,3 +547,34 @@ def test_each_language_carries_every_code_it_can_be_typed_as():
     assert all(TWO_LETTER[lang["two_letter"]] == lang["code"] for lang in languages)
     assert {lang["terminologic"]: lang["code"] for lang in languages
             if "terminologic" in lang} == TERMINOLOGIC
+
+
+# The frontend's copies: the choices its tests read, and the cases its
+# mirror of keep_entry() is checked against (languageKeep.test.js).
+FIXTURES = (Path(__file__).resolve().parent.parent
+            / "frontend/src/components/settings/__tests__/fixtures")
+
+
+def test_the_frontends_cases_are_read_as_keep_entry_reads_them():
+    """
+    languageKeep.js has to group a typed code under its language before it
+    is saved, so it mirrors keep_entry(). Both are checked against these
+    cases; a rule changed here fails this test until the cases follow, and
+    then the frontend's until its mirror does.
+    """
+    from app.core.langcodes import keep_entry
+
+    cases = json.loads((FIXTURES / "keepEntryCases.json").read_text(encoding="utf-8"))
+    assert [[typed, keep_entry(typed)] for typed, _saved in cases] == cases
+
+
+def test_the_frontends_copy_of_the_choices_is_current():
+    """
+    Regenerate it after changing the names or regions: write
+    json.dumps(keep_list_choices(), indent=1, ensure_ascii=False) and a
+    newline to languageChoices.json, as UTF-8.
+    """
+    from app.core.langcodes import keep_list_choices
+
+    copy = json.loads((FIXTURES / "languageChoices.json").read_text(encoding="utf-8"))
+    assert copy == keep_list_choices()

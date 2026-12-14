@@ -1,0 +1,1100 @@
+{
+ "languages": [
+  {
+   "code": "aar",
+   "name": "Afar",
+   "two_letter": "aa"
+  },
+  {
+   "code": "abk",
+   "name": "Abkhazian",
+   "two_letter": "ab"
+  },
+  {
+   "code": "afr",
+   "name": "Afrikaans",
+   "two_letter": "af"
+  },
+  {
+   "code": "aka",
+   "name": "Akan",
+   "two_letter": "ak"
+  },
+  {
+   "code": "alb",
+   "name": "Albanian",
+   "two_letter": "sq",
+   "terminologic": "sqi"
+  },
+  {
+   "code": "amh",
+   "name": "Amharic",
+   "two_letter": "am"
+  },
+  {
+   "code": "ara",
+   "name": "Arabic",
+   "two_letter": "ar"
+  },
+  {
+   "code": "arg",
+   "name": "Aragonese",
+   "two_letter": "an"
+  },
+  {
+   "code": "arm",
+   "name": "Armenian",
+   "two_letter": "hy",
+   "terminologic": "hye"
+  },
+  {
+   "code": "asm",
+   "name": "Assamese",
+   "two_letter": "as"
+  },
+  {
+   "code": "ava",
+   "name": "Avaric",
+   "two_letter": "av"
+  },
+  {
+   "code": "ave",
+   "name": "Avestan",
+   "two_letter": "ae"
+  },
+  {
+   "code": "aym",
+   "name": "Aymara",
+   "two_letter": "ay"
+  },
+  {
+   "code": "aze",
+   "name": "Azerbaijani",
+   "two_letter": "az"
+  },
+  {
+   "code": "bak",
+   "name": "Bashkir",
+   "two_letter": "ba"
+  },
+  {
+   "code": "bam",
+   "name": "Bambara",
+   "two_letter": "bm"
+  },
+  {
+   "code": "baq",
+   "name": "Basque",
+   "two_letter": "eu",
+   "terminologic": "eus"
+  },
+  {
+   "code": "bel",
+   "name": "Belarusian",
+   "two_letter": "be"
+  },
+  {
+   "code": "ben",
+   "name": "Bengali",
+   "two_letter": "bn"
+  },
+  {
+   "code": "bis",
+   "name": "Bislama",
+   "two_letter": "bi"
+  },
+  {
+   "code": "bos",
+   "name": "Bosnian",
+   "two_letter": "bs"
+  },
+  {
+   "code": "bre",
+   "name": "Breton",
+   "two_letter": "br"
+  },
+  {
+   "code": "bul",
+   "name": "Bulgarian",
+   "two_letter": "bg"
+  },
+  {
+   "code": "bur",
+   "name": "Burmese",
+   "two_letter": "my",
+   "terminologic": "mya"
+  },
+  {
+   "code": "cat",
+   "name": "Catalan",
+   "two_letter": "ca"
+  },
+  {
+   "code": "cha",
+   "name": "Chamorro",
+   "two_letter": "ch"
+  },
+  {
+   "code": "che",
+   "name": "Chechen",
+   "two_letter": "ce"
+  },
+  {
+   "code": "chi",
+   "name": "Chinese",
+   "two_letter": "zh",
+   "terminologic": "zho"
+  },
+  {
+   "code": "chu",
+   "name": "Church Slavic",
+   "two_letter": "cu"
+  },
+  {
+   "code": "chv",
+   "name": "Chuvash",
+   "two_letter": "cv"
+  },
+  {
+   "code": "cor",
+   "name": "Cornish",
+   "two_letter": "kw"
+  },
+  {
+   "code": "cos",
+   "name": "Corsican",
+   "two_letter": "co"
+  },
+  {
+   "code": "cre",
+   "name": "Cree",
+   "two_letter": "cr"
+  },
+  {
+   "code": "cze",
+   "name": "Czech",
+   "two_letter": "cs",
+   "terminologic": "ces"
+  },
+  {
+   "code": "dan",
+   "name": "Danish",
+   "two_letter": "da"
+  },
+  {
+   "code": "div",
+   "name": "Divehi",
+   "two_letter": "dv"
+  },
+  {
+   "code": "dut",
+   "name": "Dutch",
+   "two_letter": "nl",
+   "terminologic": "nld"
+  },
+  {
+   "code": "dzo",
+   "name": "Dzongkha",
+   "two_letter": "dz"
+  },
+  {
+   "code": "eng",
+   "name": "English",
+   "two_letter": "en"
+  },
+  {
+   "code": "epo",
+   "name": "Esperanto",
+   "two_letter": "eo"
+  },
+  {
+   "code": "est",
+   "name": "Estonian",
+   "two_letter": "et"
+  },
+  {
+   "code": "ewe",
+   "name": "Ewe",
+   "two_letter": "ee"
+  },
+  {
+   "code": "fao",
+   "name": "Faroese",
+   "two_letter": "fo"
+  },
+  {
+   "code": "fij",
+   "name": "Fijian",
+   "two_letter": "fj"
+  },
+  {
+   "code": "fin",
+   "name": "Finnish",
+   "two_letter": "fi"
+  },
+  {
+   "code": "fre",
+   "name": "French",
+   "two_letter": "fr",
+   "terminologic": "fra"
+  },
+  {
+   "code": "fry",
+   "name": "Western Frisian",
+   "two_letter": "fy"
+  },
+  {
+   "code": "ful",
+   "name": "Fula",
+   "two_letter": "ff"
+  },
+  {
+   "code": "geo",
+   "name": "Georgian",
+   "two_letter": "ka",
+   "terminologic": "kat"
+  },
+  {
+   "code": "ger",
+   "name": "German",
+   "two_letter": "de",
+   "terminologic": "deu"
+  },
+  {
+   "code": "gla",
+   "name": "Scottish Gaelic",
+   "two_letter": "gd"
+  },
+  {
+   "code": "gle",
+   "name": "Irish",
+   "two_letter": "ga"
+  },
+  {
+   "code": "glg",
+   "name": "Galician",
+   "two_letter": "gl"
+  },
+  {
+   "code": "glv",
+   "name": "Manx",
+   "two_letter": "gv"
+  },
+  {
+   "code": "gre",
+   "name": "Greek",
+   "two_letter": "el",
+   "terminologic": "ell"
+  },
+  {
+   "code": "grn",
+   "name": "Guarani",
+   "two_letter": "gn"
+  },
+  {
+   "code": "guj",
+   "name": "Gujarati",
+   "two_letter": "gu"
+  },
+  {
+   "code": "hat",
+   "name": "Haitian Creole",
+   "two_letter": "ht"
+  },
+  {
+   "code": "hau",
+   "name": "Hausa",
+   "two_letter": "ha"
+  },
+  {
+   "code": "hbs",
+   "name": "Serbo-Croatian",
+   "two_letter": "sh"
+  },
+  {
+   "code": "heb",
+   "name": "Hebrew",
+   "two_letter": "he"
+  },
+  {
+   "code": "her",
+   "name": "Herero",
+   "two_letter": "hz"
+  },
+  {
+   "code": "hin",
+   "name": "Hindi",
+   "two_letter": "hi"
+  },
+  {
+   "code": "hmo",
+   "name": "Hiri Motu",
+   "two_letter": "ho"
+  },
+  {
+   "code": "hrv",
+   "name": "Croatian",
+   "two_letter": "hr"
+  },
+  {
+   "code": "hun",
+   "name": "Hungarian",
+   "two_letter": "hu"
+  },
+  {
+   "code": "ibo",
+   "name": "Igbo",
+   "two_letter": "ig"
+  },
+  {
+   "code": "ice",
+   "name": "Icelandic",
+   "two_letter": "is",
+   "terminologic": "isl"
+  },
+  {
+   "code": "ido",
+   "name": "Ido",
+   "two_letter": "io"
+  },
+  {
+   "code": "iii",
+   "name": "Sichuan Yi",
+   "two_letter": "ii"
+  },
+  {
+   "code": "iku",
+   "name": "Inuktitut",
+   "two_letter": "iu"
+  },
+  {
+   "code": "ile",
+   "name": "Interlingue",
+   "two_letter": "ie"
+  },
+  {
+   "code": "ina",
+   "name": "Interlingua",
+   "two_letter": "ia"
+  },
+  {
+   "code": "ind",
+   "name": "Indonesian",
+   "two_letter": "id"
+  },
+  {
+   "code": "ipk",
+   "name": "Inupiaq",
+   "two_letter": "ik"
+  },
+  {
+   "code": "ita",
+   "name": "Italian",
+   "two_letter": "it"
+  },
+  {
+   "code": "jav",
+   "name": "Javanese",
+   "two_letter": "jv"
+  },
+  {
+   "code": "jpn",
+   "name": "Japanese",
+   "two_letter": "ja"
+  },
+  {
+   "code": "kal",
+   "name": "Kalaallisut",
+   "two_letter": "kl"
+  },
+  {
+   "code": "kan",
+   "name": "Kannada",
+   "two_letter": "kn"
+  },
+  {
+   "code": "kas",
+   "name": "Kashmiri",
+   "two_letter": "ks"
+  },
+  {
+   "code": "kau",
+   "name": "Kanuri",
+   "two_letter": "kr"
+  },
+  {
+   "code": "kaz",
+   "name": "Kazakh",
+   "two_letter": "kk"
+  },
+  {
+   "code": "khm",
+   "name": "Khmer",
+   "two_letter": "km"
+  },
+  {
+   "code": "kik",
+   "name": "Kikuyu",
+   "two_letter": "ki"
+  },
+  {
+   "code": "kin",
+   "name": "Kinyarwanda",
+   "two_letter": "rw"
+  },
+  {
+   "code": "kir",
+   "name": "Kyrgyz",
+   "two_letter": "ky"
+  },
+  {
+   "code": "kom",
+   "name": "Komi",
+   "two_letter": "kv"
+  },
+  {
+   "code": "kon",
+   "name": "Kongo",
+   "two_letter": "kg"
+  },
+  {
+   "code": "kor",
+   "name": "Korean",
+   "two_letter": "ko"
+  },
+  {
+   "code": "kua",
+   "name": "Kuanyama",
+   "two_letter": "kj"
+  },
+  {
+   "code": "kur",
+   "name": "Kurdish",
+   "two_letter": "ku"
+  },
+  {
+   "code": "lao",
+   "name": "Lao",
+   "two_letter": "lo"
+  },
+  {
+   "code": "lat",
+   "name": "Latin",
+   "two_letter": "la"
+  },
+  {
+   "code": "lav",
+   "name": "Latvian",
+   "two_letter": "lv"
+  },
+  {
+   "code": "lim",
+   "name": "Limburgish",
+   "two_letter": "li"
+  },
+  {
+   "code": "lin",
+   "name": "Lingala",
+   "two_letter": "ln"
+  },
+  {
+   "code": "lit",
+   "name": "Lithuanian",
+   "two_letter": "lt"
+  },
+  {
+   "code": "ltz",
+   "name": "Luxembourgish",
+   "two_letter": "lb"
+  },
+  {
+   "code": "lub",
+   "name": "Luba-Katanga",
+   "two_letter": "lu"
+  },
+  {
+   "code": "lug",
+   "name": "Ganda",
+   "two_letter": "lg"
+  },
+  {
+   "code": "mac",
+   "name": "Macedonian",
+   "two_letter": "mk",
+   "terminologic": "mkd"
+  },
+  {
+   "code": "mah",
+   "name": "Marshallese",
+   "two_letter": "mh"
+  },
+  {
+   "code": "mal",
+   "name": "Malayalam",
+   "two_letter": "ml"
+  },
+  {
+   "code": "mao",
+   "name": "Māori",
+   "two_letter": "mi",
+   "terminologic": "mri"
+  },
+  {
+   "code": "mar",
+   "name": "Marathi",
+   "two_letter": "mr"
+  },
+  {
+   "code": "may",
+   "name": "Malay",
+   "two_letter": "ms",
+   "terminologic": "msa"
+  },
+  {
+   "code": "mlg",
+   "name": "Malagasy",
+   "two_letter": "mg"
+  },
+  {
+   "code": "mlt",
+   "name": "Maltese",
+   "two_letter": "mt"
+  },
+  {
+   "code": "mon",
+   "name": "Mongolian",
+   "two_letter": "mn"
+  },
+  {
+   "code": "nau",
+   "name": "Nauru",
+   "two_letter": "na"
+  },
+  {
+   "code": "nav",
+   "name": "Navajo",
+   "two_letter": "nv"
+  },
+  {
+   "code": "nbl",
+   "name": "South Ndebele",
+   "two_letter": "nr"
+  },
+  {
+   "code": "nde",
+   "name": "North Ndebele",
+   "two_letter": "nd"
+  },
+  {
+   "code": "ndo",
+   "name": "Ndonga",
+   "two_letter": "ng"
+  },
+  {
+   "code": "nep",
+   "name": "Nepali",
+   "two_letter": "ne"
+  },
+  {
+   "code": "nno",
+   "name": "Norwegian Nynorsk",
+   "two_letter": "nn"
+  },
+  {
+   "code": "nob",
+   "name": "Norwegian Bokmål",
+   "two_letter": "nb"
+  },
+  {
+   "code": "nor",
+   "name": "Norwegian",
+   "two_letter": "no"
+  },
+  {
+   "code": "nya",
+   "name": "Chichewa",
+   "two_letter": "ny"
+  },
+  {
+   "code": "oci",
+   "name": "Occitan",
+   "two_letter": "oc"
+  },
+  {
+   "code": "oji",
+   "name": "Ojibwa",
+   "two_letter": "oj"
+  },
+  {
+   "code": "ori",
+   "name": "Odia",
+   "two_letter": "or"
+  },
+  {
+   "code": "orm",
+   "name": "Oromo",
+   "two_letter": "om"
+  },
+  {
+   "code": "oss",
+   "name": "Ossetian",
+   "two_letter": "os"
+  },
+  {
+   "code": "pan",
+   "name": "Punjabi",
+   "two_letter": "pa"
+  },
+  {
+   "code": "per",
+   "name": "Persian",
+   "two_letter": "fa",
+   "terminologic": "fas"
+  },
+  {
+   "code": "pli",
+   "name": "Pali",
+   "two_letter": "pi"
+  },
+  {
+   "code": "pol",
+   "name": "Polish",
+   "two_letter": "pl"
+  },
+  {
+   "code": "por",
+   "name": "Portuguese",
+   "two_letter": "pt"
+  },
+  {
+   "code": "pus",
+   "name": "Pashto",
+   "two_letter": "ps"
+  },
+  {
+   "code": "que",
+   "name": "Quechua",
+   "two_letter": "qu"
+  },
+  {
+   "code": "roh",
+   "name": "Romansh",
+   "two_letter": "rm"
+  },
+  {
+   "code": "rum",
+   "name": "Romanian",
+   "two_letter": "ro",
+   "terminologic": "ron"
+  },
+  {
+   "code": "run",
+   "name": "Rundi",
+   "two_letter": "rn"
+  },
+  {
+   "code": "rus",
+   "name": "Russian",
+   "two_letter": "ru"
+  },
+  {
+   "code": "sag",
+   "name": "Sango",
+   "two_letter": "sg"
+  },
+  {
+   "code": "san",
+   "name": "Sanskrit",
+   "two_letter": "sa"
+  },
+  {
+   "code": "sin",
+   "name": "Sinhala",
+   "two_letter": "si"
+  },
+  {
+   "code": "slo",
+   "name": "Slovak",
+   "two_letter": "sk",
+   "terminologic": "slk"
+  },
+  {
+   "code": "slv",
+   "name": "Slovenian",
+   "two_letter": "sl"
+  },
+  {
+   "code": "sme",
+   "name": "Northern Sami",
+   "two_letter": "se"
+  },
+  {
+   "code": "smo",
+   "name": "Samoan",
+   "two_letter": "sm"
+  },
+  {
+   "code": "sna",
+   "name": "Shona",
+   "two_letter": "sn"
+  },
+  {
+   "code": "snd",
+   "name": "Sindhi",
+   "two_letter": "sd"
+  },
+  {
+   "code": "som",
+   "name": "Somali",
+   "two_letter": "so"
+  },
+  {
+   "code": "sot",
+   "name": "Southern Sotho",
+   "two_letter": "st"
+  },
+  {
+   "code": "spa",
+   "name": "Spanish",
+   "two_letter": "es"
+  },
+  {
+   "code": "srd",
+   "name": "Sardinian",
+   "two_letter": "sc"
+  },
+  {
+   "code": "srp",
+   "name": "Serbian",
+   "two_letter": "sr"
+  },
+  {
+   "code": "ssw",
+   "name": "Swati",
+   "two_letter": "ss"
+  },
+  {
+   "code": "sun",
+   "name": "Sundanese",
+   "two_letter": "su"
+  },
+  {
+   "code": "swa",
+   "name": "Swahili",
+   "two_letter": "sw"
+  },
+  {
+   "code": "swe",
+   "name": "Swedish",
+   "two_letter": "sv"
+  },
+  {
+   "code": "tah",
+   "name": "Tahitian",
+   "two_letter": "ty"
+  },
+  {
+   "code": "tam",
+   "name": "Tamil",
+   "two_letter": "ta"
+  },
+  {
+   "code": "tat",
+   "name": "Tatar",
+   "two_letter": "tt"
+  },
+  {
+   "code": "tel",
+   "name": "Telugu",
+   "two_letter": "te"
+  },
+  {
+   "code": "tgk",
+   "name": "Tajik",
+   "two_letter": "tg"
+  },
+  {
+   "code": "tgl",
+   "name": "Tagalog",
+   "two_letter": "tl"
+  },
+  {
+   "code": "tha",
+   "name": "Thai",
+   "two_letter": "th"
+  },
+  {
+   "code": "tib",
+   "name": "Tibetan",
+   "two_letter": "bo",
+   "terminologic": "bod"
+  },
+  {
+   "code": "tir",
+   "name": "Tigrinya",
+   "two_letter": "ti"
+  },
+  {
+   "code": "ton",
+   "name": "Tongan",
+   "two_letter": "to"
+  },
+  {
+   "code": "tsn",
+   "name": "Tswana",
+   "two_letter": "tn"
+  },
+  {
+   "code": "tso",
+   "name": "Tsonga",
+   "two_letter": "ts"
+  },
+  {
+   "code": "tuk",
+   "name": "Turkmen",
+   "two_letter": "tk"
+  },
+  {
+   "code": "tur",
+   "name": "Turkish",
+   "two_letter": "tr"
+  },
+  {
+   "code": "twi",
+   "name": "Twi",
+   "two_letter": "tw"
+  },
+  {
+   "code": "uig",
+   "name": "Uyghur",
+   "two_letter": "ug"
+  },
+  {
+   "code": "ukr",
+   "name": "Ukrainian",
+   "two_letter": "uk"
+  },
+  {
+   "code": "urd",
+   "name": "Urdu",
+   "two_letter": "ur"
+  },
+  {
+   "code": "uzb",
+   "name": "Uzbek",
+   "two_letter": "uz"
+  },
+  {
+   "code": "ven",
+   "name": "Venda",
+   "two_letter": "ve"
+  },
+  {
+   "code": "vie",
+   "name": "Vietnamese",
+   "two_letter": "vi"
+  },
+  {
+   "code": "vol",
+   "name": "Volapük",
+   "two_letter": "vo"
+  },
+  {
+   "code": "wel",
+   "name": "Welsh",
+   "two_letter": "cy",
+   "terminologic": "cym"
+  },
+  {
+   "code": "wln",
+   "name": "Walloon",
+   "two_letter": "wa"
+  },
+  {
+   "code": "wol",
+   "name": "Wolof",
+   "two_letter": "wo"
+  },
+  {
+   "code": "xho",
+   "name": "Xhosa",
+   "two_letter": "xh"
+  },
+  {
+   "code": "yid",
+   "name": "Yiddish",
+   "two_letter": "yi"
+  },
+  {
+   "code": "yor",
+   "name": "Yoruba",
+   "two_letter": "yo"
+  },
+  {
+   "code": "zha",
+   "name": "Zhuang",
+   "two_letter": "za"
+  },
+  {
+   "code": "zul",
+   "name": "Zulu",
+   "two_letter": "zu"
+  }
+ ],
+ "common_languages": [
+  "eng",
+  "spa",
+  "fre",
+  "ger",
+  "ita",
+  "por",
+  "jpn",
+  "kor",
+  "chi",
+  "rus",
+  "hin",
+  "ara"
+ ],
+ "regions": [
+  {
+   "code": "es-419",
+   "language": "spa",
+   "label": "Latin America"
+  },
+  {
+   "code": "es-ES",
+   "language": "spa",
+   "label": "Spain"
+  },
+  {
+   "code": "es-MX",
+   "language": "spa",
+   "label": "Mexico"
+  },
+  {
+   "code": "pt-BR",
+   "language": "por",
+   "label": "Brazil"
+  },
+  {
+   "code": "pt-PT",
+   "language": "por",
+   "label": "Portugal"
+  },
+  {
+   "code": "fr-FR",
+   "language": "fre",
+   "label": "France"
+  },
+  {
+   "code": "fr-CA",
+   "language": "fre",
+   "label": "Canada"
+  },
+  {
+   "code": "fr-BE",
+   "language": "fre",
+   "label": "Belgium"
+  },
+  {
+   "code": "fr-CH",
+   "language": "fre",
+   "label": "Switzerland"
+  },
+  {
+   "code": "en-US",
+   "language": "eng",
+   "label": "United States"
+  },
+  {
+   "code": "en-GB",
+   "language": "eng",
+   "label": "United Kingdom"
+  },
+  {
+   "code": "en-AU",
+   "language": "eng",
+   "label": "Australia"
+  },
+  {
+   "code": "en-CA",
+   "language": "eng",
+   "label": "Canada"
+  },
+  {
+   "code": "de-DE",
+   "language": "ger",
+   "label": "Germany"
+  },
+  {
+   "code": "de-AT",
+   "language": "ger",
+   "label": "Austria"
+  },
+  {
+   "code": "de-CH",
+   "language": "ger",
+   "label": "Switzerland"
+  },
+  {
+   "code": "zh-Hans",
+   "language": "chi",
+   "label": "Simplified"
+  },
+  {
+   "code": "zh-Hant",
+   "language": "chi",
+   "label": "Traditional"
+  },
+  {
+   "code": "zh-Hant-TW",
+   "language": "chi",
+   "label": "Traditional, Taiwan"
+  },
+  {
+   "code": "zh-Hant-HK",
+   "language": "chi",
+   "label": "Traditional, Hong Kong"
+  },
+  {
+   "code": "nl-NL",
+   "language": "dut",
+   "label": "Netherlands"
+  },
+  {
+   "code": "nl-BE",
+   "language": "dut",
+   "label": "Belgium"
+  },
+  {
+   "code": "sr-Latn",
+   "language": "srp",
+   "label": "Latin script"
+  },
+  {
+   "code": "sr-Cyrl",
+   "language": "srp",
+   "label": "Cyrillic script"
+  },
+  {
+   "code": "ar-EG",
+   "language": "ara",
+   "label": "Egypt"
+  },
+  {
+   "code": "ar-SA",
+   "language": "ara",
+   "label": "Saudi Arabia"
+  },
+  {
+   "code": "it-IT",
+   "language": "ita",
+   "label": "Italy"
+  },
+  {
+   "code": "it-CH",
+   "language": "ita",
+   "label": "Switzerland"
+  }
+ ]
+}
