@@ -62,7 +62,7 @@ from dataclasses import dataclass
 
 from app.config import settings as app_settings
 from app.core.ffmpeg import (
-    _CONTAINER_FORMAT, SidecarUnsupported, alignment_offsets, build_sidecar_command,
+    _CONTAINER_FORMAT, alignment_offsets, build_sidecar_command,
     output_muxer, sidecar_placeholder,
 )
 from app.core.mkvtoolnix import matroska_record
@@ -936,16 +936,14 @@ async def capture(
                 found = await _off_loop(first_packet_times, path)
                 times.update(((number, index), time) for index, time in found.items())
             offsets = alignment_offsets(manifest, _located_in_inputs(manifest), times)
-        try:
-            cmd = build_sidecar_command(inputs, staged, sources,
-                                        first_input_start=start_time(input_probe),
-                                        offsets=offsets)
-        except SidecarUnsupported as exc:
-            logger.info(
-                "%s: no revert point possible for %s — %s",
-                label, input_path, exc,
-            )
-            return None, None
+        # No handler for SidecarUnsupported: its one refusal, attachments
+        # alone, cannot happen here, as the placeholder above comes first.
+        # The handler that went ahead without a revert point could not be
+        # reached once the placeholder came, and turning it into a refusal
+        # survived the whole suite, so it went.
+        cmd = build_sidecar_command(inputs, staged, sources,
+                                    first_input_start=start_time(input_probe),
+                                    offsets=offsets)
 
         # From here until the rename, a .part may exist. Any way out of
         # this block but the rename removes it: FFmpeg failing part-way, the
