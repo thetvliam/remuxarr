@@ -1038,6 +1038,48 @@ def test_a_kept_undefined_subtitle_is_offered_for_review(settings):
     assert mismatch["extracted_path"] == extracts[0].external_path
 
 
+@pytest.mark.parametrize("flag, suffix", [
+    ("is_forced", ".und.forced.srt"),
+    ("is_hearing_impaired", ".und.sdh.srt"),
+])
+def test_a_flagged_subtitles_question_carries_the_name_it_was_extracted_to(
+        settings, flag, suffix):
+    """
+    The test above cannot tell a recorded path from one worked out from the
+    video's name: an untagged subtitle with no flags is extracted to
+    Show.und.srt, which is also what working it out gives. A forced or SDH
+    one is extracted with its suffix, and that name is the one review has to
+    rename. Worked out instead, review would look for Show.und.srt, and
+    rename another subtitle that has that name or none at all.
+
+    A path built from the video's name in place of the extraction's survived
+    the whole suite before this test (test_subtitle_rename.py records it).
+    """
+    settings["fix_undefined_language"] = "always_ask"
+    settings["keep_subtitle_languages"] = ["eng"]
+    settings["extract_text_subtitles_to_srt"] = True
+
+    tracks = [
+        make_track(stream_index=0, track_type="video", codec="h264"),
+        make_track(stream_index=1, track_type="audio", codec="aac",
+                   language="eng", is_default=True),
+        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+                   language=None, **{flag: True}),
+    ]
+    decision = analyze_file(
+        make_file_info(path="/m/Show.mkv", container="mkv", video_codec="h264"),
+        tracks, settings)
+
+    extracts = [a for a in decision.actions
+                if a.action_type == "extract_subtitle"]
+    assert len(extracts) == 1
+    assert extracts[0].external_path.endswith(suffix), (
+        f"extracted to {extracts[0].external_path!r}"
+    )
+    [mismatch] = decision.subtitle_language_mismatches
+    assert mismatch["extracted_path"] == extracts[0].external_path
+
+
 def test_an_extracted_undefined_subtitle_is_named_by_its_resolved_language(settings):
     """
     The sidecar carries the language in its filename permanently, and that
