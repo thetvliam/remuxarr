@@ -25,7 +25,8 @@ has to either record the sidecar or delete it. A leaked sidecar is
 invisible: nothing scans the recycle volume, and with no row there is
 nothing left to find it by.
 
-Verified by mutation, 24 applied, 24 killed. One initially SURVIVED and
+Verified by mutation, 31 applied, 30 killed, and one removed with the
+code it changed (see the end). One initially SURVIVED and
 is the more useful finding: removing the recycle-directory readiness
 check entirely. The unmounted-volume test still passed, because without
 the check the run reached FFmpeg, FFmpeg failed on the missing directory,
@@ -40,13 +41,10 @@ The rest, killed on the first run:
   • revert_enabled check removed                → killed
   • require flag ignored, never blocks          → killed
   • require flag inverted, always blocks        → killed
-  • SidecarUnsupported treated as UNAVAILABLE   → killed (blocks a job it
-                                                   must not); unreachable
-                                                   through capture since a
-                                                   loss of attachments alone
-                                                   is stored behind a
-                                                   placeholder track, see
-                                                   below
+  • SidecarUnsupported treated as UNAVAILABLE   → killed then (blocks a job
+                                                   it must not); removed
+                                                   with its handler, see
+                                                   the end
   • "nothing lost" treated as UNAVAILABLE       → killed
   • sidecar name drops the job_id               → killed (collision
                                                    overwrites a live point)
@@ -58,7 +56,7 @@ The rest, killed on the first run:
   • processed fingerprint never stat'ed         → killed
   • failed row write keeps the sidecar          → killed
 
-No equivalent mutants.
+No equivalent mutants then.
 
 The fifteenth came with AC3 Forge runs going through capture: forge
 sidecars named like a queue job's, which survived the suite as it stood and
@@ -103,6 +101,22 @@ Two more came with a refusal naming the setting that made it one: the name
 left off, and a name that is not the setting's label. Both survived the
 full 3434-test suite before the test existed, and both are killed by
 test_a_refusal_names_the_setting_that_made_it_one alone.
+
+The headline had stopped at 24 while the last two paragraphs added seven.
+All 31 were run again, each against every test that reaches the lines it
+changes (found by tracing a full run). Two things came of it:
+
+  • SidecarUnsupported treated as UNAVAILABLE survived the full suite.
+    Capture's handler for that exception could not be reached:
+    build_sidecar_command's one refusal is attachments alone, and the
+    placeholder comes first. The handler was removed rather than kept
+    unreachable, and the mutant went with it. The other seventeen mutants
+    in revert_capture were run again on the code without it, each killed
+    by the same tests as before.
+  • "failed row write keeps the sidecar" and "never discarding" have been
+    the same edit since the check was added in front of the discard. Each
+    was applied in its turn, so both are counted, and both are killed by
+    test_a_failed_row_write_discards_the_sidecar.
 """
 import asyncio
 import gc
