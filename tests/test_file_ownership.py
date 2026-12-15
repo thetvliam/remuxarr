@@ -27,10 +27,10 @@ All but that one fail against the code before the fix with the file left
 as 0:0 0644, run as root; it fails there because the function it calls
 did not exist, so its evidence is the mutants below.
 
-Verified by mutation, 11 applied, 11 killed, all eleven surviving the suite
-as it stood first. Run as root and again as an ordinary user, every mutant
-is killed both ways, by a file left with the wrong owner or mode unless
-said otherwise:
+Verified by mutation, 16 applied, 16 killed. The first eleven, all
+surviving the suite as it stood first, were run as root and again as an
+ordinary user, and every one is killed both ways, by a file left with the
+wrong owner or mode unless said otherwise:
 
   • No os.chown                           → killed, run as root by every
                                             test; as another user by
@@ -71,7 +71,31 @@ said otherwise:
   • AC3 Forge passing no path             → killed, only by test_an_ac3_
                                             forge_add_and_its_undo_keep_them
 
-No equivalent mutants.
+A refusal is said once per run, at info when root owned the original and
+as a warning otherwise. Five more mutants against that, each against the
+whole suite, run as root only; the tests for it fake os.stat and os.chown
+but were not run as an ordinary user. All but the second survived the
+suite as it stood first; that one was already killed by test_a_refused_
+owner_change_does_not_fail_the_job, which captures warnings only:
+
+  • Always a warning                      → killed, only by test_a_refused_
+                                            owner_change_from_root_is_only_
+                                            information
+  • Always info                           → killed, by test_a_refused_owner_
+                                            change_does_not_fail_the_job,
+                                            ..._from_anyone_else_is_a_
+                                            warning and test_a_run_says_its_
+                                            refusal_once
+  • Info when the group, not the owner,
+    is root's                             → killed, only by test_a_refused_
+                                            owner_change_from_root_is_only_
+                                            information
+  • One line per output again             → killed, only by test_a_run_says_
+                                            its_refusal_once
+  • The other outputs not counted         → killed, only by test_a_run_says_
+                                            its_refusal_once
+
+Sixteen applied, sixteen killed. No equivalent mutants.
 """
 import asyncio
 import json
@@ -322,6 +346,90 @@ def test_the_part_is_given_the_owner_and_group_by_number(tmp_path, monkeypatch):
 
     assert given == [(str(part), 4242, 4343)]
     assert stat.S_IMODE(os.stat(part).st_mode) == MODE
+
+
+def _refused(tmp_path, monkeypatch, caplog, uid, gid, outputs=1):
+    """
+    Give `outputs` staged .part files the ownership of a source that
+    os.stat says `uid`:`gid` owns, with every os.chown refused as it is
+    for anyone but root. Returns the runner's log records and the .parts.
+    """
+    from app.core import subprocess_runner as runner
+
+    source = tmp_path / "Film.mkv"
+    source.write_bytes(b"original")
+    os.chmod(source, MODE)
+    staged = [runner.StagedOutput(temp_path=str(tmp_path / "job1.remuxarr_tmp"),
+                                  final_path=str(source))]
+    staged += [runner.StagedOutput(temp_path=str(tmp_path / f"sub{n}.srt.tmp"),
+                                   final_path=str(tmp_path / f"Film.{n}.en.srt"))
+               for n in range(1, outputs)]
+    parts = [runner.staged_part_path(o) for o in staged]
+    for part in parts:
+        with open(part, "wb") as f:
+            f.write(b"output")
+
+    def refuse(path, uid, gid):
+        raise PermissionError(1, "Operation not permitted", path)
+
+    st = os.stat(source)
+    monkeypatch.setattr(os, "chown", refuse)
+    monkeypatch.setattr(os, "stat", lambda path, *a, **k: os.stat_result(
+        (st.st_mode, st.st_ino, st.st_dev, st.st_nlink, uid, gid,
+         st.st_size, st.st_atime, st.st_mtime, st.st_ctime)))
+    with caplog.at_level(logging.DEBUG, logger="app.core.subprocess_runner"):
+        runner._give_outputs_ownership(staged, str(source))
+    monkeypatch.undo()
+    records = [r for r in caplog.records if r.name == "app.core.subprocess_runner"]
+    return records, parts
+
+
+def test_a_refused_owner_change_from_root_is_only_information(
+        tmp_path, monkeypatch, caplog):
+    """
+    Under PUID every root-owned file a job touches is refused, and root
+    loses nothing by it: a file's owner and mode do not hold root back. Said at info, naming owner and group. The
+    group is not root's, so the level follows the owner, not the group.
+    """
+    records, _ = _refused(tmp_path, monkeypatch, caplog, 0, 100)
+
+    assert [(r.levelno, r.getMessage().split(" (")[0]) for r in records] == [
+        (logging.INFO,
+         f"Could not give {tmp_path / 'Film.mkv'} the owner 0:100 of "
+         f"{tmp_path / 'Film.mkv'}")]
+
+
+def test_a_refused_owner_change_from_anyone_else_is_a_warning(
+        tmp_path, monkeypatch, caplog):
+    """
+    A file copied in over SMB as 1001:100, under PUID 99:100: its owner
+    stops being the owner, and whether they can still write to it rests on
+    their groups on the host, which Remuxarr cannot see. Still a warning.
+    """
+    records, _ = _refused(tmp_path, monkeypatch, caplog, 1001, 100)
+
+    assert [r.levelno for r in records] == [logging.WARNING]
+    assert "the owner 1001:100 of" in records[0].getMessage()
+    assert records[0].getMessage().endswith(
+        "; it belongs to the user Remuxarr runs as")
+
+
+def test_a_run_says_its_refusal_once(tmp_path, monkeypatch, caplog):
+    """
+    A job that extracts subtitles writes several files, and each refusal
+    was said on a line of its own. Now once, naming the video and counting
+    the rest; every file still gets the mode.
+    """
+    records, parts = _refused(tmp_path, monkeypatch, caplog, 1001, 100,
+                              outputs=3)
+
+    assert [r.levelno for r in records] == [logging.WARNING]
+    message = records[0].getMessage()
+    assert message.startswith(
+        f"Could not give {tmp_path / 'Film.mkv'} and 2 other file(s) this run "
+        "wrote the owner 1001:100 of"), message
+    assert message.endswith("; they belong to the user Remuxarr runs as")
+    assert [stat.S_IMODE(os.stat(p).st_mode) for p in parts] == [MODE] * 3
 
 
 @needs_ffmpeg

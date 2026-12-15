@@ -24,7 +24,7 @@
  * are pinned: an unmounted volume must not read as an empty bin, and a
  * revert point whose stored tracks are gone must not offer to match.
  *
- * Verified by mutation, 23 applied, 23 killed:
+ * Verified by mutation, 30 applied, 30 killed:
  *
  *   • Revert acting on the first click                  → killed
  *   • ConfirmBtn firing without confirming              → killed
@@ -34,25 +34,12 @@
  *   • An unmounted volume not reported                  → killed
  *   • Match offered for a point with no stored tracks   → killed
  *   • A backend refusal replaced with a generic error   → killed
+ *
  *   • The running revert not held locally before the
  *     request goes out                                  → killed
  *   • Other entries still offering revert while one runs → killed
  *   • A running revert still showing a REVERT button     → killed
  *   • An in-flight revert not read back on load          → killed
- *   • Attach refusal reasons dropped, summary only        → killed
- *   • Structured refusals routed back to the toast        → killed
- *   • A string refusal swallowed by the panel             → killed
- *   • Bulk discards left usable during a revert            → killed
- *   • "restores as" read from original_path rather than
- *     restore_path                                      → killed
- *   • The note that the next scan processes a reverted
- *     file again removed                               → killed
- *
- * That last one survived at first. The panel's handler is only passed by
- * attach, so removing the "is this structured?" check left restore's
- * string refusal toasting exactly as before and nothing failed — the gap
- * was an attach that fails with a bare string, such as a 404 for a point
- * another client already discarded.
  *   • A refused start leaving the row stuck              → killed
  *
  * The first and last of those survived at first. Both concern the window
@@ -60,6 +47,23 @@
  * tests waited it out with findByRole — which passes whether or not the
  * row was ever marked, because the reload corrects it either way. They
  * assert synchronously now, against a deliberately delayed /status.
+ *
+ *   • Attach refusal reasons dropped, summary only        → killed
+ *   • Structured refusals routed back to the toast        → killed
+ *   • A string refusal swallowed by the panel             → killed
+ *
+ * That last one survived at first. The panel's handler is only passed by
+ * attach, so removing the "is this structured?" check left restore's
+ * string refusal toasting exactly as before and nothing failed — the gap
+ * was an attach that fails with a bare string, such as a 404 for a point
+ * another client already discarded.
+ *
+ *   • DISCARD UNMATCHED left usable during a revert      → killed
+ *   • EMPTY RECYCLE BIN left usable during a revert      → killed
+ *   • "restores as" read from original_path rather than
+ *     restore_path                                      → killed
+ *   • The note that the next scan processes a reverted
+ *     file again removed                               → killed
  *
  * Four more came with the Match panel opening under its own row, each
  * surviving all 783 frontend tests first:
@@ -79,6 +83,19 @@
  * One more came with exact candidates found by their content, surviving
  * this file's tests first:
  *   • The exact note claiming the timestamp matched     → killed
+ *
+ * One more is the disarm, which left all 466 tests passing when deleted
+ * before "disarms itself once the confirmation window lapses" existed. The
+ * window now runs in useArmedConfirm, shared by six buttons, so the mutant
+ * gives this component's buttons a window that never lapses instead:
+ *   • ConfirmBtn never disarming                        → killed
+ *
+ * Every mutant above was run again at e89cf24 against all 845 frontend
+ * tests, and each was killed by a test in this file. The headline had
+ * stopped at 23 while the list grew to 28. The two bulk buttons, one mutant
+ * when their guard was added, are a mutant each now, as copies of the same
+ * logic are; each is killed by "holds both bulk discards while a revert is
+ * running".
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

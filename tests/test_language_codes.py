@@ -32,9 +32,9 @@ answer stored as typed and either table ignored (by the cases in
 test_language_review_isolation.py this change updated). All four are
 killed here too.
 
-The tests at the end came with ARR_LANGUAGE_NAMES and from_arr_language,
-which read the language objects Sonarr and Radarr send. Nothing imported
-either yet, so every mutant survived by construction; two were run against
+The tests under Sonarr's and Radarr's language names came with
+ARR_LANGUAGE_NAMES and from_arr_language, which read the language objects
+Sonarr and Radarr send. Nothing imported either yet, so every mutant survived by construction; two were run against
 this file as it stood to confirm the harness reached the code, and both
 survived. Six, run against this file alone, the only one that reaches
 them, and all killed:
@@ -49,8 +49,44 @@ them, and all killed:
                                                    code, and the registry
   • an entry in its terminologic form (nld)      → the projects' codes, and
                                                    the form tracks compare in
+
+The tests after those came with keep_list_choices(): the language names,
+the languages shown first and the regions the two keep lists' schema
+entries carry. Nothing read any of it yet. Nine mutants were run against
+the whole 3513-test suite first and all nine survived. The seven in
+langcodes are killed here, each by the test named beside it; the other
+two, in the schema, are recorded in test_settings_schema.py:
+
+  • a language left out of the names (tel)      → every language has a name
+  • a registry qualifier left in a name
+    (Malay (macrolanguage))                      → the ones people use
+  • a region not in its saved form (es-mx)       → the form it is saved in
+  • a region under its subtag (es), not spa      → the language by its
+                                                   saved code
+  • a language shown first not in the table (deu) → shown first are in the
+                                                   table
+  • the two-letter code with the .srt exception
+    (no for Norwegian Bokmal)                    → every code it can be
+                                                   typed as
+  • the terminologic codes left out              → every code it can be
+                                                   typed as
+
+The last two tests came with languageKeep.js, the frontend's mirror of
+keep_entry(), and the fixtures its tests read. Nothing on this side read
+the fixtures before them. Two mutants, each run against this file:
+
+  • the frontend's copy of the choices with a name
+    changed (Spanish)                            → the copy is current
+  • a shared case expecting es-mx, which
+    keep_entry() saves as es-MX                  → the cases are read as
+                                                   keep_entry() reads them
+
+languageKeep.test.js fails on both as well: on the case itself, and on the
+renamed language its search no longer finds. Its own record covers the
+mirror.
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -407,3 +443,138 @@ def test_a_language_object_is_read_by_its_name(language, code):
     from app.core.langcodes import from_arr_language
 
     assert from_arr_language(language) == code
+
+
+# ── The keep lists' language choices ─────────────────────────────────────────
+
+# The registry names keep_list_choices() replaces with the ones people use,
+# as LANGUAGE_NAMES gives them. The registry's own (pycountry 26.2.16) is in
+# the comment beside each.
+FAMILIAR_NAMES = {
+    "ful": "Fula",            # Fulah
+    "gre": "Greek",           # Modern Greek (1453-)
+    "hat": "Haitian Creole",  # Haitian
+    "ina": "Interlingua",     # Interlingua (International Auxiliary ...)
+    "kir": "Kyrgyz",          # Kirghiz
+    "lim": "Limburgish",      # Limburgan
+    "mao": "Māori",           # Maori
+    "may": "Malay",           # Malay (macrolanguage)
+    "nep": "Nepali",          # Nepali (macrolanguage)
+    "oci": "Occitan",         # Occitan (post 1500)
+    "ori": "Odia",            # Oriya
+    "pan": "Punjabi",         # Panjabi
+    "pus": "Pashto",          # Pushto
+    "swa": "Swahili",         # Swahili (macrolanguage)
+    "ton": "Tongan",          # Tonga (Tonga Islands)
+    "uig": "Uyghur",          # Uighur
+}
+
+
+def test_every_language_has_a_name():
+    """
+    A language with no name could only be found by its code, and one named
+    but not in TWO_LETTER would offer a code saved as something else.
+    """
+    from app.core.langcodes import LANGUAGE_NAMES
+
+    assert set(LANGUAGE_NAMES) == set(TWO_LETTER.values())
+
+
+def test_names_are_the_ones_people_use():
+    """
+    The registry qualifies some names for its own purposes. In a list to
+    pick from, "Malay (macrolanguage)" reads as a different language from
+    the Malay someone is looking for.
+    """
+    from app.core.langcodes import LANGUAGE_NAMES
+
+    assert {code: LANGUAGE_NAMES[code] for code in FAMILIAR_NAMES} == FAMILIAR_NAMES
+    assert not [name for name in LANGUAGE_NAMES.values()
+                if any(mark in name for mark in "();,")]
+
+
+def test_no_two_languages_share_a_name():
+    from app.core.langcodes import LANGUAGE_NAMES
+
+    names = list(LANGUAGE_NAMES.values())
+    assert len(set(names)) == len(names)
+
+
+def test_the_languages_shown_first_are_in_the_table():
+    """In the form they are saved in, so a click saves what a typed code would."""
+    from app.core.langcodes import COMMON_LANGUAGES, LANGUAGE_NAMES
+
+    assert all(code in LANGUAGE_NAMES for code in COMMON_LANGUAGES)
+    assert len(set(COMMON_LANGUAGES)) == len(COMMON_LANGUAGES)
+
+
+def test_every_region_is_in_the_form_it_is_saved_in():
+    """
+    keep_entry() saves es-mx as es-MX. A region offered as es-mx would be
+    saved as es-MX and then shown as a second, unticked region beside it.
+    """
+    from app.core.langcodes import COMMON_REGIONS, keep_entry, regional
+
+    codes = [code for code, _label in COMMON_REGIONS]
+    assert [keep_entry(code) for code in codes] == codes
+    assert all(regional(code) for code in codes)
+    assert len(set(codes)) == len(codes)
+    assert all(label for _code, label in COMMON_REGIONS)
+
+
+def test_each_region_names_the_language_it_narrows_by_its_saved_code():
+    """
+    es-419 belongs with spa, the code the keep list holds for Spanish; the
+    region's own subtag (es) is not a code any keep list saves.
+    """
+    from app.core.langcodes import LANGUAGE_NAMES, keep_list_choices
+
+    regions = keep_list_choices()["regions"]
+    assert {r["code"]: r["language"] for r in regions} == {
+        r["code"]: canonical(r["code"].split("-")[0]) for r in regions}
+    assert all(r["language"] in LANGUAGE_NAMES for r in regions)
+
+
+def test_each_language_carries_every_code_it_can_be_typed_as():
+    """
+    The two-letter code is BCP 47's (nb for Norwegian Bokmal), which a
+    region is written with (nb-NO), not the "no" an .srt name uses. Every
+    terminologic code is given, so deu finds German.
+    """
+    from app.core.langcodes import keep_list_choices
+
+    languages = keep_list_choices()["languages"]
+    assert all(TWO_LETTER[lang["two_letter"]] == lang["code"] for lang in languages)
+    assert {lang["terminologic"]: lang["code"] for lang in languages
+            if "terminologic" in lang} == TERMINOLOGIC
+
+
+# The frontend's copies: the choices its tests read, and the cases its
+# mirror of keep_entry() is checked against (languageKeep.test.js).
+FIXTURES = (Path(__file__).resolve().parent.parent
+            / "frontend/src/components/settings/__tests__/fixtures")
+
+
+def test_the_frontends_cases_are_read_as_keep_entry_reads_them():
+    """
+    languageKeep.js has to group a typed code under its language before it
+    is saved, so it mirrors keep_entry(). Both are checked against these
+    cases; a rule changed here fails this test until the cases follow, and
+    then the frontend's until its mirror does.
+    """
+    from app.core.langcodes import keep_entry
+
+    cases = json.loads((FIXTURES / "keepEntryCases.json").read_text(encoding="utf-8"))
+    assert [[typed, keep_entry(typed)] for typed, _saved in cases] == cases
+
+
+def test_the_frontends_copy_of_the_choices_is_current():
+    """
+    Regenerate it after changing the names or regions: write
+    json.dumps(keep_list_choices(), indent=1, ensure_ascii=False) and a
+    newline to languageChoices.json, as UTF-8.
+    """
+    from app.core.langcodes import keep_list_choices
+
+    copy = json.loads((FIXTURES / "languageChoices.json").read_text(encoding="utf-8"))
+    assert copy == keep_list_choices()

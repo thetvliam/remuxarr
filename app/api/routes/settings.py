@@ -25,7 +25,7 @@ Values are arbitrary JSON (string, list, bool, int).
 import json
 import urllib.error
 import urllib.request
-from app.core.langcodes import keep_entry
+from app.core.langcodes import keep_entry, keep_list_choices
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any
@@ -535,6 +535,11 @@ def _json_kind(value: Any) -> str:
 
 # ── Schema (consumed by the config UI) ────────────────────────────────────────
 
+# Language names, the languages to show first, and common regions, for the
+# two keep lists' language picker (LanguageKeepInput.jsx). Built once; both
+# entries carry the same lists.
+_KEEP_LIST_CHOICES = keep_list_choices()
+
 SETTINGS_SCHEMA = [
     # ── Library ────────────────────────────────────────────────────────────
     {
@@ -782,6 +787,7 @@ SETTINGS_SCHEMA = [
         "label":       "Keep Audio Languages",
         "type":        "string_list",
         "placeholder": "eng",
+        "choices":     _KEEP_LIST_CHOICES,
         "description": "Language codes (e.g. eng, fre, jpn). Two-letter codes (en) and "
                        "either three-letter form (deu or ger) are accepted, "
                        "saved as the ISO 639-2/B form (eng, ger), and match "
@@ -837,6 +843,7 @@ SETTINGS_SCHEMA = [
         "label":       "Keep Subtitle Languages",
         "type":        "string_list",
         "placeholder": "eng",
+        "choices":     _KEEP_LIST_CHOICES,
         "description": "Language codes (e.g. eng, fre, jpn). Two-letter codes (en) and "
                        "either three-letter form (deu or ger) are accepted, "
                        "saved as the ISO 639-2/B form (eng, ger), and match "

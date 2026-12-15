@@ -25,7 +25,7 @@ and it never raises, because the language override is committed before it
 runs. A sidecar that will not rename is a wrong filename; failing the
 request would leave the user unsure whether their answer was recorded.
 
-Verified by mutation, 9 applied, 9 killed:
+Verified by mutation, 14 applied, 14 killed:
 
   • Rename skipped entirely                        → killed
   • Suffixes dropped (Show.und.forced → Show.eng)  → killed
@@ -64,6 +64,33 @@ observably identical: os.rename raises FileNotFoundError and the same
 handler catches it. The check earns its place by keeping an ordinary
 event quiet — a user deleting an extracted subtitle should not produce a
 warning — and that is what the test asserts.
+
+The headline said 9 over these fourteen from the start: ten were listed
+under it, and the four for revert points were added without moving it.
+All fourteen were run again on the code as it now stands, each against
+every test that reaches the lines it changes (found by tracing a full
+run), and some had to be aimed anew:
+
+  • Rename skipped entirely: the rename not called, and the sidecar's
+    path taken as settled.
+  • Existing target overwritten: the check for a taken name removed, so
+    every Existing Subtitle Files mode renames over the file. A taken name
+    is numbered now, not refused.
+  • Rename attempted for an embedded track: the check for no recorded
+    path removed, so an embedded track's None reaches os.path.exists.
+  • The four for revert points: in revert_capture.repoint_created_file,
+    where the update moved.
+  • Recorded path ignored, name derived instead: the decision recording a
+    path built from the video's name in place of the extraction's. It
+    SURVIVED the full suite: test_decision's only case was an untagged
+    subtitle with no flags, extracted to Show.und.srt, which is also the
+    name derived. test_decision's
+    test_a_flagged_subtitles_question_carries_the_name_it_was_extracted_to,
+    with a forced and an SDH subtitle, kills it alone.
+
+The two paragraphs above were checked too: dropping the existence check
+is killed by test_a_missing_file_is_not_renamed, and dropping the file_id
+filter alone still passes every test that reaches it.
 
 The two tests at the end came with apply_language keeping a question whose
 sidecar was not renamed, where it used to delete it whatever the rename

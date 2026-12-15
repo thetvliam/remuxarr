@@ -28,6 +28,12 @@ from_arr_language() reads the language objects Sonarr and Radarr send, such
 as a series' or movie's original language, which carry an English name and
 an id rather than a code.
 
+keep_list_choices() is what the Settings page's language picker for Keep
+Audio and Subtitle Languages offers (LanguageKeepInput.jsx): an English
+name for each of the 184 languages, a dozen it shows before anything is
+typed, and regions and scripts people keep apart. Only codes are saved;
+the names are there to show and to search.
+
 The tables are the ISO 639-2 registry as published (184 two-letter codes;
 the twenty languages whose /T code differs from /B), generated from
 pycountry's copy of it rather than typed. test_language_codes.py checks them
@@ -206,3 +212,117 @@ def from_arr_language(language) -> str | None:
     if not isinstance(language, dict):
         return None
     return ARR_LANGUAGE_NAMES.get(language.get("name"))
+
+
+# A name for each language, by the code it is saved as. Generated
+# from the ISO 639-2 registry (pycountry 26.2.16) by two-letter code, with
+# sixteen of its names replaced by the ones people use: the registry's
+# qualifiers dropped ("Modern Greek (1453-)", "Malay (macrolanguage)",
+# "Tonga (Tonga Islands)") and older spellings updated ("Panjabi", "Kirghiz",
+# "Pushto", "Oriya", "Uighur", "Fulah", "Haitian", "Limburgan", "Maori").
+# test_language_codes.py checks it covers TWO_LETTER exactly.
+LANGUAGE_NAMES = {
+    "aar": "Afar", "abk": "Abkhazian", "afr": "Afrikaans", "aka": "Akan",
+    "alb": "Albanian", "amh": "Amharic", "ara": "Arabic", "arg": "Aragonese",
+    "arm": "Armenian", "asm": "Assamese", "ava": "Avaric", "ave": "Avestan",
+    "aym": "Aymara", "aze": "Azerbaijani", "bak": "Bashkir", "bam": "Bambara",
+    "baq": "Basque", "bel": "Belarusian", "ben": "Bengali", "bis": "Bislama",
+    "bos": "Bosnian", "bre": "Breton", "bul": "Bulgarian", "bur": "Burmese",
+    "cat": "Catalan", "cha": "Chamorro", "che": "Chechen", "chi": "Chinese",
+    "chu": "Church Slavic", "chv": "Chuvash", "cor": "Cornish",
+    "cos": "Corsican", "cre": "Cree", "cze": "Czech", "dan": "Danish",
+    "div": "Divehi", "dut": "Dutch", "dzo": "Dzongkha", "eng": "English",
+    "epo": "Esperanto", "est": "Estonian", "ewe": "Ewe", "fao": "Faroese",
+    "fij": "Fijian", "fin": "Finnish", "fre": "French",
+    "fry": "Western Frisian", "ful": "Fula", "geo": "Georgian",
+    "ger": "German", "gla": "Scottish Gaelic", "gle": "Irish",
+    "glg": "Galician", "glv": "Manx", "gre": "Greek", "grn": "Guarani",
+    "guj": "Gujarati", "hat": "Haitian Creole", "hau": "Hausa",
+    "hbs": "Serbo-Croatian", "heb": "Hebrew", "her": "Herero", "hin": "Hindi",
+    "hmo": "Hiri Motu", "hrv": "Croatian", "hun": "Hungarian", "ibo": "Igbo",
+    "ice": "Icelandic", "ido": "Ido", "iii": "Sichuan Yi", "iku": "Inuktitut",
+    "ile": "Interlingue", "ina": "Interlingua", "ind": "Indonesian",
+    "ipk": "Inupiaq", "ita": "Italian", "jav": "Javanese", "jpn": "Japanese",
+    "kal": "Kalaallisut", "kan": "Kannada", "kas": "Kashmiri", "kau": "Kanuri",
+    "kaz": "Kazakh", "khm": "Khmer", "kik": "Kikuyu", "kin": "Kinyarwanda",
+    "kir": "Kyrgyz", "kom": "Komi", "kon": "Kongo", "kor": "Korean",
+    "kua": "Kuanyama", "kur": "Kurdish", "lao": "Lao", "lat": "Latin",
+    "lav": "Latvian", "lim": "Limburgish", "lin": "Lingala",
+    "lit": "Lithuanian", "ltz": "Luxembourgish", "lub": "Luba-Katanga",
+    "lug": "Ganda", "mac": "Macedonian", "mah": "Marshallese",
+    "mal": "Malayalam", "mao": "Māori", "mar": "Marathi", "may": "Malay",
+    "mlg": "Malagasy", "mlt": "Maltese", "mon": "Mongolian", "nau": "Nauru",
+    "nav": "Navajo", "nbl": "South Ndebele", "nde": "North Ndebele",
+    "ndo": "Ndonga", "nep": "Nepali", "nno": "Norwegian Nynorsk",
+    "nob": "Norwegian Bokmål", "nor": "Norwegian", "nya": "Chichewa",
+    "oci": "Occitan", "oji": "Ojibwa", "ori": "Odia", "orm": "Oromo",
+    "oss": "Ossetian", "pan": "Punjabi", "per": "Persian", "pli": "Pali",
+    "pol": "Polish", "por": "Portuguese", "pus": "Pashto", "que": "Quechua",
+    "roh": "Romansh", "rum": "Romanian", "run": "Rundi", "rus": "Russian",
+    "sag": "Sango", "san": "Sanskrit", "sin": "Sinhala", "slo": "Slovak",
+    "slv": "Slovenian", "sme": "Northern Sami", "smo": "Samoan",
+    "sna": "Shona", "snd": "Sindhi", "som": "Somali", "sot": "Southern Sotho",
+    "spa": "Spanish", "srd": "Sardinian", "srp": "Serbian", "ssw": "Swati",
+    "sun": "Sundanese", "swa": "Swahili", "swe": "Swedish", "tah": "Tahitian",
+    "tam": "Tamil", "tat": "Tatar", "tel": "Telugu", "tgk": "Tajik",
+    "tgl": "Tagalog", "tha": "Thai", "tib": "Tibetan", "tir": "Tigrinya",
+    "ton": "Tongan", "tsn": "Tswana", "tso": "Tsonga", "tuk": "Turkmen",
+    "tur": "Turkish", "twi": "Twi", "uig": "Uyghur", "ukr": "Ukrainian",
+    "urd": "Urdu", "uzb": "Uzbek", "ven": "Venda", "vie": "Vietnamese",
+    "vol": "Volapük", "wel": "Welsh", "wln": "Walloon", "wol": "Wolof",
+    "xho": "Xhosa", "yid": "Yiddish", "yor": "Yoruba", "zha": "Zhuang",
+    "zul": "Zulu",
+}
+
+# To show before anything is typed, in this order.
+COMMON_LANGUAGES = ("eng", "spa", "fre", "ger", "ita", "por", "jpn", "kor",
+                    "chi", "rus", "hin", "ara")
+
+# Regions and scripts to offer under a language, each in the form
+# keep_entry() saves it: the ones releases commonly tell apart. Any other
+# that keep_entry() accepts can still be saved.
+COMMON_REGIONS = (
+    ("es-419", "Latin America"), ("es-ES", "Spain"), ("es-MX", "Mexico"),
+    ("pt-BR", "Brazil"), ("pt-PT", "Portugal"),
+    ("fr-FR", "France"), ("fr-CA", "Canada"), ("fr-BE", "Belgium"),
+    ("fr-CH", "Switzerland"),
+    ("en-US", "United States"), ("en-GB", "United Kingdom"),
+    ("en-AU", "Australia"), ("en-CA", "Canada"),
+    ("de-DE", "Germany"), ("de-AT", "Austria"), ("de-CH", "Switzerland"),
+    ("zh-Hans", "Simplified"), ("zh-Hant", "Traditional"),
+    ("zh-Hant-TW", "Traditional, Taiwan"),
+    ("zh-Hant-HK", "Traditional, Hong Kong"),
+    ("nl-NL", "Netherlands"), ("nl-BE", "Belgium"),
+    ("sr-Latn", "Latin script"), ("sr-Cyrl", "Cyrillic script"),
+    ("ar-EG", "Egypt"), ("ar-SA", "Saudi Arabia"),
+    ("it-IT", "Italy"), ("it-CH", "Switzerland"),
+)
+
+_TO_TERMINOLOGIC = {b: t for t, b in TERMINOLOGIC.items()}
+
+
+def keep_list_choices() -> dict:
+    """
+    The language choices the two keep lists' schema entries carry.
+
+    Each language has its saved code, its name, and the other spellings a
+    search should find it by: the two-letter code (BCP 47's, so nb for
+    Norwegian Bokmal, not the "no" .srt names use) and, for the twenty
+    that have one, the terminologic code. Each region names the language
+    it narrows by that language's saved code, so the two can be shown
+    together.
+    """
+    return {
+        "languages": [
+            {"code": code, "name": name, "two_letter": _SHORTEST[code]}
+            | ({"terminologic": _TO_TERMINOLOGIC[code]}
+               if code in _TO_TERMINOLOGIC else {})
+            for code, name in LANGUAGE_NAMES.items()
+        ],
+        "common_languages": list(COMMON_LANGUAGES),
+        "regions": [
+            {"code": code, "language": canonical(code.split("-")[0]),
+             "label": label}
+            for code, label in COMMON_REGIONS
+        ],
+    }
