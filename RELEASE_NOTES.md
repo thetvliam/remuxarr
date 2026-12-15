@@ -60,6 +60,6 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Changed
+## Fixed
 
-- Keep Audio Languages and Keep Subtitle Languages are now picked from a list of languages, searched by name or by code, in place of typing codes. Each language's ▾ narrows it to one or more regions, such as Spanish to Latin America (es-419), or back to any region, and a line under the list shows the codes it saves. A code the list does not name, such as fil, can still be typed. Lists you have already saved keep their codes exactly as they are; they now appear in the new picker, and nothing about them changes until you change it.
+- With no writable temp folder outside TEMP_DIR, as in a container started read-only with only TEMP_DIR mounted, every file with tags of its own failed its scan, so it was never processed, and a job already queued failed with "Job did not complete cleanly". Remuxarr now writes the small test file it uses to see which tags an MP4 would keep in TEMP_DIR, and where it cannot write one at all it goes on without knowing, as it already did when FFmpeg could not run.

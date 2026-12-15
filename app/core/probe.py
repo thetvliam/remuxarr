@@ -376,9 +376,24 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     for key, value in [*own.items(), *mapped.metadata.items()]:
         metadata += ["-metadata", f"{key}={value}"]
 
-    fd, written = tempfile.mkstemp(prefix="remuxarr-tags-", suffix=".mp4")
-    os.close(fd)
+    # In TEMP_DIR, where Remuxarr keeps its temp files, when it can be
+    # written to (the test _pick_temp_dir makes); otherwise in Python's own
+    # temp folder, never beside the file, as a scan should not write into
+    # the library. It used to go to Python's folder alone, created before
+    # the try: in a container started read-only with only TEMP_DIR
+    # mounted, the OSError escaped, every file with tags of its own failed
+    # its scan, and a job already queued failed as "finalisation failed"
+    # (measured, Python's folder made unusable). Unknown instead, as when
+    # FFmpeg cannot start. Named for the start-up sweep
+    # (main._cleanup_orphaned_temp_files), which removes one a kill left in
+    # TEMP_DIR; FFmpeg is told the format, so the extension is nothing to it.
+    temp_dir = (app_settings.TEMP_DIR
+                if os.access(app_settings.TEMP_DIR, os.W_OK | os.X_OK) else None)
+    written = None
     try:
+        fd, written = tempfile.mkstemp(prefix="remuxarr-tags-",
+                                       suffix=".remuxarr_tmp", dir=temp_dir)
+        os.close(fd)
         result = subprocess.run(
             [ffmpeg_bin, "-v", "error", "-y",
              "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "0.01",
@@ -394,10 +409,11 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
         logger.warning("Could not find out which tags an MP4 would keep: %s", exc)
         return None
     finally:
-        try:
-            os.unlink(written)
-        except OSError:
-            pass
+        if written is not None:
+            try:
+                os.unlink(written)
+            except OSError:
+                pass
     return lost_file_tags(probe_data, output, mapped.kept_as)
 
 
