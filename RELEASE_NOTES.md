@@ -62,4 +62,4 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- Keep Audio Languages and Keep Subtitle Languages are now picked from a list of languages, searched by name or by code, in place of typing codes. Each language's ▾ narrows it to one or more regions, such as Spanish to Latin America (es-419), or back to any region, and a line under the list shows the codes it saves. A code the list does not name, such as fil, can still be typed. Lists you have already saved are shown as they are and do not change until you change them.
+- Keep Audio Languages and Keep Subtitle Languages are now picked from a list of languages, searched by name or by code, in place of typing codes. Each language's ▾ narrows it to one or more regions, such as Spanish to Latin America (es-419), or back to any region, and a line under the list shows the codes it saves. A code the list does not name, such as fil, can still be typed. Lists you have already saved keep their codes exactly as they are; they now appear in the new picker, and nothing about them changes until you change it.
