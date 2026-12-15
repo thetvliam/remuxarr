@@ -2241,6 +2241,30 @@ def cover_moved_after_attachments(want: list[tuple], got: list[tuple]) -> bool:
     return [g for g in got if attachment(g)] == moved
 
 
+def chapter_track_added(original: dict, restored: dict) -> bool:
+    """
+    Whether a restored MP4 differs from its original by exactly one stream
+    added at the end, a QuickTime chapter track, beside chapters the
+    original held only as a Nero chpl atom (library file 49). FFmpeg's MP4
+    muxer writes both forms for any file with chapters and has no option
+    to leave the track out, so a revert adds it; the root README says so
+    under Limitations worth knowing. Worked out from the two probes: the
+    original has chapters and no such stream, the restored file has one
+    more stream than the original, and that last one is the track as
+    ffprobe shows it (data, bin_data, a "text" sample entry). Anything
+    else added stays a finding.
+    """
+    def chapter_track(s: dict) -> bool:
+        return (s.get("codec_type") == "data" and s.get("codec_name") == "bin_data"
+                and s.get("codec_tag_string") == "text")
+    was, now = original["streams"], restored["streams"]
+    return (is_mp4(original) and is_mp4(restored)
+            and bool(original.get("chapters"))
+            and not any(chapter_track(s) for s in was)
+            and len(now) == len(was) + 1
+            and chapter_track(now[-1]))
+
+
 def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                         probes_before, faststart_before, rel, collect,
                         hashes_before, pristine, starts_before, meta_before) -> int:
@@ -2374,6 +2398,16 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         # says so.
         held = hashes_before.get(rel(source))
         holds = stream_hashes(restored, info)
+        # A chapter track the revert added beside Nero chapters is set
+        # aside, so every stream the original had is still compared in
+        # its place.
+        if chapter_track_added(original, info):
+            got = got[:-1]
+            holds = holds[:-1] if holds is not None else None
+            known.append({"file": rel(source),
+                          "lost": "a QuickTime chapter track added beside Nero chapters",
+                          "why": "README, Reverting a processed file: "
+                                 "Limitations worth knowing"})
         if held is None or holds is None:
             find(11, source, "could not checksum the streams of "
                              f"{'the original' if held is None else 'the restored file'}")

@@ -354,7 +354,10 @@ restored through the app's own `restore_revert_point`, and:
     are written back from the revert point, so they can all be right while
     a stream carries another's content. Video or audio whose packets differ
     is decoded and compared with the library the run was given; the same
-    frames pass, and the stream is listed as repackaged (below).
+    frames pass, and the stream is listed as repackaged (below). One added
+    stream is accepted: a QuickTime chapter track at the end, where the
+    original MP4 held its chapters only as a Nero `chpl` atom (file 49).
+    It is set aside and the rest compared in place.
 12. The restored file probes and decodes cleanly.
 13. The job's other files are back as they were: extracted subtitle files
     gone, everything else byte for byte, and nothing else touched. A
@@ -412,7 +415,9 @@ cannot be copied fails and leaves the file as it was, since nothing is
 re-encoded to get past it, a revert of a Matroska file converted to MP4
 gives an audio track back without the encoder delay it recorded (check 29
 accepts that only when playing those samples, as many as the restored
-track's `initial_padding` lost, is all that moved), and a job or a Forge
+track's `initial_padding` lost, is all that moved), a revert of an MP4
+whose chapters were only a Nero `chpl` atom gains a QuickTime chapter track
+(check 11 accepts that one track, as FFmpeg writes both forms), and a job or a Forge
 run whose output would lose some of the file's own tags is refused and
 leaves the file as it was, except over its creation date, which both write
 back. A job finds the tags an MP4 would lose before it runs and does what
