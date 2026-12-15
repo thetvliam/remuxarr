@@ -15,6 +15,7 @@ import { HeaderToggle, ScanButton, headerToggles } from "./HeaderControls";
  *     its longest (a four-digit review count), the full bar needs up to
  *     1106px and this one up to 823px, so it fits from the 860px breakpoint
  *     up. Both were about 34px wider while the header had its ⚙ button.
+ *     useBreakpoint says why the full bar still starts at 1140px.
  * Mobile:  two-row layout.
  *   Row 1 (always visible): logo, current page label, SCAN, WS indicator,
  *     ☰ hamburger. SCAN is here rather than in the drawer

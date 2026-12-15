@@ -28,6 +28,14 @@ import { useState, useEffect } from "react";
  *  described in AppHeader. The page layout does not change here, so this is
  *  not a tablet tier.
  *
+ *  1140 was measured again for whether it could come down, and kept. With a
+ *  five-digit review count the full header needs 1113px, and 1124px where a
+ *  device draws ⏸ and ▶ as colour emoji (Noto Color Emoji, in Chromium):
+ *  the bundled fonts carry none of ◆ ⏸ ▶ ✕, so each device draws them from
+ *  its own fonts, at its own widths. No scrollbar takes from the header's
+ *  width, as the page scrolls in a container below it (measured on
+ *  Settings). That left about 15px to gain for most of the margin.
+ *
  *  hasHover: whether the pointing device can hover at all. This is a separate
  *  question from width and must not be inferred from it — a tablet with a
  *  trackpad hovers, a narrow desktop window hovers, a large touchscreen does
