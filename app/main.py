@@ -164,9 +164,9 @@ def _report_temp_dir() -> None:
 
     app.config tries to create it at import and carries on when it cannot,
     as stopping there kept the app from starting at all. Without this line
-    nothing would say so until the first job, and under PUID the
-    entrypoint's own message lists TEMP_DIR among the places it gave away
-    whether or not it was there (measured), which reads as all being well.
+    nothing would say so until the first job: under PUID the entrypoint's
+    line names only the places it finds (d174873), so a missing TEMP_DIR
+    is simply not in it, and without PUID there is no such line.
     Each job, AC3 Forge run and revert still logs the reason as it falls
     back (_pick_temp_dir). Only a missing folder is reported here: one that
     exists and cannot be written to is left to those per-job warnings, as
