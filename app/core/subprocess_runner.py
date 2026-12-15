@@ -245,10 +245,13 @@ def _read_ownership(path: str | None) -> _Ownership | None:
     return _Ownership(path, st.st_uid, st.st_gid, st.st_mode & 0o777)
 
 
-def _give_ownership(part: str, final: str, ownership: _Ownership | None) -> None:
+def _give_ownership(part: str, final: str,
+                    ownership: _Ownership) -> OSError | None:
     """
     Give a staged .part the owner, group and permissions it is to have
-    under its final name, before it takes that name.
+    under its final name, before it takes that name. Returns the error
+    that refused the owner change, for _give_outputs_ownership to report,
+    or None.
 
     Without this every file a job, a revert or AC3 Forge wrote belonged to
     whoever runs Remuxarr, root in the image, with the mode its umask
@@ -262,21 +265,18 @@ def _give_ownership(part: str, final: str, ownership: _Ownership | None) -> None
     still copied. Losing a run over who owns its output would be worse
     than the owner being wrong, so a refusal is logged and nothing more.
     """
-    if ownership is None:
-        return
+    refused = None
     try:
         os.chown(part, ownership.uid, ownership.gid)
     except OSError as exc:
-        logger.warning(
-            "Could not give %s the owner %d:%d of %s (%s); it belongs to "
-            "the user Remuxarr runs as", final, ownership.uid, ownership.gid,
-            ownership.source, exc)
+        refused = exc
     try:
         os.chmod(part, ownership.mode)
     except OSError as exc:
         logger.warning(
             "Could not give %s the permissions %s of %s (%s)", final,
             oct(ownership.mode), ownership.source, exc)
+    return refused
 
 
 def _give_outputs_ownership(outputs: list[StagedOutput],
@@ -291,8 +291,31 @@ def _give_outputs_ownership(outputs: list[StagedOutput],
     owner changed while a large copy ran gives the owner it has now.
     """
     ownership = _read_ownership(ownership_from)
-    for o in outputs:
-        _give_ownership(staged_part_path(o), o.final_path, ownership)
+    if ownership is None:
+        return
+    refused = [(o.final_path, exc) for o in outputs
+               if (exc := _give_ownership(staged_part_path(o), o.final_path,
+                                          ownership)) is not None]
+    if not refused:
+        return
+    # Once per run, not once per output: under PUID a refusal can come with
+    # every job (a file copied in over SMB belongs to whoever connected),
+    # and it was said once for the video and once per extracted subtitle. Info when root owned the original: root is not held back by a
+    # file's owner or mode, so its owner loses nothing it could do before.
+    # Anyone else stops being the owner and keeps write access only if the
+    # mode's group or other bits give it to them, which cannot be told from
+    # in here, as it rests on their groups on the host: a warning, as it
+    # is the issue #65 case. A refused os.chown changes the group no more
+    # than the owner (measured as 99:100), so the line names both.
+    final, exc = refused[0]
+    others = len(refused) - 1
+    logger.log(
+        logging.INFO if ownership.uid == 0 else logging.WARNING,
+        "Could not give %s%s the owner %d:%d of %s (%s); %s to the user "
+        "Remuxarr runs as", final,
+        f" and {others} other file(s) this run wrote" if others else "",
+        ownership.uid, ownership.gid, ownership.source, exc,
+        "they belong" if others else "it belongs")
 
 
 def _stage_parts(
