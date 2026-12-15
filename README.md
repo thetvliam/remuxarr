@@ -450,9 +450,12 @@ release recorded none of it.
 A file whose tracks mkvmerge numbers differently from ffprobe gets none of them
 back either, as an ID could land on the wrong track. A reverted Matroska file is
 written anew, so it is not the original byte for byte, and how it is written
-can differ: the program it names as its writer, for one. A phone's or camera's
-own recording never gets this far: it is left as it is, and AC3 Forge does not
-offer it (see Features).
+can differ: the program it names as its writer, for one. An MP4 whose chapters
+are only Nero's `chpl` atom gains a QuickTime chapter track from a job or an
+AC3 Forge run, as FFmpeg writes chapters in both forms and has no option to
+leave the track out, and a revert or an undo keeps that track. A phone's or
+camera's own recording never gets this far: it is left as it is, and AC3
+Forge does not offer it (see Features).
 
 ## Development
 
