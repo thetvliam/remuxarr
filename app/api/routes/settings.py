@@ -718,7 +718,10 @@ SETTINGS_SCHEMA = [
                        "Subtitle Language Review when there are more than "
                        "one. Always Ask sends every untagged subtitle there, "
                        "without touching the file until resolved. Always "
-                       "Leave keeps them untagged. An untagged "
+                       "Leave keeps them untagged. A subtitle a job "
+                       "extracts to a file beside the video is tagged or "
+                       "asked about as well, as its language becomes part "
+                       "of that file's name. An untagged "
                        "subtitle is never removed for having no language, "
                        "whichever is chosen; one that Always Fix tags is "
                        "kept or removed by " + mark("Keep Subtitle Languages")
@@ -726,9 +729,7 @@ SETTINGS_SCHEMA = [
                        "tagged track, and so is one answered in Subtitle "
                        "Language Review: one already extracted to a file "
                        "beside the video is deleted when answered in a "
-                       "language that list does not keep. Extracted "
-                       "subtitles count as kept — "
-                       "their language lives in the sidecar filename. Audio "
+                       "language that list does not keep. Audio "
                        "is controlled separately by "
                        + mark("Fix Undefined Audio Language Tags") + ".",
     },
