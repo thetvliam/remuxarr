@@ -138,7 +138,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above.
 - **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or apply the right tag to every matching file at once. A track you name in a language Keep Audio Languages doesn't hold is then removed, as a track tagged that way would be, and the next Re-check Scanned Files applies a change to the keep list to tracks you have already named. Subtitle Language Review, for untagged subtitles, does the same with Keep Subtitle Languages, and Keep Forced Subtitles still keeps a forced one. A subtitle already extracted to a file beside the video is deleted when you name it in a language the list doesn't keep. With revert on, a revert brings the track back inside the video, and a file you have changed since its job wrote it is renamed instead.
 - **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
-- **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back exactly as it was. Off by default and needs a volume mounted; see Reverting a processed file below.
+- **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back with the tracks it had, their languages, titles and flags, in its original container. Off by default and needs a volume mounted; see Reverting a processed file below.
 - **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
 - **Scheduled scans**, **manual and orphaned-file cleanup**, **abort/pause controls**, and a live log viewer, all from the web UI.
 
@@ -368,8 +368,8 @@ index to the front for streaming does not count.
 disable that limit. **Clear Database** in Settings → Danger Zone also empties
 the recycle bin.
 
-**Reverting.** Each entry in **Settings → Recycle Bin** restores the file to its
-exact original state: every track back, in the original order, with the original
+**Reverting.** Each entry in **Settings → Recycle Bin** puts back what the file
+had: every track back, in the original order, with the original
 language tags, titles, default/forced flags and attachments, in the original
 container. If the job converted MKV to MP4, reverting converts it back and
 restores the original file extension. An AC3 track added with AC3 Forge after
@@ -448,8 +448,10 @@ tracks' and attachments' IDs that tags point at, and the file's title. That
 needs a revert point made from this version on: one made by an earlier
 release recorded none of it.
 A file whose tracks mkvmerge numbers differently from ffprobe gets none of them
-back either, as an ID could land on the wrong track. A phone's or camera's own
-recording never gets this far: it is left as it is, and AC3 Forge does not
+back either, as an ID could land on the wrong track. A reverted Matroska file is
+written anew, so it is not the original byte for byte, and how it is written
+can differ: the program it names as its writer, for one. A phone's or camera's
+own recording never gets this far: it is left as it is, and AC3 Forge does not
 offer it (see Features).
 
 ## Development
