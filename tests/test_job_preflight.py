@@ -543,6 +543,7 @@ def test_the_decision_is_recomputed_from_the_stored_file_and_tracks(rig):
         "recording_signs": "",
         "dolby_vision": "",
         "mp4_lost_tags": None,
+        "cover_art": [],
         "und_audio_threshold_acknowledged": True,
         "original_language": None,
         # The rig's folder holds only the video itself.

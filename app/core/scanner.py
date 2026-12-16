@@ -1327,7 +1327,10 @@ def _process_file(
     stored for it, so a settings change reaches files already scanned
     without running ffprobe on every one, as a Force Full Rescan does. A
     file that changed on disk is probed as usual: its stored tracks may no
-    longer describe it. force_probe wins when both are set.
+    longer describe it, and so is one never looked at for cover art, while
+    Remove Cover Art is on: every file scanned before that was recorded, whose
+    cover a re-check would otherwise pass over. force_probe wins when both
+    are set.
 
     from_scan marks a call from scan_library, of any kind. Only a scan holds
     back a file whose audio cannot be copied (_held_back); a Retry, an Ask
@@ -1390,12 +1393,17 @@ def _process_file(
     same_size_on_disk = existing is not None and existing.size == current_size
 
     from_record = False
+    covers_unknown = False
     if existing and not force_probe:
         # A re-check decides an unchanged file again rather than skipping
         # it, from what was stored when it was last probed.
         from_record = recheck and unchanged_on_disk and not reevaluate
+        covers_unknown = (from_record and existing.cover_art is None
+                          and app_cfg.get("remove_cover_art", False))
+        if covers_unknown:
+            from_record = False
 
-        if unchanged_on_disk and not reevaluate and not from_record:
+        if unchanged_on_disk and not reevaluate and not from_record and not covers_unknown:
             # File is identical on disk. media_file.status == "queued" is
             # set in TWO different situations that look identical from
             # this field alone: (a) the file is simply still pending its
@@ -1436,7 +1444,7 @@ def _process_file(
     # (force_probe=True) skips that block entirely, and the old `else`
     # there bucketed every existing file as `new`. A re-checked file is
     # unchanged on disk, and is counted as that.
-    if from_record:
+    if from_record or covers_unknown:
         stats.unchanged += 1
     elif is_new_file:
         stats.new += 1
@@ -1505,6 +1513,7 @@ def _process_file(
             existing.recording_signs = fmt_info.get("recording_signs")
             existing.dolby_vision  = fmt_info.get("dolby_vision")
             existing.mp4_lost_tags = _as_json(lost_in_mp4)
+            existing.cover_art     = fmt_info.get("cover_art")
             existing.last_scanned  = utcnow()
             if reevaluate:
                 existing.reevaluate_after_job = False
@@ -1523,6 +1532,7 @@ def _process_file(
                 recording_signs = fmt_info.get("recording_signs"),
                 dolby_vision = fmt_info.get("dolby_vision"),
                 mp4_lost_tags = _as_json(lost_in_mp4),
+                cover_art = fmt_info.get("cover_art"),
                 last_scanned = utcnow(),
             )
             db.add(media_file)
@@ -2326,6 +2336,7 @@ def _file_info_for(media_file: MediaFile) -> dict:
         "dolby_vision":     media_file.dolby_vision,
         "mp4_lost_tags":    (None if media_file.mp4_lost_tags is None
                              else json.loads(media_file.mp4_lost_tags)),
+        "cover_art":        json.loads(media_file.cover_art or "[]"),
         "und_audio_threshold_acknowledged":
             media_file.und_audio_threshold_acknowledged,
         "folder_entries":   _folder_entries(media_file.path),

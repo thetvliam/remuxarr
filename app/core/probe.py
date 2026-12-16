@@ -111,7 +111,9 @@ def extract_tracks(probe_data: dict) -> list[dict]:
         # codec_type="video" with the "attached_pic" disposition flag. A
         # cover is not a track, so it is left out here, and with it out of
         # every track list the decision engine judges and build_ffmpeg_command
-        # maps as a track. Covers go back on their own: into a Matroska
+        # maps as a track. The engine gets covers apart (cover_art), and
+        # drops them under remove_cover_art. Kept, they go back on their
+        # own: into a Matroska
         # output attached again (ffmpeg.find_matroska_covers,
         # cover_attach_args), into an MP4 mapped after the tracks
         # (ffmpeg.find_mp4_covers). An older comment here said mapping one
@@ -216,6 +218,33 @@ def _is_font_attachment(stream: dict) -> bool:
         return True
     filename = (tags.get("filename") or "").strip().lower()
     return any(filename.endswith(suffix) for suffix in _FONT_SUFFIXES)
+
+
+def cover_art(probe_data: dict) -> list[list]:
+    """
+    The cover images in a probe result, as [stream index, name] pairs in
+    stream order: the file name a Matroska gives its attachment, or the
+    image's codec, as an MP4 stores no name.
+
+    What both demuxers report as a video stream with the attached_pic
+    disposition. A Matroska's WebP or BMP is not among them: FFmpeg 8.1.3
+    reports it as a plain attachment of no known codec, so nothing says it
+    is a picture but its mimetype. Nor is a cover another tool wrote as a
+    real video track, which carries no such flag.
+
+    The pictures of an iTunes film's chapters are left out too. They are a
+    track of their own, one picture a chapter, which FFmpeg's demuxer gives
+    attached_pic and timed_thumbnails both (mov_read_chapters,
+    libavformat/mov.c n8.1).
+    """
+    covers = []
+    for s in probe_data.get("streams") or []:
+        flags = s.get("disposition") or {}
+        if (s.get("codec_type") == "video" and flags.get("attached_pic")
+                and not flags.get("timed_thumbnails")):
+            name = (s.get("tags") or {}).get("filename") or s.get("codec_name") or "image"
+            covers.append([s["index"], name])
+    return covers
 
 
 def count_font_attachments(probe_data: dict) -> int:
@@ -786,8 +815,9 @@ def extract_format_info(probe_data: dict) -> dict:
     font_attachments is here rather than in extract_tracks because it is a
     property of the file, not of a track, and because extract_tracks
     cannot carry it — see count_font_attachments. recording_signs too,
-    joined by commas, "" for none (recording_signs), and the Dolby Vision
-    profiles (dolby_vision_profiles).
+    joined by commas, "" for none (recording_signs), the Dolby Vision
+    profiles (dolby_vision_profiles), and the cover images, in the JSON
+    MediaFile.cover_art stores (cover_art).
     """
     fmt = probe_data.get("format", {})
     format_names = fmt.get("format_name", "").split(",")
@@ -797,6 +827,7 @@ def extract_format_info(probe_data: dict) -> dict:
         "font_attachments": count_font_attachments(probe_data),
         "recording_signs":  ",".join(recording_signs(probe_data)),
         "dolby_vision":     dolby_vision_profiles(probe_data),
+        "cover_art":        json.dumps(cover_art(probe_data)),
     }
 
 

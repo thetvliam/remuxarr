@@ -228,6 +228,7 @@ VARIED = {
     "prefer_mp4_container":          [True, False],
     "convert_dolby_vision_to_mp4":   [False, True],
     "mp4_lost_tag_handling":         ["leave_file", "drop_tags", "keep_container"],
+    "remove_cover_art":              [True, False],
     "add_faststart_to_mp4":          [True, False],
     "fix_undefined_language":        ["always_leave", "always_fix", "always_ask"],
     "fix_undefined_language_audio":  ["always_leave", "always_fix", "always_ask"],
@@ -2160,6 +2161,11 @@ def _scan_outcome(db, file_id: int) -> dict:
         plan = _plan_of(db.query(PlannedAction)
                         .filter(PlannedAction.queue_item_id == item.id)
                         .order_by(PlannedAction.order).all())
+        # A cover without its stream number, which a revert can change: it
+        # gives a Matroska's cover back after the file's other attachments
+        # (cover_moved_after_attachments).
+        plan = [[kind, of, None if of == "cover" else index, language]
+                for kind, of, index, language in plan]
         if item.status == "manual_review":
             review = sorted(_flagged_entries(item))
     return {
@@ -2737,6 +2743,12 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
             find(28, source, f"converted to MP4 with Convert Dolby Vision Files to MP4 "
                              f"off, though its video is Dolby Vision (profile "
                              f"{', '.join(map(str, profiles))})")
+    # 40. A job leaves no cover beside a video while Remove Cover Art is on,
+    # and plans to drop none while it is off.
+    if cfg.get("remove_cover_art") and now["cover"] and now["video"]:
+        find(40, source, f"still holds {now['cover']} cover(s) with Remove Cover Art on")
+    if not cfg.get("remove_cover_art") and any(a.track_type == "cover" for a in actions):
+        find(40, source, "a cover planned for removal with Remove Cover Art off")
     if several:
         return
 

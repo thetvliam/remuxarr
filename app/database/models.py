@@ -78,6 +78,13 @@ class MediaFile(Base):
     # not run.
     mp4_lost_tags = Column(String)
 
+    # The cover images embedded in the file (probe.cover_art), as a JSON list
+    # of [stream index, name], "[]" for none, from the same probe. No Track
+    # row holds one, as a cover is not a track. Refreshed wherever the
+    # tracks are, since its indices move with theirs, and at every job
+    # pickup. Null means not probed since the column was added.
+    cover_art = Column(String)
+
     # Lifecycle state
     # unprocessed | queued | processing | processed | skipped | manual_review | error
     status = Column(String, default="unprocessed", nullable=False)
@@ -385,7 +392,7 @@ class PlannedAction(Base):
     # every action the decision produced, so any type added there lands here.
     action_type = Column(String, nullable=False)
     description = Column(String, nullable=False)   # human-readable
-    track_type  = Column(String)                   # audio | subtitle | video | None
+    track_type  = Column(String)                   # audio | subtitle | video | cover | None
     stream_index = Column(Integer)
     # ISO 639-2/B code this track's language was rewritten to, if the
     # language-fix feature touched it (e.g. "eng"). NULL for actions that

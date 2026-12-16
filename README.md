@@ -117,6 +117,7 @@ Remuxarr only ever touches what's cheap and lossless to touch:
 
 - **Container remuxing** - MKV, AVI, TS or FLV → MP4 when every track it keeps is already MP4-compatible, so no video re-encode is ever needed for this. What a conversion keeps and loses is below the Features list.
 - **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
+- **Cover art** - removes the cover image embedded in a video file, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to), and most media servers fetch their own artwork. Turn Remove Cover Art off (it is on by default) if you use embedded covers. Fonts and other attachments stay, and so does the cover of a file with no video.
 - **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
 - **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
 

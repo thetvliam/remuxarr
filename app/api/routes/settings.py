@@ -407,6 +407,7 @@ KNOWN_KEYS = {
     "prefer_mp4_container",
     "convert_dolby_vision_to_mp4",
     "mp4_lost_tag_handling",
+    "remove_cover_art",
     "dry_run_mode",
     "scan_paths",
     "skip_extras",
@@ -613,7 +614,8 @@ SETTINGS_SCHEMA = [
                        "date, but not chapter editions after the first, nested "
                        "chapters, its other tags (see "
                        + mark("Tags an MP4 Can't Hold") + "), "
-                       "fonts and other attachments besides a cover, or a "
+                       "fonts and other attachments besides a cover (see "
+                       + mark("Remove Cover Art") + "), or a "
                        "language's region (en-GB becomes English). It keeps "
                        "which audio track is the default, though Plex ignores "
                        "that and usually starts on the first. "
@@ -669,6 +671,23 @@ SETTINGS_SCHEMA = [
                        "iTunes-tagged file cannot be written back by a revert "
                        "either. Has no effect while "
                        + mark("Prefer MP4 Container") + " is off.",
+    },
+    {
+        "key":         "remove_cover_art",
+        "group":       "Library",
+        "label":       "Remove Cover Art",
+        "type":        "boolean",
+        "description": "Remove the cover image embedded in a video file. Some "
+                       "players, Plex on Fire TV among those reported, "
+                       "transcode a video that has one instead of playing it "
+                       "directly, and most media servers fetch their own "
+                       "artwork. A cover alone is enough for a file to be "
+                       "processed. Fonts and other attachments stay, and so "
+                       "does the cover of a file with no video. Turn this off "
+                       "if you use embedded covers, as a Plex library set to "
+                       "take its posters from MP4 files does. With "
+                       + mark("Keep Removed Tracks")
+                       + " on, reverting a file gives it its cover back.",
     },
     {
         "key":         "add_faststart_to_mp4",
@@ -1446,6 +1465,7 @@ APPLIES_ON_RESCAN = {
     "prefer_mp4_container",
     "convert_dolby_vision_to_mp4",
     "mp4_lost_tag_handling",
+    "remove_cover_art",
     "add_faststart_to_mp4",
     "fix_undefined_language",
     "fix_undefined_language_audio",

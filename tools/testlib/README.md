@@ -70,7 +70,7 @@ files. The library you pass in is only read.
 `default` is the app's own defaults. The pairwise profiles, `p01` onwards,
 vary the settings below and the runner's three choices, so that every pair
 of values of any two of them appears together in at least one profile. All
-combinations would be about 10 million; the pairwise set is checked for
+combinations would be far too many to run; the pairwise set is checked for
 full coverage each time it is built. Only pairs are covered, and a pair
 need appear in only one profile, so a file converted only under one pair of
 values can be converted in very few profiles, one that needs three or more
@@ -81,7 +81,7 @@ profile's `files` in `summary.json` give every file's `output`, so check
 there which profiles convert a file before relying on a run to cover it.
 
 `prefer_mp4_container`, `convert_dolby_vision_to_mp4`, `mp4_lost_tag_handling`,
-`add_faststart_to_mp4`,
+`remove_cover_art`, `add_faststart_to_mp4`,
 `fix_undefined_language`, `fix_undefined_language_audio`, `keep_default_audio`,
 `keep_forced_subtitles`, `extract_text_subtitles_to_srt`,
 `existing_srt_handling`, `image_subtitle_handling`,
@@ -284,6 +284,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     Recycle Bin. A name with no code, or `und`, has no other form and is
     left. Its text is check 5's. The same goes after each revert that
     changes the path back, reported under this number too.
+40. With Remove Cover Art on, no processed file with video still holds a
+    cover; with it off, no job plans to remove one.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -363,7 +365,9 @@ restored through the app's own `restore_revert_point`, and:
     gone, everything else byte for byte, and nothing else touched. A
     subtitle a revert renamed (check 39) counts at the name the job
     recorded, when that is the other form of its own.
-14. A full rescan plans the restored file exactly as it planned the original.
+14. A full rescan plans the restored file exactly as it planned the original,
+    but for the stream a cover is named by: a Matroska's comes back after the
+    file's other attachments (Accepted losses).
 15. The point is spent: no row left, its sidecar gone from the recycle
     folder, and no temp file left behind. No Forge job on the file is
     still marked a success, since the AC3 it added is gone.

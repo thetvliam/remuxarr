@@ -145,7 +145,7 @@ def test_the_stored_answer_reaches_the_decision(tmp_path):
     def row(stored):
         return SimpleNamespace(path=str(tmp_path / "Film.mkv"), container="mkv",
                                video_codec="h264", font_attachments=0, recording_signs="",
-                               dolby_vision="", mp4_lost_tags=stored,
+                               dolby_vision="", mp4_lost_tags=stored, cover_art=None,
                                und_audio_threshold_acknowledged=False, original_language=None)
 
     assert _file_info_for(row('["IMDB", "TMDB"]'))["mp4_lost_tags"] == ["IMDB", "TMDB"]

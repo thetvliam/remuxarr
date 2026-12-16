@@ -116,6 +116,8 @@ class MatroskaInfo:
     editions: tuple[Edition, ...]
     tags: tuple[Tag, ...]
     title: str | None = None   # the segment's own title, which ffprobe shows as title
+    # Each attachment's (id, file name): fonts, covers and anything else.
+    attachments: tuple[tuple[int, str], ...] = ()
 
 
 def available() -> bool:
@@ -223,7 +225,9 @@ def read_matroska(path: str) -> MatroskaInfo | None:
                              value=simple.findtext("String") or "",
                              language=simple.findtext("TagLanguage")))
     return MatroskaInfo(tracks=tracks, editions=editions, tags=tuple(found),
-                        title=(container.get("properties") or {}).get("title") or None)
+                        title=(container.get("properties") or {}).get("title") or None,
+                        attachments=tuple((a["id"], a.get("file_name") or "")
+                                          for a in identified.get("attachments", [])))
 
 
 # ── What an MP4 gets of a Matroska's tags and chapter names ─────────────────
@@ -868,15 +872,37 @@ def blockers(info: MatroskaInfo, probe_data: dict, kept: Sequence[int],
     return reasons
 
 
+def attachments_kept(info: MatroskaInfo, probe_data: dict, dropped: set[int]) -> list[int] | None:
+    """
+    The attachments left once the covers in dropped (ffprobe's indices) are
+    gone, by mkvmerge's ids, which count attachments alone. None when the
+    two do not list the same files in the same order, as nothing then says
+    which id is the cover: the job stays with FFmpeg rather than guess.
+
+    ffprobe shows an attachment as one, or, when it is an image it reads,
+    as a video stream with the attached_pic disposition.
+    """
+    shown = [(s.get("index"), (s.get("tags") or {}).get("filename") or "")
+             for s in probe_data.get("streams", [])
+             if s.get("codec_type") == "attachment"
+             or (s.get("disposition") or {}).get("attached_pic")]
+    if [name for _, name in shown] != [name for _, name in info.attachments]:
+        return None
+    return [ident for (ident, _), (index, _) in zip(info.attachments, shown)
+            if index not in dropped]
+
+
 # ── The command ──────────────────────────────────────────────────────────────
 
 def build_mkvmerge_command(input_path: str, output_path: str, decision,
-                           all_tracks: Sequence[dict], keep_date: bool) -> list[str]:
+                           all_tracks: Sequence[dict], keep_date: bool,
+                           attachments: Sequence[int] | None = None) -> list[str]:
     """
     The mkvmerge argv for a job's Matroska output, keeping what
     build_ffmpeg_command keeps: every video track, the audio and subtitles
-    the job neither drops nor extracts, every attachment (fonts and cover
-    art alike, which mkvmerge copies unasked), and the file's chapters and
+    the job neither drops nor extracts, the attachments (fonts and cover
+    art alike, all of which mkvmerge copies unasked; only those given, by
+    mkvmerge's ids, when the job drops a cover), and the file's chapters and
     tags. Tracks come out in build_ffmpeg_command's order, so a revert
     point's capture finds them where an FFmpeg run would have put them.
 
@@ -899,6 +925,9 @@ def build_mkvmerge_command(input_path: str, output_path: str, decision,
             cmd += ["--language", f"{index}:{language}"]
     if kept:
         cmd += ["--track-order", ",".join(f"0:{i}" for i in kept)]
+    if attachments is not None:
+        cmd += (["--attachments", ",".join(map(str, attachments))] if attachments
+                else ["--no-attachments"])
     if not keep_date:
         cmd.append("--no-date")
     cmd.append(input_path)

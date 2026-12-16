@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3530 tests across 159 test files, plus 950 frontend tests under
+3562 tests across 160 test files, plus 950 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -268,6 +268,11 @@ choices for a Matroska Prefer MP4 Container would convert, a file already MP4
 and one that would lose its date left as they are whatever it says, and a
 conversion that drops the tags letting exactly those go and being reverted with
 them back.
+`test_cover_art_removal.py` covers Remove Cover Art (issue #75): which streams
+count as covers, a cover alone being enough for a job, real jobs dropping one on
+every path that writes it (a kept Matroska through FFmpeg and through mkvmerge,
+a conversion, an MP4) with the fonts kept, the revert that gives it back, and a
+re-check probing a file scanned before covers were recorded.
 `test_dolby_vision.py` covers a Dolby Vision stream through a job, a revert and
 an AC3 Forge add and undo (issue #62). A job or a Forge run writing one to an
 MP4 asks FFmpeg for its configuration record, which the MP4 muxer otherwise

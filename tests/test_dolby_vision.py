@@ -495,8 +495,10 @@ def test_a_profile_8_matroska_converted_to_mp4_keeps_its_record(rig):
 @needs_ffmpeg
 def test_a_profile_5_matroska_with_cover_art_is_converted(rig):
     """The cover goes into the MP4 as a video stream of its own, which the
-    dvh1 must not reach: the mux fails if it does."""
+    dvh1 must not reach: the mux fails if it does. With Remove Cover Art
+    off, as no job writes a cover with it on."""
     _convert_dolby_vision(rig)
+    rig.set("remove_cover_art", False)
     source = _dv_file(rig.library / "Film.mkv", cover=True)
     _, record = _video(source)
 
