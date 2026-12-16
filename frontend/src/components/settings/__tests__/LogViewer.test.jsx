@@ -24,8 +24,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LogViewer } from "../LogViewer";
 import { ThemeProvider } from "../../../theme";
 
+// Numbered, as the backend numbers them: the viewer tells lines apart by
+// number and time together, and every line here has the same time.
+let lastId = 0;
 const rec = (level, message) => ({
-  ts: "2026-06-18 11:24:37.655", level, module: "worker", message,
+  id: ++lastId, ts: "2026-06-18 11:24:37.655", level, module: "worker", message,
 });
 
 const RECORDS = [

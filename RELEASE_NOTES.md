@@ -63,3 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.
+
+## Fixed
+
+- The log viewer no longer slides the text up under you while you are scrolled up reading: the line you are on stays where it is as new ones arrive, and text you have selected stays selected. It also shows all 500 lines Remuxarr keeps, where it showed the last 200.

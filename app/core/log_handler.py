@@ -13,6 +13,12 @@ Design notes:
     add another entry, which would create an ever-growing noise loop.
   - The module-level singleton is created once and shared; all callers that
     import get_handler() get the same instance.
+  - Each record is numbered as it is stored, so a reader that fetches the
+    buffer again can tell a line it already has from a new one. Its place in
+    the list cannot say that: once the buffer is full, every new record moves
+    the others along by one. Clearing the buffer does not start the numbers
+    again, or a line written after it would pass for one from before. A
+    restart does, so only a number and its timestamp together name a line.
 """
 
 import logging
@@ -29,6 +35,7 @@ class MemoryLogHandler(logging.Handler):
     def __init__(self, maxlen: int = MAX_RECORDS) -> None:
         super().__init__()
         self._records: deque[dict] = deque(maxlen=maxlen)
+        self._last_id = 0
         self._lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -58,7 +65,8 @@ class MemoryLogHandler(logging.Handler):
                 "message": msg,
             }
             with self._lock:
-                self._records.append(entry)
+                self._last_id += 1
+                self._records.append({"id": self._last_id, **entry})
         except Exception:
             self.handleError(record)
 

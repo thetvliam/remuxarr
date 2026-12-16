@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { fmtClock } from "../../utils";
 import { SegmentedControl } from "../atoms/SegmentedControl";
@@ -11,13 +11,18 @@ import { SectionHeader } from "./SectionHeader";
  * category switch, not just on leaving the page — the other categories
  * never start it. The theme editor's Settings preview mounts it too.
  *
- * Level filter is client-side — all 200 most recent records are fetched
+ * Level filter is client-side — every record the backend keeps is fetched
  * and the selected minimum level is applied locally, so toggling is instant
  * without a new network round-trip.
  *
  * Auto-scroll keeps the list pinned to the newest entry.  It disengages
  * automatically when the user scrolls up, and re-engages when they scroll
  * back to the bottom.
+ *
+ * While it is off, the line being read stays where it is. The backend keeps
+ * a fixed number of records, so once that is reached every poll that brings
+ * lines at the bottom takes as many from the top, and the text slid up under
+ * the reader: measured in Chromium, by about 20 lines for a poll of 20.
  ═══════════════════════════════════════════════════════════════════════════ */
 
 // CRITICAL ranks above ERROR. It was equal, so the two were
@@ -26,6 +31,28 @@ import { SectionHeader } from "./SectionHeader";
 // shown ERROR lines too.
 const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
 const LEVELS = ["ALL", "INFO", "WARNING", "ERROR"];
+
+// How many records to ask for: all the backend keeps (MAX_RECORDS in
+// log_handler.py). It refuses a larger number, and a smaller one hid lines
+// it still had.
+const LIMIT = 500;
+
+// What makes a line the same line from one poll to the next. The number
+// alone does not: the backend counts from 1 again after a restart.
+const lineKey = (r) => `${r.id} ${r.ts}`;
+
+/* The line at the top of the visible part of the log, and how far below the
+ * box's top edge it starts (less than zero when it is cut off there). `shown`
+ * is the records the rows on screen were drawn from, in order: one child of
+ * `el` each. Null when there are none, since the one child is then the "no
+ * records" message. */
+const topLine = (el, shown) => {
+  const edge = el.getBoundingClientRect().top;
+  const rows = [...el.children].map(row => row.getBoundingClientRect());
+  const i = rows.findIndex(row => row.bottom > edge);
+  if (i < 0 || !shown[i]) return null;
+  return { line: shown[i], at: rows[i].top - edge };
+};
 
 export const LogViewer = ({ api, toast, first = false }) => {
   const { palette, type, space, radius, surface, levelColor } = useTheme();
@@ -36,6 +63,20 @@ export const LogViewer = ({ api, toast, first = false }) => {
 
   const scrollRef    = useRef(null);
   const atBottomRef  = useRef(true);  // tracks whether user is at the bottom
+  const shownRef     = useRef([]);    // the records the rows on screen show
+  const placeRef     = useRef(null);  // the reader's place: topLine(), and the
+                                      // scroll position it was taken at
+
+  /* Called just before anything that changes which lines are listed. A place
+   * the reader has not scrolled away from is kept rather than taken afresh: a
+   * browser rounds the scroll position, and taking the rounded place again at
+   * every poll crept by 9px over 60 of them, measured in Chromium. */
+  const notePlace = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || placeRef.current?.scrollTop === el.scrollTop) return;
+    const top = topLine(el, shownRef.current);
+    placeRef.current = top && { ...top, scrollTop: el.scrollTop };
+  }, []);
 
   // ── Polling ─────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -61,10 +102,11 @@ export const LogViewer = ({ api, toast, first = false }) => {
     const poll = async () => {
       const seq = ++latest;
       try {
-        const r = await fetch(`${api}/api/logs/?limit=200`);
+        const r = await fetch(`${api}/api/logs/?limit=${LIMIT}`);
         if (!r.ok) return;
         const d = await r.json();
         if (seq !== latest) return;
+        notePlace();
         setAllRecords(d.records || []);
       } catch {
         // Keep what is on screen; the next tick tries again.
@@ -73,14 +115,49 @@ export const LogViewer = ({ api, toast, first = false }) => {
     poll();
     const id = setInterval(poll, 3000);
     return () => clearInterval(id);
-  }, [api]);
+  }, [api, notePlace]);
 
-  // ── Auto-scroll ──────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (autoScroll && atBottomRef.current && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  // ── Level filter (client-side) ───────────────────────────────────────────
+  const records = useMemo(() => levelFilter === "ALL"
+    ? allRecords
+    : allRecords.filter(r =>
+      (LEVEL_ORDER[r.level] ?? 0) >= (LEVEL_ORDER[levelFilter] ?? 0)
+    ), [allRecords, levelFilter]);
+
+  // ── Auto-scroll, or holding the reader's place ───────────────────────────
+  /* Pinned to the newest line when following, and otherwise scrolled by as
+   * much as the line being read has moved on screen, which puts it back. When
+   * that line has gone (dropped by the backend, or hidden by the level
+   * filter), the first one after it goes to the top instead. With none after
+   * it, every line left was above it: the list now ends there, and the
+   * browser has already brought the box back to its end.
+   *
+   * Some browsers do this by themselves for rows with stable keys (scroll
+   * anchoring); Safari does not. Where one has, the line is already back
+   * within a pixel by the time it is measured here, and less than a pixel is
+   * rounding, so nothing is scrolled twice. */
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const place = placeRef.current;
+    shownRef.current = records;
+    placeRef.current = null;
+    if (autoScroll && atBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      return;
     }
-  }, [allRecords, autoScroll]);
+    if (!place) return;
+    let { line, at } = place;
+    let i = records.findIndex(r => lineKey(r) === lineKey(line));
+    if (i < 0) {
+      i = records.findIndex(r => r.ts > line.ts);
+      at = 0;
+    }
+    if (i < 0) return;
+    const moved = el.children[i].getBoundingClientRect().top
+      - el.getBoundingClientRect().top - at;
+    if (Math.abs(moved) >= 1) el.scrollTop += moved;
+    placeRef.current = { line: records[i], at, scrollTop: el.scrollTop };
+  }, [records, autoScroll]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -90,13 +167,6 @@ export const LogViewer = ({ api, toast, first = false }) => {
     if (atBottomRef.current) setAutoScroll(true);
     else setAutoScroll(false);
   };
-
-    // ── Level filter (client-side) ───────────────────────────────────────────
-    const records = levelFilter === "ALL"
-    ? allRecords
-    : allRecords.filter(r =>
-    (LEVEL_ORDER[r.level] ?? 0) >= (LEVEL_ORDER[levelFilter] ?? 0)
-    );
 
     // ── Clear ────────────────────────────────────────────────────────────────
     const clearLogs = async () => {
@@ -140,7 +210,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
       <SegmentedControl
       label="Log level"
       value={levelFilter}
-      onChange={setLevelFilter}
+      onChange={(level) => { notePlace(); setLevelFilter(level); }}
       options={LEVELS.map(l => ({ value: l, label: l, color: levelColor[l] }))}
       />
 
@@ -235,7 +305,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
           const lvlColor = levelColor[r.level] || palette.muted;
           return (
             <div
-            key={i}
+            key={lineKey(r)}
             style={{
               display: "flex",
               gap: 0,
