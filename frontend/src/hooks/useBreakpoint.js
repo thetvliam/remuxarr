@@ -15,26 +15,27 @@ import { useState, useEffect } from "react";
  *  off the screen. 860 is what the compact header below needed in the soft
  *  and linen themes with every label at its longest (854px). Nothing else on
  *  any page needed as much. Removing the header's ⚙ button later took 24 to
- *  34px off every form of it, depending on the theme: the compact header now
- *  needs up to 823px, measured with a four-digit review count.
+ *  34px off every form of it, depending on the theme, and the bundled symbols
+ *  (symbols.css) put 7 to 16px back on this one: the compact header now needs
+ *  up to 831px, measured with a four-digit review count, and 838px with a
+ *  five-digit one.
  *
  *  isCompact: viewport width below 1140px. Read by the desktop header only,
  *  which is the one exception to the single breakpoint above. Its labels
  *  grow with state (a scan in progress shows "✕ STOP (12345/12345)", and
  *  RESUME, MANUAL, OFFLINE and a review count are all longer than what they
  *  replace), and at their longest the full header needed up to 1137px, in
- *  soft and linen; up to 1106px since the ⚙ button went, measured with a
- *  four-digit review count. Below 1140 it shows a compact form instead,
- *  described in AppHeader. The page layout does not change here, so this is
- *  not a tablet tier.
+ *  soft and linen; up to 1121px since the ⚙ button went and the symbols were
+ *  bundled, measured with a four-digit review count. Below 1140 it shows a
+ *  compact form instead, described in AppHeader. The page layout does not
+ *  change here, so this is not a tablet tier.
  *
  *  1140 was measured again for whether it could come down, and kept. With a
- *  five-digit review count the full header needs 1113px, and 1124px where a
- *  device draws ⏸ and ▶ as colour emoji (Noto Color Emoji, in Chromium):
- *  the bundled fonts carry none of ◆ ⏸ ▶ ✕, so each device draws them from
- *  its own fonts, at its own widths. No scrollbar takes from the header's
- *  width, as the page scrolls in a container below it (measured on
- *  Settings). That left about 15px to gain for most of the margin.
+ *  five-digit review count the full header needs 1128px, which leaves 12px.
+ *  The bundled fonts draw every character in it, its symbols included
+ *  (symbols.css), where each device used to draw ◆ ⏸ ▶ ✕ from its own
+ *  fonts, at its own widths. No scrollbar takes from the header's width, as
+ *  the page scrolls in a container below it (measured on Settings).
  *
  *  hasHover: whether the pointing device can hover at all. This is a separate
  *  question from width and must not be inferred from it — a tablet with a

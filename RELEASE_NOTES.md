@@ -60,6 +60,10 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Changed
+
+- The symbols on buttons and labels (pause, play, scan, warnings and the rest) now come with Remuxarr instead of from each device's own fonts, so they should look the same on every device. Most look a little bolder than before.
+
 ## Fixed
 
 - With no writable temp folder outside TEMP_DIR, as in a container started read-only with only TEMP_DIR mounted, every file with tags of its own failed its scan, so it was never processed, and a job already queued failed with "Job did not complete cleanly". Remuxarr now writes the small test file it uses to see which tags an MP4 would keep in TEMP_DIR, and where it cannot write one at all it goes on without knowing, as it already did when FFmpeg could not run.

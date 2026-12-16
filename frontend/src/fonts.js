@@ -39,6 +39,11 @@
  * vietnamese, latin-ext, latin. Only the ones a page actually needs get
  * requested, so an English UI fetches latin alone; the rest sit unused in
  * the build output.
+ *
+ * Neither family, as fontsource bundles it, has most of the symbols the UI
+ * draws (◆ ⏸ ▶ ✕ ⚠ and the rest), so symbols.css adds a third, very small
+ * font of them to both, under the same two names. Its header says why that
+ * way and what must not change.
  */
 
 /* type.root for terminal and paper. Axis spans 100-800, which is the full
@@ -47,3 +52,7 @@ import "@fontsource-variable/jetbrains-mono/wght.css";
 
 /* type.root for soft, midnight, dawn and linen. Axis spans 100-900. */
 import "@fontsource-variable/inter/wght.css";
+
+/* The symbols neither of those has, added to both families. Without it each
+ * device draws them from its own fonts. */
+import "./symbols.css";
