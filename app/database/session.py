@@ -46,6 +46,12 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     # Leave is what such a file got before the setting, without the job
     # that failed first.
     "mp4_lost_tag_handling": "leave_file",
+    # Remove the cover images embedded in a file with video (issue #75: Plex
+    # on Fire TV transcodes an MP4 that holds one). On, and an upgrading
+    # install gets it on too, as _seed_defaults adds a missing key with its
+    # default: most servers fetch their own artwork, and nothing here used
+    # to take a cover out.
+    "remove_cover_art": True,
     # Global dry-run toggle — no files are modified when True. Defaults to
     # True: a brand-new install's first scan should produce a complete,
     # safe preview of every planned action across the whole library
@@ -984,6 +990,11 @@ def _migrate_schema() -> None:
         # that probes it, or its next job, does.
         ("media_files", "mp4_lost_tags",
          "ALTER TABLE media_files ADD COLUMN mp4_lost_tags TEXT"),
+        # No DEFAULT, as for recording_signs: null says the file was never
+        # looked at for cover art, so a re-check probes it
+        # (scanner._process_file).
+        ("media_files", "cover_art",
+         "ALTER TABLE media_files ADD COLUMN cover_art TEXT"),
         ("queue_items", "review_subtitles",
          "ALTER TABLE queue_items ADD COLUMN review_subtitles TEXT"),
         ("queue_items", "review_reason",

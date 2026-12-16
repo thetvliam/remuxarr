@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from app.config import settings as app_settings
 from app.core import mkvtoolnix
-from app.core.decision import ProcessingDecision
+from app.core.decision import ProcessingDecision, dropped_covers
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, DolbyVision, ProbeError,
                             dolby_vision, probe_file)
 from app.core.probe import creation_time as source_creation_time
@@ -309,7 +309,8 @@ def build_ffmpeg_command(
 
     Strategy
     --------
-    • All video streams  → always mapped, always copy
+    • Video streams      → always mapped, always copy, but for a cover the
+      plan drops (decision.dropped_covers)
     • Kept audio streams → copy
     • Kept sub streams   → copy (subtitles being extracted to external SRT,
       or dropped entirely, are excluded from the map list)
@@ -356,7 +357,9 @@ def build_ffmpeg_command(
         "-progress", "pipe:1",  # structured progress → stdout
     ]
 
-    video_tracks = [t for t in all_tracks if t["track_type"] == "video"]
+    covers_gone = dropped_covers(decision)
+    video_tracks = [t for t in all_tracks
+                    if t["track_type"] == "video" and t["stream_index"] not in covers_gone]
     audio_tracks = [t for t in all_tracks if t["track_type"] == "audio"]
     sub_tracks   = [t for t in all_tracks if t["track_type"] == "subtitle"]
 
@@ -1926,6 +1929,8 @@ class MkvmergePlan:
     date_utc: int | None        # the source's DateUTC as stored, None for none
     kept: list[int]
     retagged: dict[int, str]
+    # The attachments the output holds, by mkvmerge's ids; None for all.
+    attachments: list[int] | None = None
 
 
 async def plan_mkvmerge(input_path: str, decision: ProcessingDecision,
@@ -1961,12 +1966,18 @@ async def plan_mkvmerge(input_path: str, decision: ProcessingDecision,
                     "%s", job_id, "; ".join(reasons), exc)
         return None
     stopped = mkvtoolnix.blockers(info, probe, kept, retagged, input_path)
+    # Only those that are attachments: one stored as a video track is left
+    # out with the tracks (kept_track_ids).
+    dropped = dropped_covers(decision) - {t["stream_index"] for t in all_tracks}
+    attachments = mkvtoolnix.attachments_kept(info, probe, dropped) if dropped else None
+    if dropped and attachments is None:
+        stopped.append("mkvmerge lists its attachments differently from ffprobe")
     if stopped:
         logger.info("Job %d: remuxing with FFmpeg, though mkvmerge would keep %s: %s",
                     job_id, "; ".join(reasons), "; ".join(stopped))
         return None
     logger.info("Job %d: remuxing with mkvmerge, which keeps %s", job_id, "; ".join(reasons))
-    return MkvmergePlan(reasons, info, probe, date_utc, kept, retagged)
+    return MkvmergePlan(reasons, info, probe, date_utc, kept, retagged, attachments)
 
 
 def _tracks_of(probe: dict) -> dict[int, dict]:
@@ -2056,7 +2067,8 @@ async def _run_mkvmerge(
     percentage of the job.
     """
     cmd = mkvtoolnix.build_mkvmerge_command(input_path, temp_output, decision, all_tracks,
-                                            keep_date=plan.date_utc is not None)
+                                            keep_date=plan.date_utc is not None,
+                                            attachments=plan.attachments)
     logger.info("mkvmerge command:\n  %s", " ".join(cmd))
     loop = asyncio.get_running_loop()
     messages: list[str] = []
@@ -2445,6 +2457,9 @@ async def _prepare_extra_streams(
                        "streams (%s); running without them", job_id, input_path, exc)
         return ExtraStreams([], [], [], None)
 
+    # The covers the plan drops (remove_cover_art): neither mapped into an
+    # MP4 nor copied out to be attached again.
+    dropped = dropped_covers(decision)
     made = source_creation_time(probe)
     # A Matroska's tag levels and chapter names, which FFmpeg reads without
     # (mkvtoolnix.mp4_tags, chapter_titles). Without MKVToolNix the job
@@ -2456,12 +2471,13 @@ async def _prepare_extra_streams(
     titles = mkvtoolnix.chapter_titles(info, probe.get("chapters") or [],
                                        decision.preferred_languages)
     if fmt == "mp4":
-        return ExtraStreams([], find_mp4_covers(probe), find_data_streams(probe), None, made,
+        mp4_covers = [index for index in find_mp4_covers(probe) if index not in dropped]
+        return ExtraStreams([], mp4_covers, find_data_streams(probe), None, made,
                             dolby_vision(probe), mkvtoolnix.mp4_tags(info).metadata, titles)
     found, attachments = find_matroska_covers(probe)
     covers, error = await copy_out_cover_art(
-        input_path, found, attachments, tmp_dir,
-        f"job_{job_id}", ".remuxarr_tmp", f"Job {job_id}")
+        input_path, [cover for cover in found if cover.index not in dropped],
+        attachments, tmp_dir, f"job_{job_id}", ".remuxarr_tmp", f"Job {job_id}")
     return ExtraStreams(covers, [], [], error, made, chapter_titles=titles)
 
 

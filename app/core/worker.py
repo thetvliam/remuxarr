@@ -2116,6 +2116,8 @@ def _load_job_data(job_id: int):
             fresh = extract_format_info(probe_data)
             media.recording_signs = fresh["recording_signs"]
             media.dolby_vision = fresh["dolby_vision"]
+            # And the covers, whose indices the plan below names.
+            media.cover_art = fresh["cover_art"]
         # The tags an MP4 would lose, from the probe above every time for
         # the same reason. Left as stored when they could not be found out.
         if lost_in_mp4 is not None:
@@ -2683,6 +2685,7 @@ def _finish_job(
                         # 0 after a conversion to MP4, which cannot hold
                         # fonts; unchanged when the file stayed MKV.
                         media.font_attachments = fmt_info.get("font_attachments")
+                        media.cover_art = fmt_info.get("cover_art")
                         # Always wins over the extension-based guess above
                         # (used when the path changed) — an actual fresh
                         # probe is strictly more reliable than inferring

@@ -407,6 +407,7 @@ KNOWN_KEYS = {
     "prefer_mp4_container",
     "convert_dolby_vision_to_mp4",
     "mp4_lost_tag_handling",
+    "remove_cover_art",
     "dry_run_mode",
     "scan_paths",
     "skip_extras",
@@ -613,7 +614,8 @@ SETTINGS_SCHEMA = [
                        "date, but not chapter editions after the first, nested "
                        "chapters, its other tags (see "
                        + mark("Tags an MP4 Can't Hold") + "), "
-                       "fonts and other attachments besides a cover, or a "
+                       "fonts and other attachments besides a cover (see "
+                       + mark("Remove Cover Art") + "), or a "
                        "language's region (en-GB becomes English). It keeps "
                        "which audio track is the default, though Plex ignores "
                        "that and usually starts on the first. "
@@ -671,6 +673,25 @@ SETTINGS_SCHEMA = [
                        + mark("Prefer MP4 Container") + " is off.",
     },
     {
+        "key":         "remove_cover_art",
+        "group":       "Library",
+        "label":       "Remove Cover Art",
+        "type":        "boolean",
+        "description": "Remove the cover image embedded in a video file. Some "
+                       "players, Plex on Fire TV among those reported, "
+                       "transcode a video that has one instead of playing it "
+                       "directly, and most media servers fetch their own "
+                       "artwork. That includes a cover another tool turned "
+                       "into a second video track. A cover alone is enough "
+                       "for a file to be processed. Fonts and other "
+                       "attachments stay, and so does the cover of a file "
+                       "with no video. Turn this off "
+                       "if you use embedded covers, as a Plex library set to "
+                       "take its posters from MP4 files does. With "
+                       + mark("Keep Removed Tracks")
+                       + " on, reverting a file gives it its cover back.",
+    },
+    {
         "key":         "add_faststart_to_mp4",
         "group":       "Library",
         "label":       "Add Fast Start to MP4 Files",
@@ -718,7 +739,10 @@ SETTINGS_SCHEMA = [
                        "Subtitle Language Review when there are more than "
                        "one. Always Ask sends every untagged subtitle there, "
                        "without touching the file until resolved. Always "
-                       "Leave keeps them untagged. An untagged "
+                       "Leave keeps them untagged. A subtitle a job "
+                       "extracts to a file beside the video is tagged or "
+                       "asked about as well, as its language becomes part "
+                       "of that file's name. An untagged "
                        "subtitle is never removed for having no language, "
                        "whichever is chosen; one that Always Fix tags is "
                        "kept or removed by " + mark("Keep Subtitle Languages")
@@ -726,9 +750,7 @@ SETTINGS_SCHEMA = [
                        "tagged track, and so is one answered in Subtitle "
                        "Language Review: one already extracted to a file "
                        "beside the video is deleted when answered in a "
-                       "language that list does not keep. Extracted "
-                       "subtitles count as kept — "
-                       "their language lives in the sidecar filename. Audio "
+                       "language that list does not keep. Audio "
                        "is controlled separately by "
                        + mark("Fix Undefined Audio Language Tags") + ".",
     },
@@ -1445,6 +1467,7 @@ APPLIES_ON_RESCAN = {
     "prefer_mp4_container",
     "convert_dolby_vision_to_mp4",
     "mp4_lost_tag_handling",
+    "remove_cover_art",
     "add_faststart_to_mp4",
     "fix_undefined_language",
     "fix_undefined_language_audio",

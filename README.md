@@ -117,6 +117,7 @@ Remuxarr only ever touches what's cheap and lossless to touch:
 
 - **Container remuxing** - MKV, AVI, TS or FLV → MP4 when every track it keeps is already MP4-compatible, so no video re-encode is ever needed for this. What a conversion keeps and loses is below the Features list.
 - **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
+- **Cover art** - removes the cover image embedded in a video file, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to), and most media servers fetch their own artwork. That includes a cover another tool turned into a second video track. Turn Remove Cover Art off (it is on by default) if you use embedded covers. Fonts and other attachments stay, and so does the cover of a file with no video.
 - **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
 - **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
 
@@ -450,9 +451,12 @@ release recorded none of it.
 A file whose tracks mkvmerge numbers differently from ffprobe gets none of them
 back either, as an ID could land on the wrong track. A reverted Matroska file is
 written anew, so it is not the original byte for byte, and how it is written
-can differ: the program it names as its writer, for one. A phone's or camera's
-own recording never gets this far: it is left as it is, and AC3 Forge does not
-offer it (see Features).
+can differ: the program it names as its writer, for one. An MP4 whose chapters
+are only Nero's `chpl` atom gains a QuickTime chapter track from a job or an
+AC3 Forge run, as FFmpeg writes chapters in both forms and has no option to
+leave the track out, and a revert or an undo keeps that track. A phone's or
+camera's own recording never gets this far: it is left as it is, and AC3
+Forge does not offer it (see Features).
 
 ## Development
 

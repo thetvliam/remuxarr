@@ -116,14 +116,15 @@ export const HeaderToggle = ({ toggle: t, form, compact = false, onClick }) => {
  * phone showed ⟳ and a bold, tighter label, and the bar alone stayed
  * untinted while scanning. Nothing recorded any of it as a choice.
  *
- * ↻ because neither bundled font has ↻ or ⟳, so each device draws the
- * arrow from its own fonts, and ↻ is in the main Arrows block, which more
- * fonts cover than the supplementary block ⟳ is in. The bar's weight and
- * spacing rather than the phone's because the bar's widths are what the
- * 1140px and 860px breakpoints were measured against (AppHeader's header
- * comment has the figures). The bold label was not needed for fit:
- * measured in Chromium during a 12345/12345 scan, the phone's top row fits
- * at 320px in every theme with either look, the button within 2px.
+ * ↻ was picked over ⟳ when each device still drew the arrow from its own
+ * fonts, as more fonts cover it; it now comes from the bundled symbol font
+ * (symbols.css), which has ↻ and not ⟳. The bar's weight and spacing rather
+ * than the phone's because the bar's widths are what the 1140px and 860px
+ * breakpoints were measured against (AppHeader's header comment has the
+ * figures). The bold label was not needed for fit: measured in Chromium
+ * during a 12345/12345 scan, the phone's top row fits at 320px in every
+ * theme with either look, the button within 2px. It still fits with the
+ * bundled symbols, which make the button 3 to 5px wider.
  *
  * The phone's padding is narrower, which is its size rather than its look.
  * Its titles are its own as well; a tooltip never shows on touch, so they

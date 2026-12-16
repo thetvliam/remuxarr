@@ -70,6 +70,8 @@ ActionType = Literal[
 class Action:
     action_type:  ActionType
     description:  str
+    # audio | subtitle | video, or cover for a cover image (probe.cover_art),
+    # which is in the track list only when it is stored as a video track.
     track_type:   str | None = None
     stream_index: int | None = None
     order:        int = 0
@@ -1461,6 +1463,28 @@ def analyze_file(
         kept_subs.append(track)
         order += 1
 
+    # ── Cover art ──────────────────────────────────────────────────────────
+    # Dropped under remove_cover_art (issue #75). Planned as a dropped track
+    # is, so the plan lists it, a job runs for it alone, and a revert point
+    # stores it. It has no say in the container: an attached cover an MP4
+    # cannot hold has never held a file back (ffmpeg.find_mp4_covers), and
+    # one stored as a video track (probe.cover_tracks) is taken out of the
+    # tracks judged below, where a PNG would.
+    #
+    # Not in a file with no video track. There the picture is all a player
+    # has to show, and nothing about it stands in the way of a video.
+    if settings.get("remove_cover_art", False) and video_tracks:
+        for index, name in file_info.get("cover_art") or []:
+            actions.append(Action(
+                action_type="drop_track",
+                description=f"Drop cover art {name} (stream {index})",
+                track_type="cover",
+                stream_index=index,
+                order=order,
+            ))
+            order += 1
+            video_tracks = [t for t in video_tracks if t["stream_index"] != index]
+
     # ── Container decision ─────────────────────────────────────────────────
     # MP4 is blocked by:
     #   • any video codec outside MP4_COMPATIBLE_VIDEO
@@ -2039,8 +2063,11 @@ def analyze_file(
                       if a.action_type == "drop_track" and a.track_type == "audio")
         n_sub   = sum(1 for a in actions
                       if a.action_type == "drop_track" and a.track_type == "subtitle")
+        n_cover = sum(1 for a in actions
+                      if a.action_type == "drop_track" and a.track_type == "cover")
         if n_audio: parts.append(f"Remove {n_audio} audio track{'s' if n_audio > 1 else ''}")
         if n_sub:   parts.append(f"Remove {n_sub} subtitle track{'s' if n_sub > 1 else ''}")
+        if n_cover: parts.append("Remove cover art" if n_cover == 1 else f"Remove {n_cover} cover images")
     if has_container:
         parts.append(f"Convert {current_container.upper()} → MP4"
                      + (f", dropping tags an MP4 cannot hold ({', '.join(dropped_tags)})"
@@ -2198,6 +2225,14 @@ def _dolby_vision_name(profiles: str) -> str:
     if len(named) == 1:
         return f"Dolby Vision (Profile {named[0]})"
     return f"Dolby Vision (Profiles {', '.join(named[:-1])} and {named[-1]})"
+
+
+def dropped_covers(decision: ProcessingDecision) -> set[int]:
+    """The covers a plan drops, by stream index. The only reason a job ever
+    leaves a video track out: a drop of any other type never takes the
+    film (mkvtoolnix.kept_track_ids, ffmpeg.build_ffmpeg_command)."""
+    return {a.stream_index for a in decision.actions
+            if a.action_type == "drop_track" and a.track_type == "cover"}
 
 
 def _video_audio_mp4_compatible(

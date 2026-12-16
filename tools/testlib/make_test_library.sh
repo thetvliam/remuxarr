@@ -29,7 +29,7 @@
 #
 #  Needs: FFmpeg with libx264, libx265, libvpx-vp9, libopus, libmp3lame,
 #  libxvid, and the dovi_rpu bitstream filter (the BtbN 8.1 build the
-#  Dockerfile pins has all of them), Python 3 (stdlib only) for the two
+#  Dockerfile pins has all of them), Python 3 (stdlib only) for the
 #  helpers next to this script, and MKVToolNix's mkvmerge for the files
 #  which hold what FFmpeg cannot write: regional languages, chapter editions
 #  and tag levels.
@@ -71,7 +71,7 @@ command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
-for helper in make_pgs.py corrupt_aac.py; do
+for helper in make_pgs.py corrupt_aac.py make_chpl.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
 
@@ -730,8 +730,23 @@ f48() {  # File 42 with file 27's English AAC 5.1 added by mkvmerge, so AC3 Forg
   "$MKVMERGE" -q --no-date -o "$OUT/48 - forge after a relabel.mkv" "$OUT/42 - series episode.mkv" \
     -D -S -B -M --no-chapters --no-global-tags -a 1 --language 1:en "$OUT/27 - forge mkv.mkv"
 }
+f49() {  # MP4 whose chapters are only a Nero chpl atom, with no QuickTime chapter track: FFmpeg writes both forms, so make_chpl.py puts FFmpeg's own chpl atom into the file written without chapters. An English AAC 5.1 (so AC3 Forge lists it) beside German stereo to drop. A job, a Forge run and a revert, all written by FFmpeg, add the chapter track; check 11 accepts that one track after a revert, as the root README's Limitations say.
+  local a=(); add a video_in "49 nero chapters only"; add a tone_in 440; add a tone_in 550
+  a+=(-i "$A/chapters.txt")
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 -map_chapters 3 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 \
+    -f mp4 "$A/f49_chapters.mp4"
+  "${FF[@]}" -i "$A/f49_chapters.mp4" -map 0:v -map 0:a -map_chapters -1 -c copy -f mp4 "$A/f49_none.mp4"
+  "$PYTHON" "$SCRIPT_DIR/make_chpl.py" "$A/f49_chapters.mp4" "$A/f49_none.mp4" "$OUT/49 - nero chapters only.mp4"
+}
+f50() {  # Matroska whose cover is a video track, before the film: a JPEG mapped in as FFmpeg maps any image, with no attached_pic. With Remove Cover Art on a job drops it and a revert gives it back; with it off it stays, also in an MP4. French audio to drop, for a job either way.
+  local a=(); add a video_in "50 cover as a video track"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -disposition:a:1 0 "${MKV[@]}" "$A/f50_film.mkv"
+  "${FF[@]}" -i "$A/cover.jpg" -i "$A/f50_film.mkv" -map 0 -map 1 -c copy "${MKV[@]}" "$OUT/50 - cover as a video track.mkv"
+}
 
-for n in $(seq -w 1 48); do
+for n in $(seq -w 1 50); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

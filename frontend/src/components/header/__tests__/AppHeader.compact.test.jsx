@@ -13,8 +13,9 @@
  * depending on the theme.
  *
  * Below 1140px it now takes a compact form, which at its longest needed
- * 854px (823px without the ⚙ button, measured with a four-digit review
- * count), so it fits from the 860px layout breakpoint up in every theme:
+ * 854px (831px since the ⚙ button went and the symbols were bundled,
+ * measured with a four-digit review count), so it fits from the 860px layout
+ * breakpoint up in every theme:
  *   • the logo mark instead of the wordmark
  *   • tighter padding on the nav links
  *   • DRY RUN and PAUSE / RESUME as their glyphs alone

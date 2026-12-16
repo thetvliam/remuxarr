@@ -215,7 +215,7 @@ def test_the_decision_input_lists_the_folder(tmp_path):
     (tmp_path / "Movie.en.srt").write_text("bazarr")
     media = SimpleNamespace(path=str(tmp_path / "Movie.mkv"), container="mkv",
                             video_codec="h264", font_attachments=0, recording_signs="",
-                            dolby_vision="", mp4_lost_tags=None,
+                            dolby_vision="", mp4_lost_tags=None, cover_art=None,
                             und_audio_threshold_acknowledged=False,
                             original_language=None)
 

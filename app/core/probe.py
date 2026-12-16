@@ -111,7 +111,9 @@ def extract_tracks(probe_data: dict) -> list[dict]:
         # codec_type="video" with the "attached_pic" disposition flag. A
         # cover is not a track, so it is left out here, and with it out of
         # every track list the decision engine judges and build_ffmpeg_command
-        # maps as a track. Covers go back on their own: into a Matroska
+        # maps as a track. The engine gets covers apart (cover_art), and
+        # drops them under remove_cover_art. Kept, they go back on their
+        # own: into a Matroska
         # output attached again (ffmpeg.find_matroska_covers,
         # cover_attach_args), into an MP4 mapped after the tracks
         # (ffmpeg.find_mp4_covers). An older comment here said mapping one
@@ -216,6 +218,85 @@ def _is_font_attachment(stream: dict) -> bool:
         return True
     filename = (tags.get("filename") or "").strip().lower()
     return any(filename.endswith(suffix) for suffix in _FONT_SUFFIXES)
+
+
+# The still-image codecs FFmpeg 8.1.3 writes into a Matroska as a video
+# track, whether mapped from an image file or copied from an attachment. It
+# refuses BMP and WebP there ("No bmp codec tag found").
+_IMAGE_TRACK_CODECS = frozenset({"mjpeg", "png", "gif", "tiff"})
+
+
+def _holds_one_picture(stream: dict) -> bool:
+    """
+    Whether a video track's own figures say it is a single frame: an MP4's
+    frame count, mkvmerge's NUMBER_OF_FRAMES, or the DURATION tag FFmpeg and
+    mkvmerge both write. FFmpeg gives a lone picture a duration of nothing,
+    or of one frame at the 25 a second it reads an image file at. A track
+    with none of them says nothing, and is not taken for a picture.
+    """
+    tags = {key.upper(): value for key, value in (stream.get("tags") or {}).items()}
+    if "1" in (stream.get("nb_frames"), tags.get("NUMBER_OF_FRAMES")):
+        return True
+    try:
+        hours, minutes, seconds = tags["DURATION"].split(":")
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds) < 1
+    except (KeyError, ValueError):
+        return False
+
+
+def cover_tracks(probe_data: dict | None) -> set[int]:
+    """
+    The video tracks that are a cover image, by stream index.
+
+    Copying every stream of a file that has a cover can turn it into one:
+    FFmpeg's Matroska muxer writes an attached picture as a video track,
+    with no attached_pic to say what it was. Players then see a file with
+    two videos.
+
+    Taken for one only with all three: a still-image codec, a single
+    picture, and another video track that is in no such codec, so that the
+    film itself is never it. A second video that is MJPEG, and a slideshow,
+    have more than one picture.
+    """
+    tracks = [s for s in (probe_data or {}).get("streams") or []
+              if s.get("codec_type") == "video"
+              and not (s.get("disposition") or {}).get("attached_pic")]
+    if all(s.get("codec_name") in _IMAGE_TRACK_CODECS for s in tracks):
+        return set()
+    return {s["index"] for s in tracks
+            if s.get("codec_name") in _IMAGE_TRACK_CODECS and _holds_one_picture(s)}
+
+
+def cover_art(probe_data: dict) -> list[list]:
+    """
+    The cover images in a probe result, as [stream index, name] pairs in
+    stream order: the file name a Matroska gives its attachment, or the
+    image's codec, as an MP4 stores no name.
+
+    What both demuxers report as a video stream with the attached_pic
+    disposition, and a cover stored as a video track (cover_tracks), which
+    extract_tracks lists as well. A Matroska's WebP or BMP is not among
+    them: FFmpeg 8.1.3 reports it as a plain attachment of no known codec,
+    so nothing says it is a picture but its mimetype.
+
+    The pictures of an iTunes film's chapters are left out too. They are a
+    track of their own, one picture a chapter, which FFmpeg's demuxer gives
+    attached_pic and timed_thumbnails both (mov_read_chapters,
+    libavformat/mov.c n8.1).
+    """
+    covers = []
+    as_tracks = cover_tracks(probe_data)
+    for s in probe_data.get("streams") or []:
+        flags = s.get("disposition") or {}
+        attached = (s.get("codec_type") == "video" and flags.get("attached_pic")
+                    and not flags.get("timed_thumbnails"))
+        if attached or s.get("index") in as_tracks:
+            # FFmpeg writes an attachment's name into a track as FILENAME.
+            tags = s.get("tags") or {}
+            name = (tags.get("filename") or tags.get("FILENAME")
+                    or s.get("codec_name") or "image")
+            covers.append([s["index"], name])
+    return covers
 
 
 def count_font_attachments(probe_data: dict) -> int:
@@ -376,9 +457,24 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     for key, value in [*own.items(), *mapped.metadata.items()]:
         metadata += ["-metadata", f"{key}={value}"]
 
-    fd, written = tempfile.mkstemp(prefix="remuxarr-tags-", suffix=".mp4")
-    os.close(fd)
+    # In TEMP_DIR, where Remuxarr keeps its temp files, when it can be
+    # written to (the test _pick_temp_dir makes); otherwise in Python's own
+    # temp folder, never beside the file, as a scan should not write into
+    # the library. It used to go to Python's folder alone, created before
+    # the try: in a container started read-only with only TEMP_DIR
+    # mounted, the OSError escaped, every file with tags of its own failed
+    # its scan, and a job already queued failed as "finalisation failed"
+    # (measured, Python's folder made unusable). Unknown instead, as when
+    # FFmpeg cannot start. Named for the start-up sweep
+    # (main._cleanup_orphaned_temp_files), which removes one a kill left in
+    # TEMP_DIR; FFmpeg is told the format, so the extension is nothing to it.
+    temp_dir = (app_settings.TEMP_DIR
+                if os.access(app_settings.TEMP_DIR, os.W_OK | os.X_OK) else None)
+    written = None
     try:
+        fd, written = tempfile.mkstemp(prefix="remuxarr-tags-",
+                                       suffix=".remuxarr_tmp", dir=temp_dir)
+        os.close(fd)
         result = subprocess.run(
             [ffmpeg_bin, "-v", "error", "-y",
              "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "0.01",
@@ -394,10 +490,11 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
         logger.warning("Could not find out which tags an MP4 would keep: %s", exc)
         return None
     finally:
-        try:
-            os.unlink(written)
-        except OSError:
-            pass
+        if written is not None:
+            try:
+                os.unlink(written)
+            except OSError:
+                pass
     return lost_file_tags(probe_data, output, mapped.kept_as)
 
 
@@ -489,11 +586,14 @@ def lost_dolby_vision(source: dict | None, output: dict | None) -> list[str]:
     Streams are paired by their place among the file's video streams. A
     cover is a video stream too, but FFmpeg lists one after the tracks,
     from an MP4 or a Matroska alike, so it does not move the streams
-    before it.
+    before it. One stored as a video track (cover_tracks) can come first,
+    and a job that drops it moves the film into its place, so those are
+    left out on both sides.
     """
     def records(probe_data):
+        covers = cover_tracks(probe_data)
         return [_dovi_record(s) for s in (probe_data or {}).get("streams") or []
-                if s.get("codec_type") == "video"]
+                if s.get("codec_type") == "video" and s.get("index") not in covers]
     kept = records(output)
     return [f"the record of video stream {n} (Profile {record.get('dv_profile')})"
             for n, record in enumerate(records(source))
@@ -770,8 +870,9 @@ def extract_format_info(probe_data: dict) -> dict:
     font_attachments is here rather than in extract_tracks because it is a
     property of the file, not of a track, and because extract_tracks
     cannot carry it — see count_font_attachments. recording_signs too,
-    joined by commas, "" for none (recording_signs), and the Dolby Vision
-    profiles (dolby_vision_profiles).
+    joined by commas, "" for none (recording_signs), the Dolby Vision
+    profiles (dolby_vision_profiles), and the cover images, in the JSON
+    MediaFile.cover_art stores (cover_art).
     """
     fmt = probe_data.get("format", {})
     format_names = fmt.get("format_name", "").split(",")
@@ -781,6 +882,7 @@ def extract_format_info(probe_data: dict) -> dict:
         "font_attachments": count_font_attachments(probe_data),
         "recording_signs":  ",".join(recording_signs(probe_data)),
         "dolby_vision":     dolby_vision_profiles(probe_data),
+        "cover_art":        json.dumps(cover_art(probe_data)),
     }
 
 

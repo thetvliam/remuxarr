@@ -18,8 +18,8 @@ app waits while a write is held (test_retry_probes_first). Where a caller
 already holds one, the probe made ahead for it finds the tags as well
 (scanner.probe_ahead).
 
-Verified by mutation, 12 applied, 12 killed. Run first against the suite
-as it stood before this file, all twelve survived it. Killed now:
+Verified by mutation, 17 applied, 17 killed. Run first against the suite
+as it stood before this file, the first twelve all survived it. Killed now:
 
   • Nothing ever found (always [])            → every agreement case of a
                                                 lost tag, and every test
@@ -71,11 +71,40 @@ No equivalent mutants. The four proposed (nothing found, the wrong muxer,
 the rewritten tags not left out, not found again when a job starts) are
 among them; the rest were added for each place the answer is stored, for
 the two ways the check can fail, and for where it runs.
+
+Five more for where it writes its tiny MP4, each against the whole suite.
+Run first against the suite without the four tests below "Where it writes
+the tiny MP4", four survived; the third was already killed by the tests
+here and in test_mp4_from_matroska, test_mp4_tag_handling and
+test_creation_date whose rig points TEMP_DIR at a folder that does not
+exist:
+
+  • The file made before the try again       → test_with_no_temp_folder_
+                                                it_tells_nothing and test_a_
+                                                scan_with_no_temp_folder_
+                                                keeps_the_file_unknown
+  • TEMP_DIR never used                       → test_it_writes_in_temp_dir_
+                                                under_a_name_the_start_up_
+                                                sweep_removes
+  • TEMP_DIR tried when it cannot be
+    written to                                → test_a_temp_dir_it_cannot_
+                                                write_to_leaves_it_to_python_
+                                                s_own, and the 28 above
+  • Named .mp4, which the start-up sweep
+    does not remove                           → test_it_writes_in_temp_dir_
+                                                under_a_name_the_start_up_
+                                                sweep_removes
+  • Removing a file that was never made       → the same two as the first
 """
 import asyncio
+import fnmatch
 import json
+import logging
+import os
 import shutil
 import sqlite3
+import subprocess
+import tempfile
 
 import pytest
 
@@ -205,6 +234,96 @@ def test_a_scan_that_cannot_tell_leaves_the_file_unknown(rig, monkeypatch, tmp_p
 
     _kt._file(rig.library / "Film.mkv", "matroska", tag=("IMDB", "tt0"))
     monkeypatch.setattr(app_settings, "FFMPEG_PATH", str(tmp_path / "no-ffmpeg-here"))
+
+    _scan(rig.Session, rig.library)
+
+    assert _stored(rig.Session, "Film.mkv") is None
+
+
+# ── Where it writes the tiny MP4 ─────────────────────────────────────────────
+
+def _in_the_way(tmp_path):
+    """A file where a folder should be: it refuses root as well as anyone
+    else, as a read-only mount does, so these behave alike run as root here
+    and as an ordinary user in CI."""
+    path = tmp_path / "not-a-folder"
+    path.write_text("")
+    return path
+
+
+def test_with_no_temp_folder_it_tells_nothing(tmp_path, monkeypatch, caplog):
+    """Neither TEMP_DIR nor Python's own temp folder can take a file. The
+    file used to be made before the check's try, so the OSError escaped:
+    a scan counted every file with tags of its own as an error, and a job
+    already queued failed as "finalisation failed". Unknown instead, as
+    when FFmpeg cannot start, and said."""
+    from app.config import settings as app_settings
+    from app.core.probe import mp4_lost_tags
+
+    monkeypatch.setattr(tempfile, "tempdir", str(_in_the_way(tmp_path)))
+    monkeypatch.setattr(app_settings, "TEMP_DIR", str(_in_the_way(tmp_path)))
+
+    with caplog.at_level(logging.WARNING, logger="app.core.probe"):
+        assert mp4_lost_tags({"format": {"tags": {"IMDB": "tt0"}}}) is None
+    assert [r.getMessage().split(":")[0] for r in caplog.records] == [
+        "Could not find out which tags an MP4 would keep"]
+
+
+def test_it_writes_in_temp_dir_under_a_name_the_start_up_sweep_removes(
+        tmp_path, monkeypatch):
+    """With Python's own temp folder unusable, as in a container started
+    read-only with only TEMP_DIR mounted, the tags are still found: the
+    tiny MP4 goes to TEMP_DIR. Its name matches what the start-up sweep
+    removes from there (main._cleanup_orphaned_temp_files), should a kill
+    leave it, and nothing is left behind."""
+    from app.config import settings as app_settings
+    from app.core.probe import mp4_lost_tags
+
+    monkeypatch.setattr(tempfile, "tempdir", str(_in_the_way(tmp_path)))
+    temp_dir = tmp_path / "temp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(app_settings, "TEMP_DIR", str(temp_dir))
+    written = []
+    run = subprocess.run
+
+    def recording(cmd, *args, **kwargs):
+        if cmd[0] == app_settings.FFMPEG_PATH:
+            written.append(cmd[-1])
+        return run(cmd, *args, **kwargs)
+    monkeypatch.setattr(subprocess, "run", recording)
+
+    assert mp4_lost_tags({"format": {"tags": {"IMDB": "tt0"}}}) == ["IMDB"]
+    [path] = written
+    assert os.path.dirname(path) == str(temp_dir)
+    assert fnmatch.fnmatch(os.path.basename(path), "*.remuxarr_tmp")
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_a_temp_dir_it_cannot_write_to_leaves_it_to_python_s_own(
+        tmp_path, monkeypatch):
+    """TEMP_DIR is not tried when it cannot be written to (the test jobs
+    make, ffmpeg._pick_temp_dir); Python's own folder is, and not the
+    library: a scan does not write beside the file."""
+    from app.config import settings as app_settings
+    from app.core.probe import mp4_lost_tags
+
+    monkeypatch.setattr(app_settings, "TEMP_DIR", str(_in_the_way(tmp_path)))
+    python_temp = tmp_path / "python-temp"
+    python_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(python_temp))
+
+    assert mp4_lost_tags({"format": {"tags": {"IMDB": "tt0"}}}) == ["IMDB"]
+    assert list(python_temp.iterdir()) == []
+
+
+def test_a_scan_with_no_temp_folder_keeps_the_file_unknown(rig, monkeypatch, tmp_path):
+    """The scan's side of the first test: the file is recorded, unknown,
+    rather than failing the scan and being skipped at every scan after."""
+    from app.config import settings as app_settings
+
+    _kt._file(rig.library / "Film.mkv", "matroska", tag=("IMDB", "tt0"))
+    monkeypatch.setattr(tempfile, "tempdir", str(_in_the_way(tmp_path)))
+    monkeypatch.setattr(app_settings, "TEMP_DIR", str(_in_the_way(tmp_path)))
 
     _scan(rig.Session, rig.library)
 

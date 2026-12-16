@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Sequence
 
 from app.config import settings as app_settings
+from app.core.decision import dropped_covers
 from app.core.langcodes import canonical
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,8 @@ class MatroskaInfo:
     editions: tuple[Edition, ...]
     tags: tuple[Tag, ...]
     title: str | None = None   # the segment's own title, which ffprobe shows as title
+    # Each attachment's (id, file name): fonts, covers and anything else.
+    attachments: tuple[tuple[int, str], ...] = ()
 
 
 def available() -> bool:
@@ -223,7 +226,9 @@ def read_matroska(path: str) -> MatroskaInfo | None:
                              value=simple.findtext("String") or "",
                              language=simple.findtext("TagLanguage")))
     return MatroskaInfo(tracks=tracks, editions=editions, tags=tuple(found),
-                        title=(container.get("properties") or {}).get("title") or None)
+                        title=(container.get("properties") or {}).get("title") or None,
+                        attachments=tuple((a["id"], a.get("file_name") or "")
+                                          for a in identified.get("attachments", [])))
 
 
 # ── What an MP4 gets of a Matroska's tags and chapter names ─────────────────
@@ -771,15 +776,17 @@ def with_bcp47(track_list: list[dict], languages: dict[int, str] | None) -> list
 def kept_track_ids(decision, all_tracks: Sequence[dict]) -> list[int]:
     """
     The input tracks a job's output holds, in the order build_ffmpeg_command
-    maps them: every video track, then the audio and the subtitles it
-    neither drops nor extracts to a sidecar.
+    maps them: every video track but a cover it drops, then the audio and
+    the subtitles it neither drops nor extracts to a sidecar.
     """
+    covers = dropped_covers(decision)
     gone = {a.stream_index for a in decision.actions
             if a.action_type in ("drop_track", "extract_subtitle")}
     order = []
     for kind in ("video", "audio", "subtitle"):
         order += [t["stream_index"] for t in all_tracks
-                  if t["track_type"] == kind and (kind == "video" or t["stream_index"] not in gone)]
+                  if t["track_type"] == kind
+                  and t["stream_index"] not in (covers if kind == "video" else gone)]
     return order
 
 
@@ -868,17 +875,40 @@ def blockers(info: MatroskaInfo, probe_data: dict, kept: Sequence[int],
     return reasons
 
 
+def attachments_kept(info: MatroskaInfo, probe_data: dict, dropped: set[int]) -> list[int] | None:
+    """
+    The attachments left once the covers in dropped (ffprobe's indices) are
+    gone, by mkvmerge's ids, which count attachments alone. None when the
+    two do not list the same files in the same order, as nothing then says
+    which id is the cover: the job stays with FFmpeg rather than guess.
+
+    ffprobe shows an attachment as one, or, when it is an image it reads,
+    as a video stream with the attached_pic disposition.
+    """
+    shown = [(s.get("index"), (s.get("tags") or {}).get("filename") or "")
+             for s in probe_data.get("streams", [])
+             if s.get("codec_type") == "attachment"
+             or (s.get("disposition") or {}).get("attached_pic")]
+    if [name for _, name in shown] != [name for _, name in info.attachments]:
+        return None
+    return [ident for (ident, _), (index, _) in zip(info.attachments, shown)
+            if index not in dropped]
+
+
 # ── The command ──────────────────────────────────────────────────────────────
 
 def build_mkvmerge_command(input_path: str, output_path: str, decision,
-                           all_tracks: Sequence[dict], keep_date: bool) -> list[str]:
+                           all_tracks: Sequence[dict], keep_date: bool,
+                           attachments: Sequence[int] | None = None) -> list[str]:
     """
     The mkvmerge argv for a job's Matroska output, keeping what
-    build_ffmpeg_command keeps: every video track, the audio and subtitles
-    the job neither drops nor extracts, every attachment (fonts and cover
-    art alike, which mkvmerge copies unasked), and the file's chapters and
-    tags. Tracks come out in build_ffmpeg_command's order, so a revert
-    point's capture finds them where an FFmpeg run would have put them.
+    build_ffmpeg_command keeps: every video track (named only when the job
+    drops one, a cover), the audio and subtitles the job neither drops nor
+    extracts, the attachments (fonts and cover art alike, all of which
+    mkvmerge copies unasked; only those given, by mkvmerge's ids, when the
+    job drops a cover), and the file's chapters and tags. Tracks come out in
+    build_ffmpeg_command's order, so a revert point's capture finds them
+    where an FFmpeg run would have put them.
 
     keep_date says the source has a date of its own. mkvmerge then writes
     the time it ran, and write_date_utc puts the source's back; without one
@@ -888,17 +918,23 @@ def build_mkvmerge_command(input_path: str, output_path: str, decision,
     """
     kept = kept_track_ids(decision, all_tracks)
     kind_of = {t["stream_index"]: t["track_type"] for t in all_tracks}
-    by_type = {kind: [i for i in kept if kind_of[i] == kind] for kind in ("audio", "subtitle")}
+    by_type = {kind: [i for i in kept if kind_of[i] == kind]
+               for kind in ("video", "audio", "subtitle")}
     cmd = [app_settings.MKVMERGE_PATH, "--gui-mode", "--output", output_path]
     cmd += (["--audio-tracks", ",".join(map(str, by_type["audio"]))] if by_type["audio"]
             else ["--no-audio"])
     cmd += (["--subtitle-tracks", ",".join(map(str, by_type["subtitle"]))] if by_type["subtitle"]
             else ["--no-subtitles"])
+    if len(by_type["video"]) < list(kind_of.values()).count("video"):
+        cmd += ["--video-tracks", ",".join(map(str, by_type["video"]))]
     for index, language in sorted(retagged_languages(decision).items()):
         if index in kept:
             cmd += ["--language", f"{index}:{language}"]
     if kept:
         cmd += ["--track-order", ",".join(f"0:{i}" for i in kept)]
+    if attachments is not None:
+        cmd += (["--attachments", ",".join(map(str, attachments))] if attachments
+                else ["--no-attachments"])
     if not keep_date:
         cmd.append("--no-date")
     cmd.append(input_path)
