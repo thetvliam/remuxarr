@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3562 tests across 160 test files, plus 950 frontend tests under
+3588 tests across 161 test files, plus 950 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -273,6 +273,10 @@ count as covers, a cover alone being enough for a job, real jobs dropping one on
 every path that writes it (a kept Matroska through FFmpeg and through mkvmerge,
 a conversion, an MP4) with the fonts kept, the revert that gives it back, and a
 re-check probing a file scanned before covers were recorded.
+`test_cover_tracks.py` covers the same setting for a cover another tool turned
+into a video track: what tells one from a real video, and the places that took
+every video track to be kept (both commands, the container decision, the Dolby
+Vision check, a revert).
 `test_dolby_vision.py` covers a Dolby Vision stream through a job, a revert and
 an AC3 Forge add and undo (issue #62). A job or a Forge run writing one to an
 MP4 asks FFmpeg for its configuration record, which the MP4 muxer otherwise

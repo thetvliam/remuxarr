@@ -220,6 +220,53 @@ def _is_font_attachment(stream: dict) -> bool:
     return any(filename.endswith(suffix) for suffix in _FONT_SUFFIXES)
 
 
+# The still-image codecs FFmpeg 8.1.3 writes into a Matroska as a video
+# track, whether mapped from an image file or copied from an attachment. It
+# refuses BMP and WebP there ("No bmp codec tag found").
+_IMAGE_TRACK_CODECS = frozenset({"mjpeg", "png", "gif", "tiff"})
+
+
+def _holds_one_picture(stream: dict) -> bool:
+    """
+    Whether a video track's own figures say it is a single frame: an MP4's
+    frame count, mkvmerge's NUMBER_OF_FRAMES, or the DURATION tag FFmpeg and
+    mkvmerge both write. FFmpeg gives a lone picture a duration of nothing,
+    or of one frame at the 25 a second it reads an image file at. A track
+    with none of them says nothing, and is not taken for a picture.
+    """
+    tags = {key.upper(): value for key, value in (stream.get("tags") or {}).items()}
+    if "1" in (stream.get("nb_frames"), tags.get("NUMBER_OF_FRAMES")):
+        return True
+    try:
+        hours, minutes, seconds = tags["DURATION"].split(":")
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds) < 1
+    except (KeyError, ValueError):
+        return False
+
+
+def cover_tracks(probe_data: dict | None) -> set[int]:
+    """
+    The video tracks that are a cover image, by stream index.
+
+    Copying every stream of a file that has a cover can turn it into one:
+    FFmpeg's Matroska muxer writes an attached picture as a video track,
+    with no attached_pic to say what it was. Players then see a file with
+    two videos.
+
+    Taken for one only with all three: a still-image codec, a single
+    picture, and another video track that is in no such codec, so that the
+    film itself is never it. A second video that is MJPEG, and a slideshow,
+    have more than one picture.
+    """
+    tracks = [s for s in (probe_data or {}).get("streams") or []
+              if s.get("codec_type") == "video"
+              and not (s.get("disposition") or {}).get("attached_pic")]
+    if all(s.get("codec_name") in _IMAGE_TRACK_CODECS for s in tracks):
+        return set()
+    return {s["index"] for s in tracks
+            if s.get("codec_name") in _IMAGE_TRACK_CODECS and _holds_one_picture(s)}
+
+
 def cover_art(probe_data: dict) -> list[list]:
     """
     The cover images in a probe result, as [stream index, name] pairs in
@@ -227,10 +274,10 @@ def cover_art(probe_data: dict) -> list[list]:
     image's codec, as an MP4 stores no name.
 
     What both demuxers report as a video stream with the attached_pic
-    disposition. A Matroska's WebP or BMP is not among them: FFmpeg 8.1.3
-    reports it as a plain attachment of no known codec, so nothing says it
-    is a picture but its mimetype. Nor is a cover another tool wrote as a
-    real video track, which carries no such flag.
+    disposition, and a cover stored as a video track (cover_tracks), which
+    extract_tracks lists as well. A Matroska's WebP or BMP is not among
+    them: FFmpeg 8.1.3 reports it as a plain attachment of no known codec,
+    so nothing says it is a picture but its mimetype.
 
     The pictures of an iTunes film's chapters are left out too. They are a
     track of their own, one picture a chapter, which FFmpeg's demuxer gives
@@ -238,11 +285,16 @@ def cover_art(probe_data: dict) -> list[list]:
     libavformat/mov.c n8.1).
     """
     covers = []
+    as_tracks = cover_tracks(probe_data)
     for s in probe_data.get("streams") or []:
         flags = s.get("disposition") or {}
-        if (s.get("codec_type") == "video" and flags.get("attached_pic")
-                and not flags.get("timed_thumbnails")):
-            name = (s.get("tags") or {}).get("filename") or s.get("codec_name") or "image"
+        attached = (s.get("codec_type") == "video" and flags.get("attached_pic")
+                    and not flags.get("timed_thumbnails"))
+        if attached or s.get("index") in as_tracks:
+            # FFmpeg writes an attachment's name into a track as FILENAME.
+            tags = s.get("tags") or {}
+            name = (tags.get("filename") or tags.get("FILENAME")
+                    or s.get("codec_name") or "image")
             covers.append([s["index"], name])
     return covers
 
@@ -534,11 +586,14 @@ def lost_dolby_vision(source: dict | None, output: dict | None) -> list[str]:
     Streams are paired by their place among the file's video streams. A
     cover is a video stream too, but FFmpeg lists one after the tracks,
     from an MP4 or a Matroska alike, so it does not move the streams
-    before it.
+    before it. One stored as a video track (cover_tracks) can come first,
+    and a job that drops it moves the film into its place, so those are
+    left out on both sides.
     """
     def records(probe_data):
+        covers = cover_tracks(probe_data)
         return [_dovi_record(s) for s in (probe_data or {}).get("streams") or []
-                if s.get("codec_type") == "video"]
+                if s.get("codec_type") == "video" and s.get("index") not in covers]
     kept = records(output)
     return [f"the record of video stream {n} (Profile {record.get('dv_profile')})"
             for n, record in enumerate(records(source))

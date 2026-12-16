@@ -739,8 +739,14 @@ f49() {  # MP4 whose chapters are only a Nero chpl atom, with no QuickTime chapt
   "${FF[@]}" -i "$A/f49_chapters.mp4" -map 0:v -map 0:a -map_chapters -1 -c copy -f mp4 "$A/f49_none.mp4"
   "$PYTHON" "$SCRIPT_DIR/make_chpl.py" "$A/f49_chapters.mp4" "$A/f49_none.mp4" "$OUT/49 - nero chapters only.mp4"
 }
+f50() {  # Matroska whose cover is a video track, before the film: a JPEG mapped in as FFmpeg maps any image, with no attached_pic. With Remove Cover Art on a job drops it and a revert gives it back; with it off it stays, also in an MP4. French audio to drop, for a job either way.
+  local a=(); add a video_in "50 cover as a video track"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -disposition:a:1 0 "${MKV[@]}" "$A/f50_film.mkv"
+  "${FF[@]}" -i "$A/cover.jpg" -i "$A/f50_film.mkv" -map 0 -map 1 -c copy "${MKV[@]}" "$OUT/50 - cover as a video track.mkv"
+}
 
-for n in $(seq -w 1 49); do
+for n in $(seq -w 1 50); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

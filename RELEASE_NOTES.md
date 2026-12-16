@@ -63,7 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - The symbols on buttons and labels (pause, play, scan, warnings and the rest) now come with Remuxarr instead of from each device's own fonts, so they should look the same on every device. Most look a little bolder than before.
-- Cover images embedded in video files are now removed, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to). The new Remove Cover Art setting is on by default, for existing installs too: newly scanned files lose their covers from now on, and files scanned before do at the next Force Full Rescan or re-check, which can mean a job for a file that needs nothing else. A removed cover can only be put back by a revert, with Keep Removed Tracks on. If you use embedded covers, turn the setting off first.
+- Cover images embedded in video files are now removed, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to). The new Remove Cover Art setting is on by default, for existing installs too: newly scanned files lose their covers from now on, and files scanned before do at the next Force Full Rescan or re-check, which can mean a job for a file that needs nothing else. That includes a cover another tool turned into a second video track. A removed cover can only be put back by a revert, with Keep Removed Tracks on. If you use embedded covers, turn the setting off first.
 
 ## Fixed
 

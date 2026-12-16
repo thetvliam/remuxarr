@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from app.config import settings as app_settings
 from app.core import mkvtoolnix
-from app.core.decision import ProcessingDecision
+from app.core.decision import ProcessingDecision, dropped_covers
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, DolbyVision, ProbeError,
                             dolby_vision, probe_file)
 from app.core.probe import creation_time as source_creation_time
@@ -309,7 +309,8 @@ def build_ffmpeg_command(
 
     Strategy
     --------
-    • All video streams  → always mapped, always copy
+    • Video streams      → always mapped, always copy, but for a cover the
+      plan drops (decision.dropped_covers)
     • Kept audio streams → copy
     • Kept sub streams   → copy (subtitles being extracted to external SRT,
       or dropped entirely, are excluded from the map list)
@@ -356,7 +357,9 @@ def build_ffmpeg_command(
         "-progress", "pipe:1",  # structured progress → stdout
     ]
 
-    video_tracks = [t for t in all_tracks if t["track_type"] == "video"]
+    covers_gone = dropped_covers(decision)
+    video_tracks = [t for t in all_tracks
+                    if t["track_type"] == "video" and t["stream_index"] not in covers_gone]
     audio_tracks = [t for t in all_tracks if t["track_type"] == "audio"]
     sub_tracks   = [t for t in all_tracks if t["track_type"] == "subtitle"]
 
@@ -1963,8 +1966,9 @@ async def plan_mkvmerge(input_path: str, decision: ProcessingDecision,
                     "%s", job_id, "; ".join(reasons), exc)
         return None
     stopped = mkvtoolnix.blockers(info, probe, kept, retagged, input_path)
-    dropped = {a.stream_index for a in decision.actions
-               if a.action_type == "drop_track" and a.track_type == "cover"}
+    # Only those that are attachments: one stored as a video track is left
+    # out with the tracks (kept_track_ids).
+    dropped = dropped_covers(decision) - {t["stream_index"] for t in all_tracks}
     attachments = mkvtoolnix.attachments_kept(info, probe, dropped) if dropped else None
     if dropped and attachments is None:
         stopped.append("mkvmerge lists its attachments differently from ffprobe")
@@ -2455,7 +2459,7 @@ async def _prepare_extra_streams(
 
     # The covers the plan drops (remove_cover_art): neither mapped into an
     # MP4 nor copied out to be attached again.
-    dropped = {a.stream_index for a in decision.actions if a.action_type == "drop_track"}
+    dropped = dropped_covers(decision)
     made = source_creation_time(probe)
     # A Matroska's tag levels and chapter names, which FFmpeg reads without
     # (mkvtoolnix.mp4_tags, chapter_titles). Without MKVToolNix the job

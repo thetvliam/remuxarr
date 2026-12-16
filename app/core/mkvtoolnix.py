@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Sequence
 
 from app.config import settings as app_settings
+from app.core.decision import dropped_covers
 from app.core.langcodes import canonical
 
 logger = logging.getLogger(__name__)
@@ -775,15 +776,17 @@ def with_bcp47(track_list: list[dict], languages: dict[int, str] | None) -> list
 def kept_track_ids(decision, all_tracks: Sequence[dict]) -> list[int]:
     """
     The input tracks a job's output holds, in the order build_ffmpeg_command
-    maps them: every video track, then the audio and the subtitles it
-    neither drops nor extracts to a sidecar.
+    maps them: every video track but a cover it drops, then the audio and
+    the subtitles it neither drops nor extracts to a sidecar.
     """
+    covers = dropped_covers(decision)
     gone = {a.stream_index for a in decision.actions
             if a.action_type in ("drop_track", "extract_subtitle")}
     order = []
     for kind in ("video", "audio", "subtitle"):
         order += [t["stream_index"] for t in all_tracks
-                  if t["track_type"] == kind and (kind == "video" or t["stream_index"] not in gone)]
+                  if t["track_type"] == kind
+                  and t["stream_index"] not in (covers if kind == "video" else gone)]
     return order
 
 
@@ -899,12 +902,13 @@ def build_mkvmerge_command(input_path: str, output_path: str, decision,
                            attachments: Sequence[int] | None = None) -> list[str]:
     """
     The mkvmerge argv for a job's Matroska output, keeping what
-    build_ffmpeg_command keeps: every video track, the audio and subtitles
-    the job neither drops nor extracts, the attachments (fonts and cover
-    art alike, all of which mkvmerge copies unasked; only those given, by
-    mkvmerge's ids, when the job drops a cover), and the file's chapters and
-    tags. Tracks come out in build_ffmpeg_command's order, so a revert
-    point's capture finds them where an FFmpeg run would have put them.
+    build_ffmpeg_command keeps: every video track (named only when the job
+    drops one, a cover), the audio and subtitles the job neither drops nor
+    extracts, the attachments (fonts and cover art alike, all of which
+    mkvmerge copies unasked; only those given, by mkvmerge's ids, when the
+    job drops a cover), and the file's chapters and tags. Tracks come out in
+    build_ffmpeg_command's order, so a revert point's capture finds them
+    where an FFmpeg run would have put them.
 
     keep_date says the source has a date of its own. mkvmerge then writes
     the time it ran, and write_date_utc puts the source's back; without one
@@ -914,12 +918,15 @@ def build_mkvmerge_command(input_path: str, output_path: str, decision,
     """
     kept = kept_track_ids(decision, all_tracks)
     kind_of = {t["stream_index"]: t["track_type"] for t in all_tracks}
-    by_type = {kind: [i for i in kept if kind_of[i] == kind] for kind in ("audio", "subtitle")}
+    by_type = {kind: [i for i in kept if kind_of[i] == kind]
+               for kind in ("video", "audio", "subtitle")}
     cmd = [app_settings.MKVMERGE_PATH, "--gui-mode", "--output", output_path]
     cmd += (["--audio-tracks", ",".join(map(str, by_type["audio"]))] if by_type["audio"]
             else ["--no-audio"])
     cmd += (["--subtitle-tracks", ",".join(map(str, by_type["subtitle"]))] if by_type["subtitle"]
             else ["--no-subtitles"])
+    if len(by_type["video"]) < list(kind_of.values()).count("video"):
+        cmd += ["--video-tracks", ",".join(map(str, by_type["video"]))]
     for index, language in sorted(retagged_languages(decision).items()):
         if index in kept:
             cmd += ["--language", f"{index}:{language}"]
