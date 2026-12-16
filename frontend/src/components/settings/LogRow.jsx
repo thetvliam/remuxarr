@@ -1,0 +1,134 @@
+import { memo } from "react";
+import { useTheme, alpha, ALPHA } from "../../theme";
+import { fmtClock, fmtDay } from "../../utils";
+import { foldLabel, lineKey, pathPieces, sourceName, splitMessage } from "./logLines";
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * LOG ROW
+ * One line of the log, under a heading for its day when it is the first of
+ * one. The heading is inside the row, so that the list has one element for
+ * each record: LogViewer finds a line by its position when it puts the line
+ * being read back.
+ *
+ * On a desktop the time, level and source are columns, and a long message
+ * wraps within its own. `stacked` puts them on a line of their own above the
+ * message instead. Side by side on a phone, they left the message a column
+ * of 32 to 131px, measured at 390px wide, and a quarter of the lines in a
+ * real log came out taller than the whole viewer.
+ *
+ * Memoised, and the list hands it the same record for as long as a line is
+ * kept, so a poll draws the new lines only.
+ ═══════════════════════════════════════════════════════════════════════════ */
+
+// CRITICAL ranks above ERROR. It was equal, so the two were
+// indistinguishable to the filter: selecting ERROR included CRITICAL with
+// no way to isolate it, and adding a CRITICAL option to LEVELS would have
+// shown ERROR lines too.
+export const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
+
+export const LogRow = memo(function LogRow({ record, striped, newDay, stacked, open, onToggle }) {
+  const { palette, type, space, radius, surface, levelColor } = useTheme();
+  const { level, module, ts } = record;
+  const message = splitMessage(record.message);
+
+  // Read off LEVEL_ORDER rather than naming levels: written as
+  // `ERROR || WARNING` this left CRITICAL at normal weight, so the most
+  // severe line rendered less prominently than an ERROR directly above it,
+  // in the same red. An unknown level has no rank and stays quiet.
+  const notable = LEVEL_ORDER[level] >= LEVEL_ORDER.WARNING;
+  const failed = LEVEL_ORDER[level] >= LEVEL_ORDER.ERROR;
+
+  const withFolders = (text) => pathPieces(text).map((piece, i) => (
+    <span key={i} style={piece.folder ? { color: surface.logMeta } : undefined}>{piece.text}</span>
+  ));
+
+  const meta = (
+    <>
+    <span>{fmtClock(ts)}</span>
+    <span style={{
+      color: notable ? levelColor[level] : undefined,
+      fontWeight: notable ? type.weight.bold : type.weight.normal,
+    }}>
+    {level}
+    </span>
+    <span
+    title={module}
+    style={{ marginLeft: stacked ? "auto" : 0, overflow: "hidden", textOverflow: "ellipsis" }}
+    >
+    {sourceName(module)}
+    </span>
+    </>
+  );
+
+  const body = (
+    <div style={{ color: surface.logText, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+    {withFolders(message.first)}
+    {message.more > 0 && (
+      <>
+      <div>
+      <button
+      type="button"
+      onClick={() => onToggle(lineKey(record))}
+      aria-expanded={open}
+      style={{
+        // A finger needs more to aim at than a pointer.
+        minHeight: stacked ? 32 : undefined,
+        margin: `${space.hair}px 0`,
+        padding: `0 ${space.sm}px`,
+        background: "transparent",
+        border: `1px solid ${alpha(surface.logMeta, ALPHA.half)}`,
+        borderRadius: radius.sm,
+        color: surface.logMeta,
+        fontFamily: type.family,
+        fontSize: type.size.xs,
+        letterSpacing: type.tracking.normal,
+        cursor: "pointer",
+      }}
+      >
+      {foldLabel(message, open)}
+      </button>
+      </div>
+      {open && <div>{withFolders(message.rest)}</div>}
+      </>
+    )}
+    </div>
+  );
+
+  return (
+    <div>
+    {newDay && (
+      <div style={{
+        display: "flex",
+        alignItems: "center",
+        gap: space.md,
+        padding: `${space.sm}px ${space.xl}px`,
+        color: surface.logMeta,
+        fontSize: type.size.xs,
+        fontWeight: type.weight.semibold,
+        letterSpacing: type.tracking.wide,
+      }}>
+      <span>{fmtDay(ts).toUpperCase()}</span>
+      <span style={{ flex: 1, height: 1, background: palette.border }} />
+      </div>
+    )}
+    <div style={{
+      padding: stacked ? `${space.xs}px ${space.xl}px` : `0 ${space.xl}px`,
+      color: surface.logMeta,
+      background: failed ? alpha(levelColor[level], ALPHA.low)
+      : striped ? surface.zebraBg : "transparent",
+      ...(stacked ? {} : {
+        display: "grid",
+        // ch is a character's width in the log's own font, so the columns
+        // fit their text in every theme. Longer sources are cut short.
+        gridTemplateColumns: "8ch 8ch 10ch minmax(0, 1fr)",
+        columnGap: space.md,
+      }),
+    }}>
+    {stacked
+      ? <div style={{ display: "flex", gap: space.md, fontSize: type.size.sm }}>{meta}</div>
+      : meta}
+    {body}
+    </div>
+    </div>
+  );
+});

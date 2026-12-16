@@ -66,6 +66,15 @@ export const fmtClock = (iso) => {
   });
 };
 
+// "Wed 16 Dec", in the reader's timezone, for the log viewer's day headings.
+export const fmtDay = (iso) => {
+  const d = toUtcDate(iso);
+  if (!d) return "—";
+  return d.toLocaleDateString("en-GB", {
+    weekday: "short", day: "numeric", month: "short",
+  });
+};
+
 export const fmtRel = (iso) => {
   const d = toUtcDate(iso);
   if (!d) return "—";

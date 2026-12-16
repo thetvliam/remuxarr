@@ -1,8 +1,10 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
-import { fmtClock } from "../../utils";
+import { useBreakpoint } from "../../hooks/useBreakpoint";
 import { SegmentedControl } from "../atoms/SegmentedControl";
+import { LogRow, LEVEL_ORDER } from "./LogRow";
 import { SectionHeader } from "./SectionHeader";
+import { keepKnown, lineKey, sameDay } from "./logLines";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * LOG VIEWER
@@ -25,11 +27,6 @@ import { SectionHeader } from "./SectionHeader";
  * the reader: measured in Chromium, by about 20 lines for a poll of 20.
  ═══════════════════════════════════════════════════════════════════════════ */
 
-// CRITICAL ranks above ERROR. It was equal, so the two were
-// indistinguishable to the filter: selecting ERROR included CRITICAL with
-// no way to isolate it, and adding a CRITICAL option to LEVELS would have
-// shown ERROR lines too.
-const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
 const LEVELS = ["ALL", "INFO", "WARNING", "ERROR"];
 
 // How many records to ask for: all the backend keeps (MAX_RECORDS in
@@ -37,33 +34,30 @@ const LEVELS = ["ALL", "INFO", "WARNING", "ERROR"];
 // it still had.
 const LIMIT = 500;
 
-// What makes a line the same line from one poll to the next. The number
-// alone does not: the backend counts from 1 again after a restart.
-const lineKey = (r) => `${r.id} ${r.ts}`;
-
 /* The line at the top of the visible part of the log, and how far below the
  * box's top edge it starts (less than zero when it is cut off there). `shown`
- * is the records the rows on screen were drawn from, in order: one child of
- * `el` each. Null when there are none, since the one child is then the "no
+ * is the rows on screen, in order: one child of `el` each. Null when there are none, since the one child is then the "no
  * records" message. */
 const topLine = (el, shown) => {
   const edge = el.getBoundingClientRect().top;
   const rows = [...el.children].map(row => row.getBoundingClientRect());
   const i = rows.findIndex(row => row.bottom > edge);
   if (i < 0 || !shown[i]) return null;
-  return { line: shown[i], at: rows[i].top - edge };
+  return { line: shown[i].record, at: rows[i].top - edge };
 };
 
 export const LogViewer = ({ api, toast, first = false }) => {
   const { palette, type, space, radius, surface, levelColor } = useTheme();
+  const { isMobile } = useBreakpoint();
   const [allRecords,  setAllRecords]  = useState([]);
   const [levelFilter, setLevelFilter] = useState("INFO");
   const [autoScroll,  setAutoScroll]  = useState(true);
   const [clearing,    setClearing]    = useState(false);
+  const [opened,      setOpened]      = useState(() => new Set());  // lineKeys unfolded
 
   const scrollRef    = useRef(null);
   const atBottomRef  = useRef(true);  // tracks whether user is at the bottom
-  const shownRef     = useRef([]);    // the records the rows on screen show
+  const shownRef     = useRef([]);    // the rows on screen
   const placeRef     = useRef(null);  // the reader's place: topLine(), and the
                                       // scroll position it was taken at
 
@@ -107,7 +101,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
         const d = await r.json();
         if (seq !== latest) return;
         notePlace();
-        setAllRecords(d.records || []);
+        setAllRecords(had => keepKnown(had, d.records || []));
       } catch {
         // Keep what is on screen; the next tick tries again.
       }
@@ -124,6 +118,19 @@ export const LogViewer = ({ api, toast, first = false }) => {
       (LEVEL_ORDER[r.level] ?? 0) >= (LEVEL_ORDER[levelFilter] ?? 0)
     ), [allRecords, levelFilter]);
 
+  /* Stripes alternate from the first line's own, not from the top of the
+   * list: counted from there, every line changed its stripe under the reader
+   * whenever an odd number dropped off, and had to be drawn again. */
+  const rows = useMemo(() => {
+    const first = records.length > 0 && lineKey(records[0]);
+    const start = shownRef.current.find(row => lineKey(row.record) === first)?.striped ?? false;
+    return records.map((record, i) => ({
+      record,
+      striped: start !== (i % 2 === 1),
+      newDay: i === 0 || !sameDay(records[i - 1].ts, record.ts),
+    }));
+  }, [records]);
+
   // ── Auto-scroll, or holding the reader's place ───────────────────────────
   /* Pinned to the newest line when following, and otherwise scrolled by as
    * much as the line being read has moved on screen, which puts it back. When
@@ -139,7 +146,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const place = placeRef.current;
-    shownRef.current = records;
+    shownRef.current = rows;
     placeRef.current = null;
     if (autoScroll && atBottomRef.current) {
       el.scrollTop = el.scrollHeight;
@@ -147,26 +154,38 @@ export const LogViewer = ({ api, toast, first = false }) => {
     }
     if (!place) return;
     let { line, at } = place;
-    let i = records.findIndex(r => lineKey(r) === lineKey(line));
+    let i = rows.findIndex(row => lineKey(row.record) === lineKey(line));
     if (i < 0) {
-      i = records.findIndex(r => r.ts > line.ts);
+      i = rows.findIndex(row => row.record.ts > line.ts);
       at = 0;
     }
     if (i < 0) return;
     const moved = el.children[i].getBoundingClientRect().top
       - el.getBoundingClientRect().top - at;
     if (Math.abs(moved) >= 1) el.scrollTop += moved;
-    placeRef.current = { line: records[i], at, scrollTop: el.scrollTop };
-  }, [records, autoScroll]);
+    placeRef.current = { line: rows[i].record, at, scrollTop: el.scrollTop };
+  }, [rows, autoScroll]);
 
-  const handleScroll = () => {
+  const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     // Consider "at bottom" if within 40px of the scrollable end
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     if (atBottomRef.current) setAutoScroll(true);
     else setAutoScroll(false);
-  };
+  }, []);
+
+  // ── Unfolding a message ──────────────────────────────────────────────────
+  const toggle = useCallback((key) => setOpened(keys => {
+    const next = new Set(keys);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
+
+  /* Unfolding moves the end of the log away without a scroll, so nothing else
+   * notices: still following, the next poll took the message just opened off
+   * the screen. */
+  useLayoutEffect(handleScroll, [opened, handleScroll]);
 
     // ── Clear ────────────────────────────────────────────────────────────────
     const clearLogs = async () => {
@@ -301,45 +320,18 @@ export const LogViewer = ({ api, toast, first = false }) => {
         }
         </div>
       ) : (
-        records.map((r, i) => {
-          const lvlColor = levelColor[r.level] || palette.muted;
+        rows.map(({ record, striped, newDay }) => {
+          const key = lineKey(record);
           return (
-            <div
-            key={lineKey(r)}
-            style={{
-              display: "flex",
-              gap: 0,
-              padding: `0 ${space.xl}px`,
-              background: i % 2 === 0 ? "transparent" : surface.zebraBg,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-all",
-            }}
-            >
-            <span style={{ color: surface.logMeta, flexShrink: 0, marginRight: space.sm }}>
-            {fmtClock(r.ts)}
-            </span>
-            <span style={{
-              color: lvlColor,
-              flexShrink: 0,
-              marginRight: space.sm,
-              minWidth: 60,
-              // Read off LEVEL_ORDER rather than naming levels: written as
-              // `ERROR || WARNING` this left CRITICAL at normal weight, so
-              // the most severe line rendered less prominently than an ERROR
-              // directly above it, in the same red. An unknown level has no
-              // rank and stays normal, as before.
-              fontWeight: LEVEL_ORDER[r.level] >= LEVEL_ORDER.WARNING
-              ? type.weight.bold : type.weight.normal,
-            }}>
-            {r.level}
-            </span>
-            <span style={{ color: surface.logMeta, flexShrink: 0, marginRight: space.sm }}>
-            {r.module}
-            </span>
-            <span style={{ color: surface.logText }}>
-            {r.message}
-            </span>
-            </div>
+            <LogRow
+            key={key}
+            record={record}
+            striped={striped}
+            newDay={newDay}
+            stacked={isMobile}
+            open={opened.has(key)}
+            onToggle={toggle}
+            />
           );
         })
       )}

@@ -17,7 +17,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
-  basename, fmtClock, fmtCount, fmtDur, fmtRel, fmtSize, fmtTime, formatBytesSaved,
+  basename, fmtClock, fmtCount, fmtDay, fmtDur, fmtRel, fmtSize, fmtTime, formatBytesSaved,
   toUtcDate,
 } from "../utils";
 
@@ -128,6 +128,19 @@ describe("fmtTime and fmtClock", () => {
   it("shows nothing rather than an invalid date when there is no timestamp", () => {
     expect(fmtTime(null)).toBe("—");
     expect(fmtClock("")).toBe("—");
+  });
+});
+
+// Verified by mutation: the day named in UTC.
+describe("fmtDay", () => {
+  it("names the day it is where the reader is, not the day it is in UTC", () => {
+    // Ten past three in the morning in UTC is the evening before in New York.
+    expect(fmtDay("2026-12-16T03:10:00.000100+00:00")).toBe("Tue 15 Dec");
+    expect(fmtDay("2026-12-16T18:10:00.000100+00:00")).toBe("Wed 16 Dec");
+  });
+
+  it("shows nothing rather than an invalid date when there is no timestamp", () => {
+    expect(fmtDay(null)).toBe("—");
   });
 });
 

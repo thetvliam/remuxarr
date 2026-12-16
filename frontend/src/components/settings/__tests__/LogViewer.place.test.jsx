@@ -37,6 +37,11 @@
  * left after the one being read, survived: the list then ends above that
  * line and the browser is already at its end (checked in Chromium). The
  * branch was removed.
+ *
+ * Run again when the rows moved into LogRow and logLines, four of them aimed
+ * at the same code's new place: 13 applied, 13 killed. With them, one more:
+ *
+ *   • opening a message at the bottom does not stop the following
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,7 +55,12 @@ const BOX_TOP = 100;
 const BOX_HEIGHT = 380;
 
 const isBox = (el) => el?.style?.height === `${BOX_HEIGHT}px` && el.style.overflowY === "auto";
-const heightOf = (row) => (row.textContent.includes("tall") ? 47.3 : 20.4);
+// A row under a day's heading ("WED 16 DEC") is taller by it, and one whose
+// folded lines are shown by those.
+const heightOf = (row) =>
+  (row.textContent.includes("tall") ? 47.3 : 20.4)
+  + (/^[A-Z]{3} \d/.test(row.textContent) ? 26.2 : 0)
+  + (row.querySelector('[aria-expanded="true"]') ? 244.8 : 0);
 const contentHeight = (box) => [...box.children].reduce((sum, row) => sum + heightOf(row), 0);
 const furthest = (box) => Math.max(0, Math.round(contentHeight(box) - BOX_HEIGHT));
 
@@ -131,8 +141,11 @@ const poll = async (next) => {
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
 };
 
-const rowOf = (n, run = 1) =>
-  screen.getByText(new RegExp(`^run ${run} line ${n}( tall)?\\.$`)).parentElement;
+const rowOf = (n, run = 1) => {
+  let row = screen.getByText(new RegExp(`^run ${run} line ${n}( tall)?\\.$`));
+  while (!isBox(row.parentElement)) row = row.parentElement;
+  return row;
+};
 const box = () => [...document.querySelectorAll("div")].find(isBox);
 /** How far below the top of the box a line sits. */
 const placeOf = (n, run) => rowOf(n, run).getBoundingClientRect().top - BOX_TOP;
@@ -249,6 +262,35 @@ describe("LogViewer — at the bottom", () => {
     expect(box().scrollTop).toBe(furthest(box()));
 
     fireEvent.click(screen.getByRole("button", { name: "INFO" }));
+
+    expect(box().scrollTop).toBe(furthest(box()));
+  });
+});
+
+describe("LogViewer — opening a message while at the bottom", () => {
+  const log = () => {
+    const all = lines(1, 100);
+    all[97].message += "\nTraceback (most recent call last):\n  File";
+    return all;
+  };
+
+  it("stops following, so the next lines do not push it off the screen", async () => {
+    await renderViewer(log());
+    fireEvent.click(screen.getByRole("button", { name: "TRACEBACK, 2 LINES" }));
+    const before = placeOf(98);
+
+    await poll([...log().slice(20), ...lines(101, 120)]);
+
+    expect(screen.getByRole("button", { name: "HIDE TRACEBACK" })).toBeInTheDocument();
+    expectPlace(98, before);
+  });
+
+  it("follows again once it is closed", async () => {
+    await renderViewer(log());
+    fireEvent.click(screen.getByRole("button", { name: "TRACEBACK, 2 LINES" }));
+    fireEvent.click(screen.getByRole("button", { name: "HIDE TRACEBACK" }));
+
+    await poll([...log().slice(20), ...lines(101, 120)]);
 
     expect(box().scrollTop).toBe(furthest(box()));
   });

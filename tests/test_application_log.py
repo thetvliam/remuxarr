@@ -39,7 +39,12 @@ from app.api.routes import logs
 from app.core.decision import analyze_file
 from app.core.ffmpeg import build_ffmpeg_command, determine_output_path
 from app.core.log_handler import MAX_RECORDS, MemoryLogHandler
+from app.core.probe import MEDIA_EXTENSIONS
 from tests.conftest import make_file_info, make_track
+
+
+SETTINGS_UI = (Path(__file__).parent.parent / "frontend" / "src" / "components"
+               / "settings")
 
 
 def _levels(caplog, start):
@@ -106,8 +111,7 @@ def test_the_viewer_asks_for_every_line_kept_and_gets_them(monkeypatch):
     """The viewer's number is its own constant, as the two share no code. One
     above the buffer's size is refused, which would leave the log empty, and
     one below it hides lines that are still there."""
-    source = (Path(__file__).parent.parent / "frontend" / "src" / "components"
-              / "settings" / "LogViewer.jsx").read_text(encoding="utf-8")
+    source = (SETTINGS_UI / "LogViewer.jsx").read_text(encoding="utf-8")
     limit = int(re.search(r"^const LIMIT = (\d+);$", source, re.M).group(1))
     assert limit == MAX_RECORDS
 
@@ -122,3 +126,13 @@ def test_the_viewer_asks_for_every_line_kept_and_gets_them(monkeypatch):
     assert reply.status_code == 200
     assert _numbered(reply.json()["records"]) == [
         (n, f"line {n}") for n in range(21, MAX_RECORDS + 21)]
+
+
+def test_the_viewer_knows_every_container_remuxarr_scans():
+    """The viewer dims a file's folder so that its name stands out, and finds
+    where the name ends by its extension. A container added here and not
+    there would leave its files' paths all one colour."""
+    source = (SETTINGS_UI / "logLines.js").read_text(encoding="utf-8")
+    listed = re.search(r"^const MEDIA = \[(.*)\];$", source, re.M).group(1)
+
+    assert {f".{ext}" for ext in re.findall(r'"(\w+)"', listed)} == MEDIA_EXTENSIONS
