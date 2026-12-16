@@ -495,7 +495,10 @@ def build_ffmpeg_command(
     out_fmt = output_muxer(decision.target_container)
     if out_fmt is None:
         raise KeyError(decision.target_container)
-    logger.info(
+    # Debug, not info, for the reason given beside analyze_file's own line in
+    # decision.py. The "FFmpeg command" line the job logs names the same
+    # format, after its -f.
+    logger.debug(
         "build_ffmpeg_command: decision.target_container=%r -> out_fmt=%r "
         "(output_path=%s)",
         decision.target_container, out_fmt, output_path,

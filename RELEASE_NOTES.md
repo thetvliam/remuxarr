@@ -62,9 +62,4 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- The symbols on buttons and labels (pause, play, scan, warnings and the rest) now come with Remuxarr instead of from each device's own fonts, so they should look the same on every device. Most look a little bolder than before.
-- Cover images embedded in video files are now removed, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to). The new Remove Cover Art setting is on by default, for existing installs too: newly scanned files lose their covers from now on, and files scanned before do at the next Force Full Rescan or re-check, which can mean a job for a file that needs nothing else. That includes a cover another tool turned into a second video track. A removed cover can only be put back by a revert, with Keep Removed Tracks on. If you use embedded covers, turn the setting off first.
-
-## Fixed
-
-- With no writable temp folder outside TEMP_DIR, as in a container started read-only with only TEMP_DIR mounted, every file with tags of its own failed its scan, so it was never processed, and a job already queued failed with "Job did not complete cleanly". Remuxarr now writes the small test file it uses to see which tags an MP4 would keep in TEMP_DIR, and where it cannot write one at all it goes on without knowing, as it already did when FFmpeg could not run.
+- The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.

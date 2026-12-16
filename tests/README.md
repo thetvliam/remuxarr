@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3588 tests across 161 test files, plus 950 frontend tests under
+3589 tests across 162 test files, plus 950 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -328,6 +328,8 @@ record for the old file and would be recycled.
 `test_timeout_logging.py` covers what the container log says when a run hits
 the job time limit: the remux's log line raised instead and left a
 traceback, and the other three left the reason out.
+`test_application_log.py` covers what reaches the log viewer: the two lines
+tracing a file's container are debug lines, which it does not take.
 `test_ffprobe_path_setting.py` runs the tags check, revert capture and
 attaching a revert point with `REMUXARR_FFPROBE_PATH` naming an ffprobe and
 none on PATH. Those calls ran the ffprobe on PATH instead, so every job
