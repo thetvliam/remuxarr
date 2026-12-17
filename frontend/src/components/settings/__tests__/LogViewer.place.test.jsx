@@ -42,6 +42,19 @@
  * at the same code's new place: 13 applied, 13 killed. With them, one more:
  *
  *   • opening a message at the bottom does not stop the following
+ *
+ * Run again with the search and JUMP TO NEWEST, six of them re-aimed: all
+ * killed. With those, 9 more applied, 9 killed, all 9 having passed the tests
+ * there were before:
+ *
+ *   • the browser moving the box taken for the reader scrolling
+ *   • where the box was left never forgotten
+ *   • a list too short to scroll taken for its end
+ *   • any change to the open messages checking for the end
+ *   • a search not noting the place first
+ *   • a cleared log not followed
+ *   • JUMP TO NEWEST losing the focus, and offered at the end too
+ *   • LIVE while scrolled up
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,7 +67,7 @@ import { ThemeProvider } from "../../../theme";
 const BOX_TOP = 100;
 const BOX_HEIGHT = 380;
 
-const isBox = (el) => el?.style?.height === `${BOX_HEIGHT}px` && el.style.overflowY === "auto";
+const isBox = (el) => el?.getAttribute?.("role") === "log";
 // A row under a day's heading ("WED 16 DEC") is taller by it, and one whose
 // folded lines are shown by those.
 const heightOf = (row) =>
@@ -146,7 +159,7 @@ const rowOf = (n, run = 1) => {
   while (!isBox(row.parentElement)) row = row.parentElement;
   return row;
 };
-const box = () => [...document.querySelectorAll("div")].find(isBox);
+const box = () => screen.getByRole("log");
 /** How far below the top of the box a line sits. */
 const placeOf = (n, run) => rowOf(n, run).getBoundingClientRect().top - BOX_TOP;
 const scrollTo = (top) => {
@@ -258,10 +271,10 @@ describe("LogViewer — at the bottom", () => {
 
   it("is still at the newest line as soon as the level changes", async () => {
     await renderViewer(lines(1, 120));
-    fireEvent.click(screen.getByRole("button", { name: "WARNING" }));
+    fireEvent.click(screen.getByRole("button", { name: /^WARNINGS/ }));
     expect(box().scrollTop).toBe(furthest(box()));
 
-    fireEvent.click(screen.getByRole("button", { name: "INFO" }));
+    fireEvent.click(screen.getByRole("button", { name: /^ALL/ }));
 
     expect(box().scrollTop).toBe(furthest(box()));
   });
@@ -296,12 +309,158 @@ describe("LogViewer — opening a message while at the bottom", () => {
   });
 });
 
+/** What a browser does after the list gets shorter: the box is moved, and that
+ *  is reported as a scroll. */
+const reportScroll = () => fireEvent.scroll(box());
+const search = (text) => {
+  fireEvent.change(screen.getByLabelText("Search the log"), { target: { value: text } });
+  reportScroll();
+};
+const following = () => screen.queryByText("LIVE") !== null;
+
+describe("LogViewer — searching while reading", () => {
+  /** Lines 50, 52 and 54 name job 7. */
+  const log = () => lines(1, 100).map(r => (r.id >= 50 && r.id <= 54 && r.id % 2 === 0
+    ? { ...r, message: `job 7 ${r.message}` } : r));
+
+  it("comes back to what was found when the search is cleared, not to the newest line", async () => {
+    await renderViewer(log());
+    readFrom(30);
+
+    search("job 7");
+    expect(box().children).toHaveLength(3);
+    expect(following()).toBe(false);
+
+    search("");
+    expect(box().children).toHaveLength(100);
+    expect(following()).toBe(false);
+    expectPlace(50, 0);
+  });
+
+  it("does so after opening and closing a message among what was found", async () => {
+    const all = log();
+    all[51].message += "\nmore";
+    await renderViewer(all);
+    readFrom(30);
+    search("job 7");
+
+    fireEvent.click(screen.getByRole("button", { name: "1 MORE LINE" }));
+    fireEvent.click(screen.getByRole("button", { name: "HIDE 1 LINE" }));
+    search("");
+
+    expect(following()).toBe(false);
+    expectPlace(50, 0);
+  });
+
+  /* Further down, so that what is found after the line being read does not
+   * fill the box: the browser leaves it at the list's end. */
+  it("is not taken for scrolling to the end when the list now ends there", async () => {
+    await renderViewer(lines(1, 100));
+    readFrom(85);
+
+    search("tall");
+    expect(box().scrollTop).toBe(furthest(box()));
+    expect(furthest(box())).toBeGreaterThan(0);
+    expect(following()).toBe(false);
+
+    search("");
+    expect(following()).toBe(false);
+    expectPlace(87, 0);
+  });
+
+  it("is not either when a message was closed before", async () => {
+    const all = lines(1, 100);
+    all[83].message += "\nmore";
+    await renderViewer(all);
+    readFrom(85);
+    fireEvent.click(screen.getByRole("button", { name: "1 MORE LINE" }));
+    fireEvent.click(screen.getByRole("button", { name: "HIDE 1 LINE" }));
+
+    search("tall");
+
+    expect(box().scrollTop).toBe(furthest(box()));
+    expect(following()).toBe(false);
+  });
+
+  it("still follows once the reader does scroll to that end", async () => {
+    await renderViewer(lines(1, 100));
+    readFrom(85);
+    search("tall");
+
+    scrollTo(0);
+    expect(following()).toBe(false);
+    scrollTo(furthest(box()));
+
+    expect(following()).toBe(true);
+  });
+
+  it("keeps following for someone who was", async () => {
+    await renderViewer(log());
+
+    search("job 7");
+    expect(following()).toBe(true);
+
+    search("");
+    expect(following()).toBe(true);
+    expect(box().scrollTop).toBe(furthest(box()));
+  });
+});
+
+describe("LogViewer — following again", () => {
+  const jump = () => screen.queryByRole("button", { name: "↓ JUMP TO NEWEST" });
+
+  it("is offered to someone who has scrolled up, and goes to the newest line", async () => {
+    await renderViewer(lines(1, 100));
+    expect(jump()).toBeNull();
+    readFrom(40);
+    expect(following()).toBe(false);
+
+    fireEvent.click(jump());
+
+    expect(box().scrollTop).toBe(furthest(box()));
+    expect(following()).toBe(true);
+    expect(jump()).toBeNull();
+    // Not lost with the button that had it.
+    expect(document.activeElement).toBe(box());
+
+    await poll(lines(21, 120));
+    expect(box().scrollTop).toBe(furthest(box()));
+  });
+
+  it("happens on scrolling to the end, and stops on scrolling back to the same place", async () => {
+    await renderViewer(lines(1, 100));
+    readFrom(40);
+    await poll(lines(2, 101));
+    const held = box().scrollTop;
+
+    scrollTo(furthest(box()));
+    expect(following()).toBe(true);
+    scrollTo(held);
+    expect(following()).toBe(false);
+  });
+
+  it("starts over with the log, once it has been cleared", async () => {
+    await renderViewer(lines(1, 100));
+    readFrom(40);
+    records = [];
+    fireEvent.click(screen.getByRole("button", { name: "CLEAR" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "CLICK AGAIN TO CONFIRM" }));
+    });
+
+    await poll(lines(101, 160));
+
+    expect(following()).toBe(true);
+    expect(box().scrollTop).toBe(furthest(box()));
+  });
+});
+
 describe("LogViewer — changing the level while reading", () => {
   it("puts the next line of that level at the top", async () => {
     await renderViewer(lines(1, 120));
     readFrom(41);
 
-    fireEvent.click(screen.getByRole("button", { name: "WARNING" }));
+    fireEvent.click(screen.getByRole("button", { name: /^WARNINGS/ }));
 
     expectPlace(44, 0);
   });
@@ -310,7 +469,7 @@ describe("LogViewer — changing the level while reading", () => {
     await renderViewer([...lines(1, 80), ...lines(81, 120).map(r => ({ ...r, level: "INFO" }))]);
     readFrom(85);
 
-    fireEvent.click(screen.getByRole("button", { name: "WARNING" }));
+    fireEvent.click(screen.getByRole("button", { name: /^WARNINGS/ }));
 
     expect(box().scrollTop).toBe(furthest(box()));
     expect(furthest(box())).toBeGreaterThan(0);

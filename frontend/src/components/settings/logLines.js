@@ -1,10 +1,11 @@
 /* ═══════════════════════════════════════════════════════════════════════════
  * LOG LINES
  * What the log viewer works out from a record's text alone: which line it is,
- * the short name of what wrote it, where its message folds, and which parts of
- * it are folders. No React and no theme, so each rule can be tested by itself.
+ * the short name of what wrote it, where its message folds, which parts of it
+ * are folders, which job it names, and whether a search finds it. No React and
+ * no theme, so each rule can be tested by itself.
  ═══════════════════════════════════════════════════════════════════════════ */
-import { toUtcDate } from "../../utils";
+import { fmtStamp, toUtcDate } from "../../utils";
 
 // What makes a line the same line from one poll to the next. The number
 // alone does not: the backend counts from 1 again after a restart.
@@ -78,3 +79,117 @@ export const pathPieces = (text) => {
   put(text.slice(from));
   return pieces;
 };
+
+/* ── Jobs ─────────────────────────────────────────────────────────────────── */
+
+/* Every way a message names a job. "Job 3" opens one ("[DRY RUN] " can come
+ * first), "job 3" is inside one, the scan's "Queued [3]" is the same number,
+ * and FFmpeg's command has it in the name of the file it writes to. A capital
+ * further in is not one: it would make a job of "The Italian Job 2.mkv".
+ *
+ * AC3 Forge numbers its own, so "Forge job 3" is another job altogether. */
+const JOB = new RegExp([
+  String.raw`\b[Ff]orge job (\d+)\b`,
+  String.raw`\bforge_(\d+)(?=\.)`,
+  String.raw`(^|\] )Job (\d+)\b`,
+  String.raw`\bjob (\d+)\b`,
+  String.raw`^Queued \[(\d+)\]`,
+  String.raw`\bjob_(\d+)(?=[._])`,
+].join("|"), "g");
+
+/* Where `text` names a job, in order: [{ start, end, job, temp }], `job` being
+ * what to search for to find the rest of its lines, and `temp` true for the
+ * name of a temporary file. */
+const jobsIn = (text) => [...text.matchAll(JOB)].map((m) => {
+  const [whole, forge, forgeTemp, before = "", opening, inside, queued, temp] = m;
+  return {
+    start: m.index + before.length,
+    end: m.index + whole.length,
+    job: forge ?? forgeTemp
+      ? `forge job ${forge ?? forgeTemp}`
+      : `job ${opening ?? inside ?? queued ?? temp}`,
+    temp: (forgeTemp ?? temp) !== undefined,
+  };
+});
+
+/* ── Search ───────────────────────────────────────────────────────────────── */
+
+/* What a search box's text looks for, or null when it is empty.
+ *
+ *   find(text)       where it is in a text: [{ start, end }]
+ *   matches(record)  whether a line has it, in its message (the folded lines
+ *                    too) or the name of its source as the viewer shows it
+ *
+ * The name of a job finds the lines that name that job, however they do. As
+ * plain text, "job 3" found job 30 as well, and neither the line that queued
+ * it nor its FFmpeg command. */
+export const searchFor = (query) => {
+  const text = query.trim().toLowerCase();
+  if (!text) return null;
+  if (/^(forge )?job \d+$/.test(text)) {
+    const find = (s) => jobsIn(s).filter(({ job }) => job === text);
+    return { find, matches: (r) => find(r.message).length > 0 };
+  }
+  const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  const find = (s) =>
+    [...s.matchAll(pattern)].map(m => ({ start: m.index, end: m.index + m[0].length }));
+  return {
+    find,
+    matches: (r) => find(r.message).length > 0 || find(sourceName(r.module)).length > 0,
+  };
+};
+
+/* ── A line, in pieces ────────────────────────────────────────────────────── */
+
+/* `from` to `to` cut at the edges of `marks`, which are in order: each part
+ * with the mark it is inside, or none. */
+const cut = (from, to, marks) => {
+  const parts = [];
+  let at = from;
+  for (const mark of marks) {
+    const start = Math.max(mark.start, at);
+    const end = Math.min(mark.end, to);
+    if (start >= end) continue;
+    if (start > at) parts.push({ start: at, end: start });
+    parts.push({ start, end, mark });
+    at = end;
+  }
+  if (at < to) parts.push({ start: at, end: to });
+  return parts;
+};
+
+/** `text` as [{ text, hit }], the parts `search` finds marked. */
+export const hitParts = (text, search) =>
+  cut(0, text.length, search?.find(text) ?? [])
+    .map(({ start, end, mark }) => ({ text: text.slice(start, end), hit: !!mark }));
+
+/* `text` as the row draws it: [{ folder, job, parts }], in order. `folder` as
+ * pathPieces has it, `job` the search a click on the piece makes, if any, and
+ * `parts` the piece's text as hitParts has it. */
+export const linePieces = (text, search) => {
+  const jobs = jobsIn(text).filter(({ temp }) => !temp);
+  const hits = search?.find(text) ?? [];
+  const pieces = [];
+  let from = 0;
+  for (const piece of pathPieces(text)) {
+    const to = from + piece.text.length;
+    for (const { start, end, mark } of cut(from, to, piece.folder ? [] : jobs)) {
+      pieces.push({
+        folder: piece.folder,
+        job: mark?.job,
+        parts: cut(start, end, hits)
+          .map(part => ({ text: text.slice(part.start, part.end), hit: !!part.mark })),
+      });
+    }
+    from = to;
+  }
+  return pieces;
+};
+
+/* ── Out of the page ──────────────────────────────────────────────────────── */
+
+/* Lines as text to copy or save: in the shape `docker logs` has them, with the
+ * date as well, and every message whole. */
+export const logText = (records) => records
+  .map(r => `${fmtStamp(r.ts)} | ${r.level.padEnd(8)} | ${r.module} | ${r.message.trimEnd()}\n`)
+  .join("");

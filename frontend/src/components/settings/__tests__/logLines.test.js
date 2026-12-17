@@ -29,10 +29,23 @@
  * extension in a folder's name and the one for part of a longer one came with
  * a change to the pattern, after these tests, so nothing was run before them.
  * The other ten had passed the tests there were before.
+ *
+ * Jobs, search and the text to copy, 7 applied, 7 killed, all 7 having passed
+ * the tests there were before:
+ *
+ *   • a job found by the start of its number
+ *   • an AC3 Forge job taken for the queue's job with its number
+ *   • a capital Job taken for one anywhere in a message
+ *   • a temporary file's name made a link
+ *   • punctuation in a search taken as a pattern
+ *   • a search minding capitals
+ *   • nothing marked in a message
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { foldLabel, keepKnown, pathPieces, sourceName, splitMessage } from "../logLines";
+import {
+  foldLabel, hitParts, keepKnown, linePieces, logText, pathPieces, searchFor, sourceName, splitMessage,
+} from "../logLines";
 
 /** The pieces as one string, the folders in braces. */
 const marked = (text) =>
@@ -80,6 +93,118 @@ describe("pathPieces", () => {
 
   it("leaves a message with no file in it whole", () => {
     expect(pathPieces("Job 2 → success")).toEqual([{ text: "Job 2 → success", folder: false }]);
+  });
+});
+
+/** The links in a message, as [text, what a click searches for]. */
+const links = (message) => linePieces(message, null).filter(p => p.job)
+  .map(p => [p.parts.map(part => part.text).join(""), p.job]);
+
+describe("the jobs a message names", () => {
+  it.each([
+    ["Job 3 → success", [["Job 3", "job 3"]]],
+    ["Worker picked up job 3", [["job 3", "job 3"]]],
+    ["[DRY RUN] Job 3: would have run", [["Job 3", "job 3"]]],
+    ["Queued [3] Film.mkv — Convert MKV → MP4", [["Queued [3]", "job 3"]]],
+    ["Forge job 3 → success", [["Forge job 3", "forge job 3"]]],
+    ["Could not mark forge job 3 failed", [["forge job 3", "forge job 3"]]],
+  ])("finds the one in %s", (message, expected) => {
+    expect(links(message)).toEqual(expected);
+  });
+
+  it("does not make one of a film's name, a count or a list", () => {
+    expect(links("Removed /media/The Italian Job 2.mkv")).toEqual([]);
+    expect(links("Scanning The Italian Job 2.mkv")).toEqual([]);
+    expect(links("2 job(s) still running")).toEqual([]);
+    expect(links("languages [3] and Queued [3]")).toEqual([]);
+  });
+
+  it("does not link a temporary file, which is the end of a path", () => {
+    expect(links("ffmpeg -f mp4 /tmp/job_3.remuxarr_tmp")).toEqual([]);
+  });
+});
+
+describe("searchFor", () => {
+  const found = (query, messages) => {
+    const search = searchFor(query);
+    return messages.filter(message => search.matches({ message, module: "app.core.worker" }));
+  };
+
+  it("is nothing for an empty box", () => {
+    expect(searchFor("")).toBeNull();
+    expect(searchFor("   ")).toBeNull();
+  });
+
+  it("finds a job by its whole number, however the line names it", () => {
+    const named = [
+      "Job 3 → success", "Worker picked up job 3", "Queued [3] Film.mkv",
+      "FFmpeg command:\n  ffmpeg -f mp4 /tmp/job_3.remuxarr_tmp",
+      "FFmpeg command:\n  ffmpeg -f srt /tmp/job_3_srt_2.remuxarr_tmp",
+    ];
+    const others = [
+      "Job 30 → success", "Queued [30] Film.mkv", "/tmp/job_30.remuxarr_tmp", "Job 13 → success",
+      "Forge job 3 → success", "/tmp/forge_3.forge_tmp", "The Italian Job 3.mkv",
+    ];
+    expect(found("job 3", [...named, ...others])).toEqual(named);
+    expect(found(" JOB 3 ", [...named, ...others])).toEqual(named);
+  });
+
+  it("finds an AC3 Forge job apart from the queue's job with its number", () => {
+    const named = ["Forge job 3 → success", "Marked forge job 3", "/tmp/forge_3.forge_tmp"];
+    expect(found("forge job 3", [...named, "Job 3 → success", "Forge job 31"])).toEqual(named);
+  });
+
+  it("takes anything else as plain text, punctuation and all", () => {
+    expect(found("(0.3 mb)", ["x.mp4 (0.3 MB)", "x.mp4 (0a3 MB)"])).toEqual(["x.mp4 (0.3 MB)"]);
+    expect(found("[aac", ["[aac @ 0x1] bad", "aac"])).toEqual(["[aac @ 0x1] bad"]);
+    expect(found("job", ["Job 3 → success", "The Italian Job"])).toHaveLength(2);
+  });
+
+  it("searches the source by the name shown, not the module's", () => {
+    const search = searchFor("core");
+    expect(search.matches({ message: "x", module: "app.core.worker" })).toBe(false);
+    expect(searchFor("work").matches({ message: "x", module: "app.core.worker" })).toBe(true);
+    expect(hitParts("worker", searchFor("work"))).toEqual([
+      { text: "work", hit: true }, { text: "er", hit: false },
+    ]);
+  });
+});
+
+describe("linePieces", () => {
+  it("marks what was found across folders, names and links without losing a letter", () => {
+    const message = "Job 3: moved /media/job/film.mkv";
+    const pieces = linePieces(message, searchFor("job"));
+
+    expect(pieces.flatMap(p => p.parts.map(part => part.text)).join("")).toBe(message);
+    expect(pieces.map(p => [p.parts, p.folder, p.job])).toEqual([
+      [[{ text: "Job", hit: true }, { text: " 3", hit: false }], false, "job 3"],
+      [[{ text: ": moved ", hit: false }], false, undefined],
+      [[{ text: "/media/", hit: false }, { text: "job", hit: true }, { text: "/", hit: false }], true, undefined],
+      [[{ text: "film.mkv", hit: false }], false, undefined],
+    ]);
+  });
+
+  it("marks a match that runs from a folder into the name", () => {
+    const pieces = linePieces("/media/film.mkv", searchFor("a/film"));
+    expect(pieces.map(p => p.parts.filter(part => part.hit).map(part => part.text))).toEqual([["a/"], ["film"]]);
+  });
+});
+
+describe("logText", () => {
+  const ORIGINAL_TZ = process.env.TZ;
+  beforeAll(() => { process.env.TZ = "America/New_York"; });
+  afterAll(() => {
+    if (ORIGINAL_TZ === undefined) delete process.env.TZ;
+    else process.env.TZ = ORIGINAL_TZ;
+  });
+
+  it("is what docker logs has, with the reader's date and time and every line", () => {
+    expect(logText([
+      { ts: "2026-12-16T03:04:05.000100+00:00", level: "INFO", module: "app.main", message: "started\n" },
+      { ts: "2026-12-16T18:00:00.000100+00:00", level: "CRITICAL", module: "uvicorn.error", message: "a\n  b" },
+    ])).toBe(
+      "2026-12-15 22:04:05 | INFO     | app.main | started\n"
+      + "2026-12-16 13:00:00 | CRITICAL | uvicorn.error | a\n  b\n");
   });
 });
 

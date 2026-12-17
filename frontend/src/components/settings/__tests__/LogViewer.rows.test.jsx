@@ -100,21 +100,21 @@ afterEach(() => {
 
 describe("LogViewer — the layout", () => {
   it("has the time, level and source in columns beside the message on a desktop", async () => {
-    await renderViewer([rec("Job 2 → success")], 860);
+    await renderViewer([rec("Radarr webhook: Download")], 860);
 
-    const line = lineOf("Job 2 → success");
+    const line = lineOf("Radarr webhook: Download");
     expect(line.style.display).toBe("grid");
     expect([...line.children].map(c => c.textContent))
-      .toEqual(["13:00:00", "INFO", "worker", "Job 2 → success"]);
+      .toEqual(["13:00:00", "INFO", "worker", "Radarr webhook: Download"]);
   });
 
   it("has them on a line of their own above the message on a phone", async () => {
-    await renderViewer([rec("Job 2 → success")], 859);
+    await renderViewer([rec("Radarr webhook: Download")], 859);
 
-    const line = lineOf("Job 2 → success");
+    const line = lineOf("Radarr webhook: Download");
     expect(line.style.display).not.toBe("grid");
     expect([...line.children].map(c => c.textContent))
-      .toEqual(["13:00:00INFOworker", "Job 2 → success"]);
+      .toEqual(["13:00:00INFOworker", "Radarr webhook: Download"]);
   });
 
   it("gives the source's full name as a tooltip", async () => {
@@ -164,7 +164,7 @@ describe("LogViewer — a heading for each day", () => {
 
 describe("LogViewer — a message of several lines", () => {
   const COMMAND = "FFmpeg command:\n  ffmpeg -i /media/x/in.mkv -f mp4 /tmp/out";
-  const FAILED = "FFmpeg raised an exception for job 4\nTraceback (most recent call last):\n  File \"w.py\", line 1\nOSError: full";
+  const FAILED = "FFmpeg raised an exception\nTraceback (most recent call last):\n  File \"w.py\", line 1\nOSError: full";
 
   it("shows its first line, and the rest when asked", async () => {
     await renderViewer([rec(COMMAND), rec(FAILED, { level: "ERROR" })]);

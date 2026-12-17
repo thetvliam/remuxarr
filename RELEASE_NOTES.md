@@ -64,6 +64,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 - The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.
 - The log viewer is easier to read. On a phone, the time, level and source are above the message instead of squeezing it into a narrow column. Each day has a heading, anything after a message's first line (an FFmpeg command, the details of an error) folds away behind a button, a file's name stands out from its folder, and the time and source are no longer faint.
+- The log viewer can be searched, and clicking a job's name in it shows that job's lines. COPY and DOWNLOAD take the lines listed, dated, ready for a bug report. The level buttons show how many lines each has, LIVE says whether the log is following and up to date, and CLEAR asks for a second click. The INFO button is gone, as it showed the same lines as ALL.
 
 ## Fixed
 

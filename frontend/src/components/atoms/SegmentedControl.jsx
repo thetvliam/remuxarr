@@ -31,10 +31,14 @@ import { useTheme, alpha, ALPHA } from "../../theme";
  * segment is too narrow for both. Without it a squeezed segment broke its
  * label instead ("DRY / RUN"), and at its narrowest the strip ran out of the
  * panel. Without `fill` the strip is as it was, which is what the log
- * viewer's level filter uses.
+ * viewer's level filter uses on a desktop.
+ *
+ * `idle` is the colour of the segments not selected, dim unless it is given.
+ * The log viewer's carry counts, which are there to be read. `tall` gives them
+ * a height a finger can aim at.
  ═══════════════════════════════════════════════════════════════════════════ */
 
-export const SegmentedControl = ({ options, value, onChange, label, fill = false }) => {
+export const SegmentedControl = ({ options, value, onChange, label, fill = false, idle, tall = false }) => {
   const { palette, type, space, radius } = useTheme();
   const last = options.length - 1;
 
@@ -55,6 +59,7 @@ export const SegmentedControl = ({ options, value, onChange, label, fill = false
           position: "relative",
           zIndex: on ? 1 : 0,
           flex: fill ? "1 1 0" : undefined,
+          minHeight: tall ? 44 : undefined,
           marginLeft: i === 0 ? 0 : -1,
           padding: `${space.hair}px ${space.md}px`,
           background: on ? alpha(color, ALPHA.low) : "transparent",
@@ -66,7 +71,7 @@ export const SegmentedControl = ({ options, value, onChange, label, fill = false
           borderBottomLeftRadius:  i === 0 ? radius.sm : 0,
           borderTopRightRadius:    i === last ? radius.sm : 0,
           borderBottomRightRadius: i === last ? radius.sm : 0,
-          color: on ? color : palette.dim,
+          color: on ? color : idle ?? palette.dim,
           fontSize: type.size.xs,
           fontFamily: type.family,
           letterSpacing: type.tracking.wide,

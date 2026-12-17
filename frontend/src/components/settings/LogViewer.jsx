@@ -1,10 +1,15 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
+import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 import { useBreakpoint } from "../../hooks/useBreakpoint";
+import { copyText, downloadText } from "../../saveText";
+import { fmtStamp } from "../../utils";
+import { Btn } from "../atoms/Btn";
+import { LED } from "../atoms/LED";
 import { SegmentedControl } from "../atoms/SegmentedControl";
 import { LogRow, LEVEL_ORDER } from "./LogRow";
 import { SectionHeader } from "./SectionHeader";
-import { keepKnown, lineKey, sameDay } from "./logLines";
+import { keepKnown, lineKey, logText, sameDay, searchFor, splitMessage } from "./logLines";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * LOG VIEWER
@@ -13,21 +18,23 @@ import { keepKnown, lineKey, sameDay } from "./logLines";
  * category switch, not just on leaving the page — the other categories
  * never start it. The theme editor's Settings preview mounts it too.
  *
- * Level filter is client-side — every record the backend keeps is fetched
- * and the selected minimum level is applied locally, so toggling is instant
- * without a new network round-trip.
+ * The level and the search are applied here, to every record the backend
+ * keeps, so both answer at once without another request.
  *
- * Auto-scroll keeps the list pinned to the newest entry.  It disengages
- * automatically when the user scrolls up, and re-engages when they scroll
- * back to the bottom.
+ * The list follows the newest line, and says LIVE, until the reader scrolls
+ * up. Scrolling back to the end, or JUMP TO NEWEST, follows again.
  *
- * While it is off, the line being read stays where it is. The backend keeps
+ * While it does not, the line being read stays where it is. The backend keeps
  * a fixed number of records, so once that is reached every poll that brings
  * lines at the bottom takes as many from the top, and the text slid up under
  * the reader: measured in Chromium, by about 20 lines for a poll of 20.
  ═══════════════════════════════════════════════════════════════════════════ */
 
-const LEVELS = ["ALL", "INFO", "WARNING", "ERROR"];
+// What each button shows: that level and everything above it. No INFO: the
+// backend keeps nothing below it, so it would show what ALL does.
+const LEVELS = [["ALL", "ALL"], ["WARNING", "WARNINGS"], ["ERROR", "ERRORS"]];
+const passes = (record, level) =>
+  level === "ALL" || LEVEL_ORDER[record.level] >= LEVEL_ORDER[level];
 
 // How many records to ask for: all the backend keeps (MAX_RECORDS in
 // log_handler.py). It refuses a larger number, and a smaller one hid lines
@@ -50,16 +57,22 @@ export const LogViewer = ({ api, toast, first = false }) => {
   const { palette, type, space, radius, surface, levelColor } = useTheme();
   const { isMobile } = useBreakpoint();
   const [allRecords,  setAllRecords]  = useState([]);
-  const [levelFilter, setLevelFilter] = useState("INFO");
-  const [autoScroll,  setAutoScroll]  = useState(true);
+  const [level,       setLevel]       = useState("ALL");
+  const [query,       setQuery]       = useState("");
+  const [following,   setFollowing]   = useState(true);
+  const [updating,    setUpdating]    = useState(null);  // the last poll worked; null before one has
   const [clearing,    setClearing]    = useState(false);
-  const [opened,      setOpened]      = useState(() => new Set());  // lineKeys unfolded
+  const [copied,      setCopied]      = useState(false);
+  // lineKey → whether its message is open, for those the reader has clicked.
+  const [opened,      setOpened]      = useState(() => new Map());
+  const { armed, arm, disarm } = useArmedConfirm();
 
   const scrollRef    = useRef(null);
-  const atBottomRef  = useRef(true);  // tracks whether user is at the bottom
   const shownRef     = useRef([]);    // the rows on screen
   const placeRef     = useRef(null);  // the reader's place: topLine(), and the
                                       // scroll position it was taken at
+  const settledRef   = useRef(null);  // where the box was left by the last change
+  const toggledRef   = useRef(false); // a message has just been opened or closed
 
   /* Called just before anything that changes which lines are listed. A place
    * the reader has not scrolled away from is kept rather than taken afresh: a
@@ -82,9 +95,8 @@ export const LogViewer = ({ api, toast, first = false }) => {
      * The status check is the other half. fetch does not reject on an HTTP
      * error, so an error body reached `d.records || []`, found no records on
      * it and emptied the view — a single 500 blanked the log while the
-     * backend was still running. Returning early leaves the lines alone and
-     * the next tick retries, which is what the catch already did for a
-     * network failure.
+     * backend was still running. A poll that fails, either way, leaves the
+     * lines alone and puts LIVE out, and the next tick tries again.
      *
      * No unmount guard, deliberately. cleanup stops the interval, so the most
      * that outlives this component is the one request already in flight, and
@@ -95,28 +107,29 @@ export const LogViewer = ({ api, toast, first = false }) => {
     let latest = 0;
     const poll = async () => {
       const seq = ++latest;
+      let d = null;
       try {
         const r = await fetch(`${api}/api/logs/?limit=${LIMIT}`);
-        if (!r.ok) return;
-        const d = await r.json();
-        if (seq !== latest) return;
-        notePlace();
-        setAllRecords(had => keepKnown(had, d.records || []));
+        if (r.ok) d = await r.json();
       } catch {
-        // Keep what is on screen; the next tick tries again.
+        // No answer at all: as one that was not ok.
       }
+      if (seq !== latest) return;
+      setUpdating(d !== null);
+      if (!d) return;
+      notePlace();
+      setAllRecords(had => keepKnown(had, d.records || []));
     };
     poll();
     const id = setInterval(poll, 3000);
     return () => clearInterval(id);
   }, [api, notePlace]);
 
-  // ── Level filter (client-side) ───────────────────────────────────────────
-  const records = useMemo(() => levelFilter === "ALL"
-    ? allRecords
-    : allRecords.filter(r =>
-      (LEVEL_ORDER[r.level] ?? 0) >= (LEVEL_ORDER[levelFilter] ?? 0)
-    ), [allRecords, levelFilter]);
+  // ── Which lines are listed ───────────────────────────────────────────────
+  const search = useMemo(() => searchFor(query), [query]);
+  const found  = useMemo(() => (search ? allRecords.filter(search.matches) : allRecords),
+                         [allRecords, search]);
+  const records = useMemo(() => found.filter(r => passes(r, level)), [found, level]);
 
   /* Stripes alternate from the first line's own, not from the top of the
    * list: counted from there, every line changed its stripe under the reader
@@ -128,14 +141,16 @@ export const LogViewer = ({ api, toast, first = false }) => {
       record,
       striped: start !== (i % 2 === 1),
       newDay: i === 0 || !sameDay(records[i - 1].ts, record.ts),
+      // What was searched for is in the folded lines, so they are shown.
+      foundInFold: !!search && search.find(splitMessage(record.message).rest).length > 0,
     }));
-  }, [records]);
+  }, [records, search]);
 
-  // ── Auto-scroll, or holding the reader's place ───────────────────────────
+  // ── Following, or holding the reader's place ───────────────────────────
   /* Pinned to the newest line when following, and otherwise scrolled by as
    * much as the line being read has moved on screen, which puts it back. When
-   * that line has gone (dropped by the backend, or hidden by the level
-   * filter), the first one after it goes to the top instead. With none after
+   * that line has gone (dropped by the backend, or hidden by the level or
+   * the search), the first one after it goes to the top instead. With none after
    * it, every line left was above it: the list now ends there, and the
    * browser has already brought the box back to its end.
    *
@@ -148,194 +163,313 @@ export const LogViewer = ({ api, toast, first = false }) => {
     const place = placeRef.current;
     shownRef.current = rows;
     placeRef.current = null;
-    if (autoScroll && atBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-    if (!place) return;
-    let { line, at } = place;
-    let i = rows.findIndex(row => lineKey(row.record) === lineKey(line));
-    if (i < 0) {
-      i = rows.findIndex(row => row.record.ts > line.ts);
-      at = 0;
-    }
-    if (i < 0) return;
-    const moved = el.children[i].getBoundingClientRect().top
-      - el.getBoundingClientRect().top - at;
-    if (Math.abs(moved) >= 1) el.scrollTop += moved;
-    placeRef.current = { line: rows[i].record, at, scrollTop: el.scrollTop };
-  }, [rows, autoScroll]);
+    const hold = ({ line, at }) => {
+      let i = rows.findIndex(row => lineKey(row.record) === lineKey(line));
+      if (i < 0) {
+        i = rows.findIndex(row => row.record.ts > line.ts);
+        at = 0;
+      }
+      if (i < 0) return;
+      const moved = el.children[i].getBoundingClientRect().top
+        - el.getBoundingClientRect().top - at;
+      if (Math.abs(moved) >= 1) el.scrollTop += moved;
+      placeRef.current = { line: rows[i].record, at, scrollTop: el.scrollTop };
+    };
+    if (following) el.scrollTop = el.scrollHeight;
+    else if (place) hold(place);
+    settledRef.current = el.scrollTop;
+  }, [rows, following]);
 
-  const handleScroll = useCallback(() => {
+  /* At the end, or within 40px of it, is following. A list with nothing to
+   * scroll says neither, and leaves things as they are. */
+  const checkEnd = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    // Consider "at bottom" if within 40px of the scrollable end
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    if (atBottomRef.current) setAutoScroll(true);
-    else setAutoScroll(false);
+    if (!el || el.scrollHeight <= el.clientHeight) return;
+    setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
   }, []);
 
+  /* Only the reader's own scrolling counts. A search that shortens the list
+   * moves the box as well, to the list's new end as often as not, and the
+   * browser reports that like any other scroll. Taken for the reader going to
+   * the end, it lost their place: clearing a search went to the newest line,
+   * not back to what the search had found. */
+  const handleScroll = useCallback(() => {
+    if (scrollRef.current?.scrollTop === settledRef.current) return;
+    settledRef.current = null;
+    checkEnd();
+  }, [checkEnd]);
+
+  const jump = () => {
+    setFollowing(true);
+    // The button goes as it is clicked, and would take the focus with it.
+    scrollRef.current?.focus({ preventScroll: true });
+  };
+
   // ── Unfolding a message ──────────────────────────────────────────────────
-  const toggle = useCallback((key) => setOpened(keys => {
-    const next = new Set(keys);
-    if (!next.delete(key)) next.add(key);
-    return next;
-  }), []);
+  const toggle = useCallback((key, open) => {
+    toggledRef.current = true;
+    setOpened(was => new Map(was).set(key, open));
+  }, []);
 
   /* Unfolding moves the end of the log away without a scroll, so nothing else
    * notices: still following, the next poll took the message just opened off
    * the screen. */
-  useLayoutEffect(handleScroll, [opened, handleScroll]);
+  useLayoutEffect(() => {
+    if (toggledRef.current) checkEnd();
+    toggledRef.current = false;
+  }, [opened, checkEnd]);
 
-    // ── Clear ────────────────────────────────────────────────────────────────
-    const clearLogs = async () => {
-      setClearing(true);
-      // try/finally with no catch let a network failure escape an async click
-      // handler as an unhandled rejection, and the missing r.ok meant a 500
-      // still emptied the on-screen list while the server kept every line.
-      try {
-        const r = await fetch(`${api}/api/logs/`, { method: "DELETE" });
-        if (!r.ok) {
-          toast?.("Failed to clear logs", "error");
-          return;
-        }
-        setAllRecords([]);
-      } catch (err) {
-          console.error("Clear logs failed", err);
-        toast?.("Could not reach the server", "error");
-      } finally {
-        setClearing(false);
+  // ── Narrowing the list ───────────────────────────────────────────────────
+  const showLevel = (to) => { notePlace(); setLevel(to); };
+
+  const searchTo = useCallback((to) => {
+    notePlace();
+    setQuery(to);
+    // A message closed during one search is not closed for the next, which may
+    // have found something else in it.
+    setOpened(was => ([...was.values()].includes(false)
+      ? new Map([...was].filter(([, open]) => open)) : was));
+  }, [notePlace]);
+
+  // ── Copy and download ────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  const copy = async () => {
+    if (await copyText(logText(records))) setCopied(true);
+    else toast?.("Could not copy the log. DOWNLOAD saves it as a file instead.", "error");
+  };
+
+  const download = () => {
+    const now = fmtStamp(new Date().toISOString()).replace(" ", "-").replaceAll(":", "");
+    downloadText(`remuxarr-log-${now}.txt`, logText(records));
+  };
+
+  // ── Clear ────────────────────────────────────────────────────────────────
+  const clearLogs = async () => {
+    if (!armed) { arm(); return; }
+    disarm();
+    setClearing(true);
+    // try/finally with no catch let a network failure escape an async click
+    // handler as an unhandled rejection, and the missing r.ok meant a 500
+    // still emptied the on-screen list while the server kept every line.
+    try {
+      const r = await fetch(`${api}/api/logs/`, { method: "DELETE" });
+      if (!r.ok) {
+        toast?.("Failed to clear logs", "error");
+        return;
       }
-    };
+      setAllRecords([]);
+      setFollowing(true);
+    } catch (err) {
+      console.error("Clear logs failed", err);
+      toast?.("Could not reach the server", "error");
+    } finally {
+      setClearing(false);
+    }
+  };
 
-    return (
-      <div>
-      <SectionHeader label="Application Logs" first={first} />
+  const tool   = isMobile ? "touch" : "sm";
+  const quiet  = surface.logMeta;
+  const lines  = (n) => `${n} line${n === 1 ? "" : "s"}`;
 
-      {/* Controls. The top margin is the gap under the heading's rule. */}
-      <div style={{
-        display: "flex",
-        alignItems: "center",
-        gap: space.sm,
-        marginTop: space.lg,
-        marginBottom: space.sm,
-        flexWrap: "wrap",
-      }}>
-      {/* Level filter. The colours are the same map the log rows below use,
-        * rather than a second copy of it: an inline ternary that listed INFO,
-        * WARNING and ERROR and sent everything else to red once agreed with
-        * levelColor only by coincidence. "ALL" is not a level, so it falls
-        * through to the control's default, muted. */}
-      <SegmentedControl
-      label="Log level"
-      value={levelFilter}
-      onChange={(level) => { notePlace(); setLevelFilter(level); }}
-      options={LEVELS.map(l => ({ value: l, label: l, color: levelColor[l] }))}
-      />
+  return (
+    <div>
+    <SectionHeader label="Application Logs" first={first} />
 
-      {/* Auto-scroll toggle */}
+    {/* Which lines. The top margin is the gap under the heading's rule. */}
+    <div style={{
+      display: "flex",
+      // The level buttons as tall as the search box beside them.
+      alignItems: "stretch",
+      gap: space.sm,
+      marginTop: space.lg,
+      marginBottom: space.sm,
+      flexWrap: "wrap",
+    }}>
+    {/* The colours are the same map the log rows use, rather than a second
+      * copy of it: an inline ternary that listed INFO, WARNING and ERROR and
+      * sent everything else to red once agreed with levelColor only by
+      * coincidence. */}
+    <SegmentedControl
+    label="Log level"
+    value={level}
+    onChange={showLevel}
+    fill={isMobile}
+    tall={isMobile}
+    idle={quiet}
+    options={LEVELS.map(([value, label]) => ({
+      value,
+      label: `${label} ${found.filter(r => passes(r, value)).length}`,
+      color: levelColor[value] ?? palette.text,
+    }))}
+    />
+    <div style={{ position: "relative", flex: "1 1 200px", minWidth: 0 }}>
+    <input
+    type="text"
+    aria-label="Search the log"
+    placeholder="Search"
+    autoComplete="off"
+    spellCheck={false}
+    value={query}
+    onChange={e => searchTo(e.target.value)}
+    style={{
+      width: "100%",
+      boxSizing: "border-box",
+      minHeight: isMobile ? 44 : undefined,
+      padding: `${space.xs}px ${space.xxxl}px ${space.xs}px ${space.md}px`,
+      background: palette.bg,
+      border: `1px solid ${query ? alpha(palette.amber, ALPHA.half) : palette.border}`,
+      borderRadius: radius.sm,
+      color: palette.text,
+      fontFamily: type.family,
+      // An iPhone zooms the page in on a field with smaller text.
+      fontSize: isMobile ? 16 : type.size.md,
+    }}
+    />
+    {query && (
       <button
-      onClick={() => {
-        /* Turning it on jumps to the bottom and clears the
-         * at-bottom flag. The scroll effect requires BOTH autoScroll
-         * and atBottomRef, and handleScroll sets atBottomRef false the
-         * moment the user scrolls up — which is the only way anyone
-         * ever turns this off. So clicking it back on lit the button
-         * and did nothing, because only manually scrolling to the
-         * bottom could reset the flag. The control was inert in
-         * exactly the situation it exists for. */
-        setAutoScroll((a) => {
-          const next = !a;
-          if (next && scrollRef.current) {
-            atBottomRef.current = true;
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-          }
-          return next;
-        });
-      }}
-      title="Toggle auto-scroll to newest entry"
+      type="button"
+      aria-label="Clear search"
+      onClick={() => searchTo("")}
       style={{
-        padding: `${space.xxs}px ${space.md}px`,
-        background: autoScroll ? `${alpha(palette.blue, ALPHA.medium)}` : "transparent",
-            border: `1px solid ${autoScroll ? palette.blue : palette.border}`,
-            borderRadius: radius.sm,
-            color: autoScroll ? palette.blue : palette.dim,
-            fontSize: type.size.xs,
-            fontFamily: type.family,
-            letterSpacing: type.tracking.normal,
-            cursor: "pointer",
-      }}
-      >
-      ↓ AUTO-SCROLL
-      </button>
-
-      {/* Record count */}
-      <span style={{ color: palette.dim, fontSize: type.size.sm, marginLeft: space.xxs }}>
-      {records.length} record{records.length === 1 ? "" : "s"}
-      </span>
-
-      {/* Clear */}
-      <button
-      onClick={clearLogs}
-      disabled={clearing || allRecords.length === 0}
-      style={{
-        marginLeft: "auto",
-        padding: `${space.xxs}px ${space.md}px`,
+        position: "absolute", top: 0, right: 0, bottom: 0,
+        width: isMobile ? 44 : space.xxxl,
         background: "transparent",
-        border: `1px solid ${palette.border}`,
-        borderRadius: radius.sm,
-        color: palette.dim,
-        fontSize: type.size.xs,
+        border: "none",
+        color: quiet,
         fontFamily: type.family,
-        letterSpacing: type.tracking.normal,
-        cursor: clearing || allRecords.length === 0 ? "not-allowed" : "pointer",
-        opacity: allRecords.length === 0 ? 0.4 : 1,
-      }}
-      >
-      {clearing ? "CLEARING…" : "CLEAR"}
-      </button>
-      </div>
-
-      {/* Log output */}
-      <div
-      ref={scrollRef}
-      onScroll={handleScroll}
-      style={{
-        height: 380,
-        overflowY: "auto",
-        background: surface.logBg,
-        border: `1px solid ${palette.border}`,
-        borderRadius: radius.sm,
-        padding: `${space.md}px 0`,
-        fontFamily: type.mono,
         fontSize: type.size.md,
-        lineHeight: type.leading.loose,
+        cursor: "pointer",
       }}
       >
-      {records.length === 0 ? (
-        <div style={{ color: palette.dim, padding: `${space.sm}px ${space.xl}px`, fontSize: type.size.md }}>
-        {allRecords.length === 0
-          ? "No log records yet — records appear here as the application logs events."
-          : `No ${levelFilter} or higher records in the buffer.`
-        }
-        </div>
-      ) : (
-        rows.map(({ record, striped, newDay }) => {
-          const key = lineKey(record);
-          return (
-            <LogRow
-            key={key}
-            record={record}
-            striped={striped}
-            newDay={newDay}
-            stacked={isMobile}
-            open={opened.has(key)}
-            onToggle={toggle}
-            />
-          );
-        })
-      )}
+      ✕
+      </button>
+    )}
+    </div>
+    </div>
+
+    {/* The log. */}
+    <div style={{ position: "relative" }}>
+    <div
+    ref={scrollRef}
+    onScroll={handleScroll}
+    role="log"
+    aria-label="Application log"
+    // A log is read out as it grows unless told otherwise, and this one can
+    // grow by dozens of lines at a time.
+    aria-live="off"
+    tabIndex={0}
+    style={{
+      // Never so tall that the page around it cannot be reached to scroll.
+      height: isMobile ? "min(488px, 70vh)" : "min(600px, 70vh)",
+      overflowY: "auto",
+      background: surface.logBg,
+      border: `1px solid ${palette.border}`,
+      borderRadius: radius.sm,
+      padding: `${space.md}px 0`,
+      fontFamily: type.mono,
+      fontSize: type.size.md,
+      lineHeight: type.leading.loose,
+    }}
+    >
+    {rows.length === 0 ? (
+      <div style={{ color: quiet, padding: `${space.sm}px ${space.xl}px` }}>
+      {allRecords.length === 0
+        ? "No log records yet — records appear here as the application logs events."
+        : (
+          <>
+          <div style={{ marginBottom: space.sm }}>No lines match.</div>
+          <Btn label="SHOW ALL LINES" color={quiet} onClick={() => { showLevel("ALL"); searchTo(""); }} />
+          </>
+        )}
       </div>
-      </div>
-    );
+    ) : (
+      rows.map(({ record, striped, newDay, foundInFold }) => {
+        const key = lineKey(record);
+        return (
+          <LogRow
+          key={key}
+          record={record}
+          striped={striped}
+          newDay={newDay}
+          stacked={isMobile}
+          search={search}
+          open={opened.get(key) ?? foundInFold}
+          onToggle={toggle}
+          onJob={searchTo}
+          />
+        );
+      })
+    )}
+    </div>
+    {!following && rows.length > 0 && (
+      <button
+      type="button"
+      onClick={jump}
+      style={{
+        position: "absolute",
+        left: "50%",
+        bottom: space.lg,
+        transform: "translateX(-50%)",
+        minHeight: isMobile ? 44 : undefined,
+        padding: `${space.xs}px ${space.xl}px`,
+        background: surface.logBg,
+        border: `1px solid ${palette.blue}`,
+        borderRadius: radius.sm,
+        color: palette.blue,
+        fontFamily: type.family,
+        fontSize: type.size.xs,
+        fontWeight: type.weight.bold,
+        letterSpacing: type.tracking.normal,
+        whiteSpace: "nowrap",
+        cursor: "pointer",
+      }}
+      >
+      ↓ JUMP TO NEWEST
+      </button>
+    )}
+    </div>
+
+    {/* How it is doing, and what to do with it. */}
+    <div style={{
+      display: "flex",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: space.sm,
+      marginTop: space.sm,
+      color: quiet,
+      fontSize: type.size.sm,
+    }}>
+    {updating && following && (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: space.xs, color: palette.green }}>
+      <LED color={palette.green} pulse />LIVE
+      </span>
+    )}
+    {updating === false && <span style={{ color: palette.amber }}>NOT UPDATING</span>}
+    <span>
+    {records.length === allRecords.length
+      ? lines(allRecords.length)
+      : `${records.length} of ${lines(allRecords.length)}`}
+    </span>
+    <div style={{
+      display: "flex",
+      gap: space.sm,
+      ...(isMobile ? { flex: "1 0 100%" } : { marginLeft: "auto" }),
+    }}>
+    <Btn size={tool} label={copied ? "✓ COPIED" : "COPY"} color={quiet}
+    onClick={copy} disabled={records.length === 0} />
+    <Btn size={tool} label="DOWNLOAD" color={quiet}
+    onClick={download} disabled={records.length === 0} />
+    <Btn size={tool}
+    label={clearing ? "CLEARING…" : armed ? "CLICK AGAIN TO CONFIRM" : "CLEAR"}
+    color={armed ? palette.red : quiet}
+    onClick={clearLogs} disabled={clearing || allRecords.length === 0} />
+    </div>
+    </div>
+    </div>
+  );
 };

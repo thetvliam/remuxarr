@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { fmtClock, fmtDay } from "../../utils";
-import { foldLabel, lineKey, pathPieces, sourceName, splitMessage } from "./logLines";
+import { foldLabel, hitParts, lineKey, linePieces, sourceName, splitMessage } from "./logLines";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * LOG ROW
@@ -16,6 +16,9 @@ import { foldLabel, lineKey, pathPieces, sourceName, splitMessage } from "./logL
  * of 32 to 131px, measured at 390px wide, and a quarter of the lines in a
  * real log came out taller than the whole viewer.
  *
+ * A job named in a message is a link to its other lines (`onJob`), and what
+ * `search` finds is marked.
+ *
  * Memoised, and the list hands it the same record for as long as a line is
  * kept, so a poll draws the new lines only.
  ═══════════════════════════════════════════════════════════════════════════ */
@@ -26,7 +29,9 @@ import { foldLabel, lineKey, pathPieces, sourceName, splitMessage } from "./logL
 // shown ERROR lines too.
 export const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
 
-export const LogRow = memo(function LogRow({ record, striped, newDay, stacked, open, onToggle }) {
+export const LogRow = memo(function LogRow({
+  record, striped, newDay, stacked, search, open, onToggle, onJob,
+}) {
   const { palette, type, space, radius, surface, levelColor } = useTheme();
   const { level, module, ts } = record;
   const message = splitMessage(record.message);
@@ -38,9 +43,35 @@ export const LogRow = memo(function LogRow({ record, striped, newDay, stacked, o
   const notable = LEVEL_ORDER[level] >= LEVEL_ORDER.WARNING;
   const failed = LEVEL_ORDER[level] >= LEVEL_ORDER.ERROR;
 
-  const withFolders = (text) => pathPieces(text).map((piece, i) => (
-    <span key={i} style={piece.folder ? { color: surface.logMeta } : undefined}>{piece.text}</span>
-  ));
+  const marked = (parts) => parts.map((part, i) => (part.hit
+    ? <mark key={i} style={{ background: palette.amber, color: surface.logBg }}>{part.text}</mark>
+    : part.text));
+
+  const drawn = (text) => linePieces(text, search).map(({ folder, job, parts }, i) => (job
+    ? (
+      <button
+      key={i}
+      type="button"
+      onClick={() => onJob(job)}
+      title={`Show every line that names ${job}`}
+      style={{
+        padding: 0,
+        background: "transparent",
+        border: "none",
+        color: palette.blue,
+        font: "inherit",
+        textDecoration: "underline",
+        textUnderlineOffset: 3,
+        cursor: "pointer",
+        // Part of the sentence it is in, so it is selected with it.
+        userSelect: "text", WebkitUserSelect: "text",
+      }}
+      >
+      {marked(parts)}
+      </button>
+    ) : (
+      <span key={i} style={folder ? { color: surface.logMeta } : undefined}>{marked(parts)}</span>
+    )));
 
   const meta = (
     <>
@@ -55,20 +86,20 @@ export const LogRow = memo(function LogRow({ record, striped, newDay, stacked, o
     title={module}
     style={{ marginLeft: stacked ? "auto" : 0, overflow: "hidden", textOverflow: "ellipsis" }}
     >
-    {sourceName(module)}
+    {marked(hitParts(sourceName(module), search))}
     </span>
     </>
   );
 
   const body = (
     <div style={{ color: surface.logText, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-    {withFolders(message.first)}
+    {drawn(message.first)}
     {message.more > 0 && (
       <>
       <div>
       <button
       type="button"
-      onClick={() => onToggle(lineKey(record))}
+      onClick={() => onToggle(lineKey(record), !open)}
       aria-expanded={open}
       style={{
         // A finger needs more to aim at than a pointer.
@@ -88,7 +119,7 @@ export const LogRow = memo(function LogRow({ record, striped, newDay, stacked, o
       {foldLabel(message, open)}
       </button>
       </div>
-      {open && <div>{withFolders(message.rest)}</div>}
+      {open && <div>{drawn(message.rest)}</div>}
       </>
     )}
     </div>
