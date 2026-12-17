@@ -40,6 +40,7 @@ from app.config import settings as app_settings
 from app.core.ffmpeg import (
     KEEP_STREAM_FLAGS, CoverArt, cover_attach_args, dolby_vision_args, find_matroska_covers,
 )
+from app.core.hard_links import forge_refusal
 from app.core.mkvtoolnix import bcp47_languages, is_statistics_tag, with_bcp47
 from app.core.probe import (DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
                             rebuilt_track_indices, probe_file, recording_signs)
@@ -663,12 +664,20 @@ def get_candidates(
 
 
 def queue_forge_job(db: Session, file_id: int):
-    """Create and persist a pending forge job. Returns the new Ac3ForgeJob."""
+    """
+    Create and persist a pending forge job. Returns the new Ac3ForgeJob.
+
+    Raises ValueError, whose text the route shows the user, for a file that
+    cannot be forged.
+    """
     from app.database.models import Ac3ForgeJob, MediaFile, Track
 
     media = db.get(MediaFile, file_id)
     if not media:
         raise ValueError(f"MediaFile {file_id} not found")
+    refusal = forge_refusal(get_app_settings(db), media.path)
+    if refusal:
+        raise ValueError(refusal)
 
     aac_track = (
         db.query(Track)
@@ -1002,7 +1011,8 @@ def load_forge_job_data(job_id: int) -> dict | None:
     An ADD resolves the AAC 5.1 track and the audio count from the probe
     via resolve_forge_aac_for_add, and stores them on the job in place of
     the values recorded when it was queued. No AAC 5.1 track left fails
-    the job, file untouched.
+    the job, file untouched. So does a file with another hard link while
+    Hold Hard-Linked Files is on, before the probe.
 
     For UNDO jobs it resolves the forge AC3's CURRENT position via
     resolve_forge_ac3_for_undo (see its docstring for why the stored
@@ -1037,6 +1047,13 @@ def load_forge_job_data(job_id: int) -> dict | None:
         media: MediaFile | None = db.get(MediaFile, job.file_id)
         if not media or not os.path.exists(media.path):
             finish_forge_job(job_id, False, None, "File not found on disk")
+            return None
+
+        # Asked when the job was queued as well. The link, or the setting,
+        # can have come since.
+        refusal = None if job.is_undo else forge_refusal(get_app_settings(db), media.path)
+        if refusal:
+            finish_forge_job(job_id, False, None, refusal)
             return None
 
         undo_audio_output_index: int | None = None

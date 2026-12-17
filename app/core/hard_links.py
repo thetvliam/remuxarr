@@ -21,6 +21,9 @@ download changes nothing but the link count, which takes a stat of every held
 file to notice, and a scan already does that to the whole library. A timer
 would do it to files whose disks may be asleep.
 
+AC3 Forge has a queue of its own and refuses such a file instead
+(forge_refusal). A revert and a Forge undo go ahead.
+
 The count is all that is asked. The other name cannot be found from it, and
 need not be inside a library or even visible in the container. Inode numbers
 are not compared: Unraid's forum has linked files on a user share showing two
@@ -51,6 +54,21 @@ def must_hold(app_cfg: dict, path: str, is_dry_run: bool | None) -> bool:
     return (bool(app_cfg.get("hold_hard_linked_files"))
             and not is_dry_run
             and link_count(path) > 1)
+
+
+def forge_refusal(app_cfg: dict, path: str) -> str | None:
+    """
+    Why AC3 Forge may not add a track to this file now, or None.
+
+    Refused rather than held: the user picks the file and is there to be
+    told, where a job found by a scan has nobody to tell. Only an add asks.
+    An undo is let through, as a revert is.
+    """
+    if not must_hold(app_cfg, path, False):
+        return None
+    return ("This file has another hard link, usually a download that is still "
+            "seeding, and Hold Hard-Linked Files is on. The file was not "
+            "changed. Add it again once that link is gone.")
 
 
 def refresh_holds(db: Session, app_cfg: dict) -> None:

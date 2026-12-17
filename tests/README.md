@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3622 tests across 163 test files, plus 1114 frontend tests under
+3626 tests across 163 test files, plus 1116 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 

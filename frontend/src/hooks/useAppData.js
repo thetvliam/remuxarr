@@ -5,10 +5,11 @@ import { useWebSocket } from "./useWebSocket";
 import { useBreakpoint } from "./useBreakpoint";
 import { useRouting } from "./useRouting";
 
-// How long a toast stays up, and how long a failed revert's stays: its
-// reason runs to a sentence or two and is recorded nowhere else.
+// How long a toast stays up, and how long one stays whose reason runs to a
+// sentence or two and is recorded nowhere else: a failed revert's, and that of
+// a file AC3 Forge will not take.
 export const TOAST_MS = 5000;
-export const REVERT_FAILURE_TOAST_MS = 15000;
+export const REASON_TOAST_MS = 15000;
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  useAppData
@@ -384,7 +385,7 @@ export function useAppData() {
               toast(`Reverted: ${basename(msg.restored_path || "")}`, "success");
             } else {
               toast(`Revert failed${msg.error ? `: ${String(msg.error)}` : ""}`,
-                    "error", REVERT_FAILURE_TOAST_MS);
+                    "error", REASON_TOAST_MS);
             }
             break;
 

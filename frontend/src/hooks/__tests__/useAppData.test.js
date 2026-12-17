@@ -85,7 +85,7 @@ vi.mock("../useWebSocket", () => ({
   useWebSocket: (url, onMessage) => { ws.url = url; ws.onMessage = onMessage; return true; },
 }));
 
-const { useAppData, TOAST_MS, REVERT_FAILURE_TOAST_MS } = await import("../useAppData");
+const { useAppData, TOAST_MS, REASON_TOAST_MS } = await import("../useAppData");
 const { useActions } = await import("../useActions");
 
 /* ── Harness ────────────────────────────────────────────────────────────── */
@@ -1039,7 +1039,7 @@ describe("useAppData — revert_complete", () => {
     act(() => { vi.advanceTimersByTime(TOAST_MS + 100); });
     expect(result.current.toasts.at(-1)?.msg).toContain("timed out");
 
-    act(() => { vi.advanceTimersByTime(REVERT_FAILURE_TOAST_MS - TOAST_MS); });
+    act(() => { vi.advanceTimersByTime(REASON_TOAST_MS - TOAST_MS); });
     expect(result.current.toasts).toHaveLength(0);
   });
 

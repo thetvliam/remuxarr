@@ -62,7 +62,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Added
 
-- **Hold Hard-Linked Files**, in Settings, Library. Processing a file that is hard-linked to a download still seeding breaks the link, and the two copies then take their space twice. With this on, such a file stays in the queue, marked HELD, and is processed after the first scan that finds the other link gone. It is off unless you turn it on.
+- **Hold Hard-Linked Files**, in Settings, Library. Processing a file that is hard-linked to a download still seeding breaks the link, and the two copies then take their space twice. With this on, such a file stays in the queue, marked HELD, and is processed after the first scan that finds the other link gone. AC3 Forge will not add a track to it until then either. It is off unless you turn it on.
 
 ## Changed
 

@@ -615,8 +615,10 @@ SETTINGS_SCHEMA = [
                        "other link gone. A file stays held for as long as "
                        "any other name for it exists, including one in your "
                        "library or in a backup made with hard links. Turning "
-                       "this off releases everything held. Reverting a file "
-                       "is not affected, and neither is AC3 Forge.",
+                       "this off releases everything held. AC3 Forge does "
+                       "not add a track to such a file either. Reverting a "
+                       "file or undoing an AC3 Forge run still breaks the "
+                       "link.",
     },
     {
         "key":         "prefer_mp4_container",

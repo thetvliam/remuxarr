@@ -39,6 +39,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { useActions } from "../useActions";
+import { REASON_TOAST_MS } from "../useAppData";
 
 /* ── Harness ────────────────────────────────────────────────────────────── */
 
@@ -387,6 +388,27 @@ describe("useActions — what a retry says it did", () => {
 
     expect(deps.setModal).not.toHaveBeenCalled();
     expect(deps.toast).toHaveBeenCalledWith("Could not re-queue Movie.mkv", "error");
+  });
+});
+
+/* A file AC3 Forge refuses for its hard links is one the user can do something
+ * about, and the Forge page shows the reason nowhere else. Mutant recorded in
+ * tests/test_hard_linked_files.py. */
+describe("useActions — a file the forge will not take", () => {
+  it("gives the server's reason, for long enough to read it", async () => {
+    mockFetch({ ok: false, body: { detail: "This file has another hard link." } });
+    await useSubject().forgeAdd(7);
+
+    expect(deps.toast).toHaveBeenCalledWith(
+      "Could not add to the forge queue: This file has another hard link.",
+      "error", REASON_TOAST_MS);
+  });
+
+  it("says so without one when the request never arrived", async () => {
+    mockFetch({ throws: true });
+    await useSubject().forgeAdd(7);
+
+    expect(deps.toast).toHaveBeenCalledWith("Could not add to the forge queue", "error");
   });
 });
 

@@ -19,13 +19,14 @@ in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
 test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
 App, useAppData and useActions' own tests.
 
-Verified by mutation, 40 applied, 40 killed, here and in the files above.
-Thirty-eight ran against the whole suite before these tests existed, with
-five test rigs that start the real worker changed to put worker._hold_seen
-back. Three were killed there and are not claimed: the setting ignored and
-the default turned on (both by test_output_name_taken's hard-linked file),
-and queue_changed not broadcast (test_ws_manager). The rest survived, and
-each is now killed by a test written for it:
+Verified by mutation, 46 applied, 46 killed, here and in the files above.
+Forty are the hold's and six AC3 Forge's. Of the forty, thirty-eight ran
+against the whole suite before these tests existed, with five test rigs that
+start the real worker changed to put worker._hold_seen back. Three were killed
+there and are not claimed: the setting ignored and the default turned on (both
+by test_output_name_taken's hard-linked file), and queue_changed not broadcast
+(test_ws_manager). The rest survived, and each is now killed by a test written
+for it:
 
   * Which files: three links needed instead of two; a file that cannot be
     read taken as linked; a dry run held.
@@ -48,6 +49,13 @@ each is now killed by a test written for it:
 Two were thought of while the tests were written, so they are no evidence
 about the suite before them: the setting acted on only while the worker is
 not paused, and the claim passing over a null flag.
+
+AC3 Forge refusing a linked file came in the commit after. Its six all
+survived the whole suite as that commit found it, and each is killed by a
+test written for it: no check when the file is added, or when the job's turn
+comes; the setting ignored; an undo refused as well; and, in useActions'
+tests, the server's reason left out of the message, or shown only as long as
+a short one.
 """
 import asyncio
 import json
@@ -64,12 +72,13 @@ from sqlalchemy.orm import sessionmaker
 import app.core.hard_links as hard_links
 import app.core.worker as worker
 import app.database.session as session_module
+from app.api.routes import forge as forge_routes
 from app.api.routes import queue as queue_routes
 from app.api.routes import revert as revert_routes
-from app.core import scanner
+from app.core import forge, scanner
 from app.core.decision import ProcessingDecision
-from app.database.models import (AppSetting, Base, MediaFile, QueueItem,
-                                 RevertPoint)
+from app.database.models import (Ac3ForgeJob, AppSetting, Base, MediaFile,
+                                 QueueItem, RevertPoint)
 from tests.engine_disposal import dispose_after_test
 
 
@@ -447,3 +456,107 @@ def test_a_revert_is_refused_while_a_held_job_waits(lib):
 
     assert refused.value.status_code == 409
     assert "pending in the queue" in refused.value.detail
+
+
+# ── AC3 Forge ────────────────────────────────────────────────────────────────
+#
+# Forge has a queue of its own and refuses such a file instead of holding it:
+# when the user adds it, and again when the job's turn comes.
+
+def _audio(index, codec):
+    return {"index": index, "codec_type": "audio", "codec_name": codec,
+            "channels": 6, "channel_layout": "5.1", "tags": {"language": "eng"},
+            "disposition": {"default": int(index == 1)}}
+
+
+@pytest.fixture
+def forge_lib(lib, monkeypatch):
+    """lib with files Forge takes: an MP4 with one AAC 5.1 track. probe_as
+    changes the audio a later probe finds."""
+    audio = ["aac"]
+    probed = []
+
+    def probe(path, *_a, **_kw):
+        probed.append(path)
+        return {"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "1.0"},
+                "streams": [{"index": 0, "codec_type": "video", "codec_name": "h264"},
+                            *(_audio(n, codec) for n, codec in enumerate(audio, 1))]}
+
+    monkeypatch.setattr(scanner, "probe_file", probe)
+    monkeypatch.setattr(forge, "probe_file", probe)
+    monkeypatch.setattr(forge, "SessionLocal", lib.Session)
+
+    def add(name):
+        with lib.Session() as db:
+            file_id = db.query(MediaFile).filter(MediaFile.filename == name).one().id
+            return forge_routes.add_to_queue(
+                forge_routes.QueueForgeRequest(file_id=file_id), db=db)["id"]
+
+    def jobs():
+        with lib.Session() as db:
+            return [(j.status, j.error_message) for j in db.query(Ac3ForgeJob)]
+
+    def probe_as(*codecs):
+        audio[:] = codecs
+
+    lib.add, lib.jobs, lib.probe_as, lib.probed = add, jobs, probe_as, probed
+    return lib
+
+
+def test_forge_refuses_to_queue_a_linked_file_and_says_why(forge_lib):
+    """The single file beside it is taken, so it is the link that decides."""
+    forge_lib.film("Linked.mp4", linked=True)
+    forge_lib.film("Single.mp4")
+    forge_lib.scan()
+
+    with pytest.raises(HTTPException) as refused:
+        forge_lib.add("Linked.mp4")
+
+    assert refused.value.status_code == 400
+    assert "another hard link" in refused.value.detail
+    assert forge_lib.jobs() == []
+
+    forge_lib.add("Single.mp4")
+    assert forge_lib.jobs() == [("pending", None)]
+
+
+def test_forge_takes_a_linked_file_with_the_setting_off(forge_lib):
+    forge_lib.settings(hold_hard_linked_files=False)
+    forge_lib.film("Linked.mp4", linked=True)
+    forge_lib.scan()
+
+    job_id = forge_lib.add("Linked.mp4")
+
+    assert forge.load_forge_job_data(job_id) is not None
+
+
+def test_a_forge_job_is_refused_when_its_file_was_linked_while_it_waited(forge_lib):
+    forge_lib.film("Film.mp4")
+    forge_lib.scan()
+    job_id = forge_lib.add("Film.mp4")
+    forge_lib.link("Film.mp4")
+    probes = len(forge_lib.probed)
+
+    assert forge.load_forge_job_data(job_id) is None
+
+    (status, error), = forge_lib.jobs()
+    assert status == "failed"
+    assert "another hard link" in error
+    assert len(forge_lib.probed) == probes
+
+
+def test_undoing_a_forge_run_goes_ahead_on_a_linked_file(forge_lib):
+    """The user's decision, as a revert is."""
+    forge_lib.film("Film.mp4")
+    forge_lib.scan()
+    job_id = forge_lib.add("Film.mp4")
+    with forge_lib.Session() as db:
+        db.query(Ac3ForgeJob).update({"status": "processing", "is_undo": True})
+        db.commit()
+    forge_lib.link("Film.mp4")
+    forge_lib.probe_as("aac", "ac3")
+
+    data = forge.load_forge_job_data(job_id)
+
+    assert data is not None
+    assert data["undo_audio_output_index"] == 1
