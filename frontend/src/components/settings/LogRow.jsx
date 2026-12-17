@@ -16,6 +16,10 @@ import { foldLabel, hitParts, lineKey, linePieces, sourceName, splitMessage } fr
  * of 32 to 131px, measured at 390px wide, and a quarter of the lines in a
  * real log came out taller than the whole viewer.
  *
+ * `wide` has room for every source's name in full. `wrap` off keeps each
+ * message's first line to one row, cut short where it runs out, and lets what
+ * is folded under it scroll sideways.
+ *
  * A job named in a message is a link to its other lines (`onJob`), and what
  * `search` finds is marked.
  *
@@ -30,7 +34,7 @@ import { foldLabel, hitParts, lineKey, linePieces, sourceName, splitMessage } fr
 export const LEVEL_ORDER = { DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3, CRITICAL: 4 };
 
 export const LogRow = memo(function LogRow({
-  record, striped, newDay, stacked, search, open, onToggle, onJob,
+  record, striped, newDay, stacked, wide = false, wrap = true, search, open, onToggle, onJob,
 }) {
   const { palette, type, space, radius, surface, levelColor } = useTheme();
   const { level, module, ts } = record;
@@ -93,7 +97,11 @@ export const LogRow = memo(function LogRow({
 
   const body = (
     <div style={{ color: surface.logText, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-    {drawn(message.first)}
+    {wrap ? drawn(message.first) : (
+      <div style={{ whiteSpace: "pre", overflow: "hidden", textOverflow: "ellipsis" }}>
+      {drawn(message.first)}
+      </div>
+    )}
     {message.more > 0 && (
       <>
       <div>
@@ -119,7 +127,11 @@ export const LogRow = memo(function LogRow({
       {foldLabel(message, open)}
       </button>
       </div>
-      {open && <div>{drawn(message.rest)}</div>}
+      {open && (
+        <div style={wrap ? undefined : { whiteSpace: "pre", overflowX: "auto" }}>
+        {drawn(message.rest)}
+        </div>
+      )}
       </>
     )}
     </div>
@@ -150,8 +162,9 @@ export const LogRow = memo(function LogRow({
       ...(stacked ? {} : {
         display: "grid",
         // ch is a character's width in the log's own font, so the columns
-        // fit their text in every theme. Longer sources are cut short.
-        gridTemplateColumns: "8ch 8ch 10ch minmax(0, 1fr)",
+        // fit their text in every theme. A source longer than 10 is cut
+        // short on the page; none is longer than 18.
+        gridTemplateColumns: `8ch 8ch ${wide ? 18 : 10}ch minmax(0, 1fr)`,
         columnGap: space.md,
       }),
     }}>

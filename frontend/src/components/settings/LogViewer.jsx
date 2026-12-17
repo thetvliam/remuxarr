@@ -1,7 +1,9 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { useTheme, alpha, ALPHA } from "../../theme";
+import { useTheme, alpha, ALPHA, LAYER } from "../../theme";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 import { useBreakpoint } from "../../hooks/useBreakpoint";
+import { useOverlay } from "../../hooks/useOverlay";
+import { useRemembered } from "../../hooks/useRemembered";
 import { copyText, downloadText } from "../../saveText";
 import { fmtStamp } from "../../utils";
 import { Btn } from "../atoms/Btn";
@@ -9,7 +11,7 @@ import { LED } from "../atoms/LED";
 import { SegmentedControl } from "../atoms/SegmentedControl";
 import { LogRow, LEVEL_ORDER } from "./LogRow";
 import { SectionHeader } from "./SectionHeader";
-import { keepKnown, lineKey, logText, sameDay, searchFor, splitMessage } from "./logLines";
+import { keepKnown, lineKey, logText, sameDay, searchFor, sourceName, splitMessage } from "./logLines";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * LOG VIEWER
@@ -24,10 +26,16 @@ import { keepKnown, lineKey, logText, sameDay, searchFor, splitMessage } from ".
  * The list follows the newest line, and says LIVE, until the reader scrolls
  * up. Scrolling back to the end, or JUMP TO NEWEST, follows again.
  *
- * While it does not, the line being read stays where it is. The backend keeps
- * a fixed number of records, so once that is reached every poll that brings
- * lines at the bottom takes as many from the top, and the text slid up under
- * the reader: measured in Chromium, by about 20 lines for a poll of 20.
+ * FULL SCREEN lays the same viewer over the whole window, with room for the
+ * source filter, the text size and wrapping. It is the same elements in
+ * another layout, not a second viewer, so the search, the messages that are
+ * open and the reader's place are simply still there, both ways.
+ *
+ * While it does not follow, the line being read stays where it is. The
+ * backend keeps a fixed number of records, so once that is reached every poll
+ * that brings lines at the bottom takes as many from the top, and the text
+ * slid up under the reader: measured in Chromium, by about 20 lines for a
+ * poll of 20.
  ═══════════════════════════════════════════════════════════════════════════ */
 
 // What each button shows: that level and everything above it. No INFO: the
@@ -41,10 +49,18 @@ const passes = (record, level) =>
 // it still had.
 const LIMIT = 500;
 
+// The log's text in full screen, in pixels.
+const SIZE = { min: 10, max: 18 };
+const storedSize = (text) => {
+  const size = Number(text);
+  return Number.isInteger(size) && size >= SIZE.min && size <= SIZE.max ? size : undefined;
+};
+const storedWrap = (text) => ({ true: true, false: false })[text];
+
 /* The line at the top of the visible part of the log, and how far below the
  * box's top edge it starts (less than zero when it is cut off there). `shown`
- * is the rows on screen, in order: one child of `el` each. Null when there are none, since the one child is then the "no
- * records" message. */
+ * is the rows on screen, in order: one child of `el` each. Null when there are
+ * none, since the one child is then the "no records" message. */
 const topLine = (el, shown) => {
   const edge = el.getBoundingClientRect().top;
   const rows = [...el.children].map(row => row.getBoundingClientRect());
@@ -59,6 +75,11 @@ export const LogViewer = ({ api, toast, first = false }) => {
   const [allRecords,  setAllRecords]  = useState([]);
   const [level,       setLevel]       = useState("ALL");
   const [query,       setQuery]       = useState("");
+  const [source,      setSource]      = useState(null);   // a sourceName, or every one
+  const [full,        setFull]        = useState(false);
+  const [options,     setOptions]     = useState(false);  // full screen's panel, on a phone
+  const [size,        setSize]        = useRemembered("remuxarr.logTextSize", storedSize, type.size.md);
+  const [wrapped,     setWrapped]     = useRemembered("remuxarr.logWrap", storedWrap, true);
   const [following,   setFollowing]   = useState(true);
   const [updating,    setUpdating]    = useState(null);  // the last poll worked; null before one has
   const [clearing,    setClearing]    = useState(false);
@@ -67,6 +88,10 @@ export const LogViewer = ({ api, toast, first = false }) => {
   const [opened,      setOpened]      = useState(() => new Map());
   const { armed, arm, disarm } = useArmedConfirm();
 
+  const rootRef      = useRef(null);
+  const optionsRef   = useRef(null);
+  const openerRef    = useRef(null);  // holds FULL SCREEN, which has the focus back after it
+  const moreRef      = useRef(null);  // and the button the panel's focus goes back to
   const scrollRef    = useRef(null);
   const shownRef     = useRef([]);    // the rows on screen
   const placeRef     = useRef(null);  // the reader's place: topLine(), and the
@@ -127,8 +152,9 @@ export const LogViewer = ({ api, toast, first = false }) => {
 
   // ── Which lines are listed ───────────────────────────────────────────────
   const search = useMemo(() => searchFor(query), [query]);
-  const found  = useMemo(() => (search ? allRecords.filter(search.matches) : allRecords),
-                         [allRecords, search]);
+  const found  = useMemo(() => allRecords.filter(r =>
+    (source === null || sourceName(r.module) === source) && (!search || search.matches(r))),
+                         [allRecords, search, source]);
   const records = useMemo(() => found.filter(r => passes(r, level)), [found, level]);
 
   /* Stripes alternate from the first line's own, not from the top of the
@@ -149,10 +175,10 @@ export const LogViewer = ({ api, toast, first = false }) => {
   // ── Following, or holding the reader's place ───────────────────────────
   /* Pinned to the newest line when following, and otherwise scrolled by as
    * much as the line being read has moved on screen, which puts it back. When
-   * that line has gone (dropped by the backend, or hidden by the level or
-   * the search), the first one after it goes to the top instead. With none after
-   * it, every line left was above it: the list now ends there, and the
-   * browser has already brought the box back to its end.
+   * that line has gone (dropped by the backend, or hidden by the level, the
+   * source or the search), the first one after it goes to the top instead.
+   * With none after it, every line left was above it: the list now ends there,
+   * and the browser has already brought the box back to its end.
    *
    * Some browsers do this by themselves for rows with stable keys (scroll
    * anchoring); Safari does not. Where one has, the line is already back
@@ -178,7 +204,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
     if (following) el.scrollTop = el.scrollHeight;
     else if (place) hold(place);
     settledRef.current = el.scrollTop;
-  }, [rows, following]);
+  }, [rows, following, full, size, wrapped]);
 
   /* At the end, or within 40px of it, is following. A list with nothing to
    * scroll says neither, and leaves things as they are. */
@@ -231,6 +257,46 @@ export const LogViewer = ({ api, toast, first = false }) => {
       ? new Map([...was].filter(([, open]) => open)) : was));
   }, [notePlace]);
 
+  const showSource = (to) => { notePlace(); setSource(to); };
+
+  const showAll = useCallback((to) => {
+    setLevel("ALL");
+    setSource(null);
+    searchTo(to);
+  }, [searchTo]);
+
+  // ── Full screen ──────────────────────────────────────────────────────────
+  // Everything that lays the same lines out again: the place is noted first.
+  const resize = (by) => { notePlace(); setSize(size + by); };
+  const wrapLines = (to) => { notePlace(); setWrapped(to); };
+
+  const enterFull = () => { notePlace(); setFull(true); };
+  const exitFull = () => {
+    notePlace();
+    setFull(false);
+    setOptions(false);
+    // Its control is only in full screen: kept, it would go on hiding lines
+    // with nothing on the page to say so.
+    setSource(null);
+  };
+  const panel = full && isMobile && options;
+
+  useOverlay({ open: full, onClose: exitFull, rootRef, onTop: !panel });
+  useOverlay({ open: panel, onClose: () => setOptions(false), rootRef: optionsRef });
+
+  // To the log itself, which a keyboard can then scroll, and not to the search
+  // box, which would bring a phone's keyboard up over it. Then back to what
+  // opened it.
+  const wasRef = useRef({ full: false, panel: false });
+  useEffect(() => {
+    const was = wasRef.current;
+    wasRef.current = { full, panel };
+    const to = panel ? optionsRef.current?.querySelector("button")
+      : full ? (was.panel ? moreRef.current : scrollRef.current)
+      : was.full ? openerRef.current?.querySelector("button") : null;
+    to?.focus({ preventScroll: true });
+  }, [full, panel]);
+
   // ── Copy and download ────────────────────────────────────────────────────
   useEffect(() => {
     if (!copied) return;
@@ -276,24 +342,12 @@ export const LogViewer = ({ api, toast, first = false }) => {
   const quiet  = surface.logMeta;
   const lines  = (n) => `${n} line${n === 1 ? "" : "s"}`;
 
-  return (
-    <div>
-    <SectionHeader label="Application Logs" first={first} />
+  /* ── The parts, which the page and full screen arrange differently ─────── */
 
-    {/* Which lines. The top margin is the gap under the heading's rule. */}
-    <div style={{
-      display: "flex",
-      // The level buttons as tall as the search box beside them.
-      alignItems: "stretch",
-      gap: space.sm,
-      marginTop: space.lg,
-      marginBottom: space.sm,
-      flexWrap: "wrap",
-    }}>
-    {/* The colours are the same map the log rows use, rather than a second
-      * copy of it: an inline ternary that listed INFO, WARNING and ERROR and
-      * sent everything else to red once agreed with levelColor only by
-      * coincidence. */}
+  /* The colours are the same map the log rows use, rather than a second copy
+   * of it: an inline ternary that listed INFO, WARNING and ERROR and sent
+   * everything else to red once agreed with levelColor only by coincidence. */
+  const levels = (
     <SegmentedControl
     label="Log level"
     value={level}
@@ -307,7 +361,10 @@ export const LogViewer = ({ api, toast, first = false }) => {
       color: levelColor[value] ?? palette.text,
     }))}
     />
-    <div style={{ position: "relative", flex: "1 1 200px", minWidth: 0 }}>
+  );
+
+  const searchBox = (
+    <div style={{ position: "relative", flex: full && !isMobile ? "0 1 340px" : "1 1 200px", minWidth: 0 }}>
     <input
     type="text"
     aria-label="Search the log"
@@ -318,6 +375,8 @@ export const LogViewer = ({ api, toast, first = false }) => {
     onChange={e => searchTo(e.target.value)}
     style={{
       width: "100%",
+      // As tall as what it is beside.
+      height: "100%",
       boxSizing: "border-box",
       minHeight: isMobile ? 44 : undefined,
       padding: `${space.xs}px ${space.xxxl}px ${space.xs}px ${space.md}px`,
@@ -350,10 +409,265 @@ export const LogViewer = ({ api, toast, first = false }) => {
       </button>
     )}
     </div>
-    </div>
+  );
 
-    {/* The log. */}
-    <div style={{ position: "relative" }}>
+  const status = (
+    <>
+    {updating && following && (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: space.xs, color: palette.green }}>
+      <LED color={palette.green} pulse />LIVE
+      </span>
+    )}
+    {updating === false && <span style={{ color: palette.amber }}>NOT UPDATING</span>}
+    <span>
+    {records.length === allRecords.length
+      ? lines(allRecords.length)
+      : `${records.length} of ${lines(allRecords.length)}`}
+    </span>
+    </>
+  );
+
+  const actions = (
+    <>
+    <Btn size={tool} label={copied ? "✓ COPIED" : "COPY"} color={quiet}
+    onClick={copy} disabled={records.length === 0} />
+    <Btn size={tool} label="DOWNLOAD" color={quiet}
+    onClick={download} disabled={records.length === 0} />
+    <Btn size={tool}
+    label={clearing ? "CLEARING…" : armed ? "CLICK AGAIN TO CONFIRM" : "CLEAR"}
+    color={armed ? palette.red : quiet}
+    onClick={clearLogs} disabled={clearing || allRecords.length === 0} />
+    </>
+  );
+
+  const textSize = (
+    <div role="group" aria-label="Text size" style={{ display: "flex", gap: space.xs }}>
+    <Btn size={tool} label="A−" name="Smaller text" color={quiet}
+    onClick={() => resize(-1)} disabled={size <= SIZE.min} />
+    <Btn size={tool} label="A+" name="Larger text" color={quiet}
+    onClick={() => resize(1)} disabled={size >= SIZE.max} />
+    </div>
+  );
+
+  const fullScreen = (
+    <div ref={openerRef} style={{ display: "flex", minWidth: isMobile ? 120 : undefined }}>
+    <Btn size={tool} label="FULL SCREEN" color={palette.amber} onClick={enterFull} />
+    </div>
+  );
+
+  const sources = [...new Set([...allRecords.map(r => sourceName(r.module)), ...(source ? [source] : [])])].sort();
+  const bar = {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: space.sm,
+    padding: `${space.sm}px ${isMobile ? space.md : space.xl}px`,
+    background: palette.card,
+    color: quiet,
+    fontSize: type.size.sm,
+  };
+
+  const iconButton = {
+    flexShrink: 0,
+    width: 44,
+    height: 44,
+    padding: 0,
+    background: "transparent",
+    borderRadius: radius.sm,
+    fontFamily: type.family,
+    fontSize: type.size.lg,
+    cursor: "pointer",
+  };
+
+  const onPage = (
+    <div>
+    <SectionHeader label="Application Logs" first={first} aside={isMobile ? fullScreen : undefined} />
+    {/* The top margin is the gap under the heading's rule. */}
+    <div style={{
+      display: "flex",
+      // The level buttons as tall as the search box beside them.
+      alignItems: "stretch",
+      gap: space.sm,
+      marginTop: space.lg,
+      marginBottom: space.sm,
+      flexWrap: "wrap",
+    }}>
+    {levels}
+    {searchBox}
+    {!isMobile && fullScreen}
+    </div>
+    </div>
+  );
+
+  const acrossDesktop = (
+    <div style={{ borderBottom: `1px solid ${palette.border}` }}>
+    <div style={bar}>
+    <span style={{ color: palette.amber, fontSize: type.size.sm, letterSpacing: type.tracking.max, fontWeight: type.weight.bold }}>
+    APPLICATION LOGS
+    </span>
+    {status}
+    <div style={{ display: "flex", flexWrap: "wrap", gap: space.sm, marginLeft: "auto" }}>
+    {actions}
+    <Btn name="Exit full screen" color={palette.amber} onClick={exitFull}
+    label={<>✕ EXIT FULL SCREEN <span style={{ color: quiet }}>ESC</span></>} />
+    </div>
+    </div>
+    <div style={{ ...bar, alignItems: "stretch", background: palette.bg }}>
+    {levels}
+    <select
+    aria-label="Source"
+    value={source ?? ""}
+    onChange={e => showSource(e.target.value || null)}
+    style={{
+      padding: `${space.xs}px ${space.sm}px`,
+      background: palette.bg,
+      border: `1px solid ${source ? alpha(palette.amber, ALPHA.half) : palette.border}`,
+      borderRadius: radius.sm,
+      color: source ? palette.amber : palette.text,
+      fontFamily: type.family,
+      fontSize: type.size.md,
+      cursor: "pointer",
+    }}
+    >
+    <option value="">All sources</option>
+    {sources.map(name => <option key={name} value={name}>{name}</option>)}
+    </select>
+    {searchBox}
+    <div style={{ display: "flex", gap: space.sm, marginLeft: "auto" }}>
+    <Btn label={wrapped ? "■ WRAP" : "□ WRAP"} name="Wrap long lines" pressed={wrapped}
+    color={wrapped ? palette.green : quiet} onClick={() => wrapLines(!wrapped)} />
+    {textSize}
+    </div>
+    </div>
+    </div>
+  );
+
+  const abovePhone = (
+    <div style={{ ...bar, flexWrap: "nowrap", borderBottom: `1px solid ${palette.border}` }}>
+    {searchBox}
+    <button type="button" aria-label="Exit full screen" onClick={exitFull}
+    style={{ ...iconButton, border: `1px solid ${palette.amber}`, color: palette.amber }}>
+    ✕
+    </button>
+    </div>
+  );
+
+  const belowPhone = (
+    <div style={{ ...bar, borderTop: `1px solid ${palette.border}` }}>
+    {updating === false && <span style={{ flex: "1 0 100%", color: palette.amber }}>NOT UPDATING</span>}
+    <div style={{ flex: "1 1 0", minWidth: 0 }}>{levels}</div>
+    <button ref={moreRef} type="button" aria-label="Sources, text size and actions" onClick={() => setOptions(true)}
+    style={{
+      ...iconButton,
+      border: `1px solid ${source ? palette.amber : palette.border}`,
+      color: source ? palette.amber : quiet,
+    }}>
+    ☰
+    </button>
+    </div>
+  );
+
+  const panelTitle = {
+    marginRight: "auto",
+    color: palette.amber,
+    fontSize: type.size.xs,
+    fontWeight: type.weight.bold,
+    letterSpacing: type.tracking.max,
+  };
+  const overPhone = (
+    <div
+    ref={optionsRef}
+    role="dialog"
+    aria-modal="true"
+    aria-label="Log options"
+    style={{
+      position: "absolute", inset: 0,
+      // Over the chosen level button, which is raised above its neighbours.
+      zIndex: 2,
+      display: "flex", flexDirection: "column", justifyContent: "flex-end",
+      background: surface.modalScrimBg,
+    }}
+    // Anywhere outside the panel closes it.
+    onClick={e => { if (e.target === e.currentTarget) setOptions(false); }}
+    >
+    <div style={{
+      display: "flex",
+      flexDirection: "column",
+      gap: space.xl,
+      maxHeight: "85%",
+      overflowY: "auto",
+      padding: space.xl,
+      background: palette.card,
+      borderTop: `1px solid ${palette.border}`,
+      color: quiet,
+      fontSize: type.size.md,
+    }}>
+    <div style={{ display: "flex", alignItems: "center", gap: space.sm }}>
+    {status}
+    <div style={{ display: "flex", width: 96, marginLeft: "auto" }}>
+    <Btn size="touch" label="DONE" color={palette.amber} onClick={() => setOptions(false)} />
+    </div>
+    </div>
+    <div>
+    <div style={{ ...panelTitle, marginBottom: space.sm }}>SOURCE</div>
+    <div role="group" aria-label="Source" style={{ display: "flex", flexWrap: "wrap", gap: space.sm }}>
+    {[null, ...sources].map(name => {
+      const on = source === name;
+      return (
+        <button
+        key={name ?? ""}
+        type="button"
+        aria-pressed={on}
+        onClick={() => showSource(name)}
+        style={{
+          minHeight: 44,
+          padding: `0 ${space.lg}px`,
+          background: on ? alpha(palette.amber, ALPHA.low) : "transparent",
+          border: `1px solid ${on ? palette.amber : palette.border}`,
+          borderRadius: radius.sm,
+          color: on ? palette.amber : palette.text,
+          fontFamily: type.family,
+          fontSize: type.size.md,
+          cursor: "pointer",
+        }}
+        >
+        {name ?? "All sources"}
+        </button>
+      );
+    })}
+    </div>
+    </div>
+    <div style={{ display: "flex", alignItems: "center", gap: space.md }}>
+    <span style={panelTitle}>TEXT SIZE</span>
+    <span>{size}</span>
+    <div style={{ width: 128 }}>{textSize}</div>
+    </div>
+    <div style={{ display: "flex", gap: space.sm }}>{actions}</div>
+    </div>
+    </div>
+  );
+
+  // Full screen covers the app's header too, as its dialogs do.
+  const covering = full && {
+    position: "fixed",
+    inset: 0,
+    zIndex: LAYER.modal,
+    display: "flex",
+    flexDirection: "column",
+    background: palette.bg,
+  };
+
+  // The log keeps its place among its neighbours in every layout, so it is
+  // the same element in all of them.
+  return (
+    <div
+    ref={rootRef}
+    {...(full ? { role: "dialog", "aria-modal": true, "aria-label": "Application log, full screen" } : {})}
+    style={covering || undefined}
+    >
+    {full ? (isMobile ? abovePhone : acrossDesktop) : onPage}
+
+    <div style={{ position: "relative", ...(full ? { flex: "1 1 0", minHeight: 0 } : {}) }}>
     <div
     ref={scrollRef}
     onScroll={handleScroll}
@@ -364,15 +678,17 @@ export const LogViewer = ({ api, toast, first = false }) => {
     aria-live="off"
     tabIndex={0}
     style={{
-      // Never so tall that the page around it cannot be reached to scroll.
-      height: isMobile ? "min(488px, 70vh)" : "min(600px, 70vh)",
+      boxSizing: "border-box",
+      // On the page, never so tall that what is around it cannot be reached
+      // to scroll.
+      height: full ? "100%" : isMobile ? "min(488px, 70vh)" : "min(600px, 70vh)",
       overflowY: "auto",
       background: surface.logBg,
-      border: `1px solid ${palette.border}`,
-      borderRadius: radius.sm,
+      border: full ? "none" : `1px solid ${palette.border}`,
+      borderRadius: full ? 0 : radius.sm,
       padding: `${space.md}px 0`,
       fontFamily: type.mono,
-      fontSize: type.size.md,
+      fontSize: full ? size : type.size.md,
       lineHeight: type.leading.loose,
     }}
     >
@@ -383,7 +699,7 @@ export const LogViewer = ({ api, toast, first = false }) => {
         : (
           <>
           <div style={{ marginBottom: space.sm }}>No lines match.</div>
-          <Btn label="SHOW ALL LINES" color={quiet} onClick={() => { showLevel("ALL"); searchTo(""); }} />
+          <Btn label="SHOW ALL LINES" color={quiet} onClick={() => showAll("")} />
           </>
         )}
       </div>
@@ -397,10 +713,14 @@ export const LogViewer = ({ api, toast, first = false }) => {
           striped={striped}
           newDay={newDay}
           stacked={isMobile}
+          wide={full}
+          // A phone has no button for it: cut to one row of a phone's width,
+          // a message says little.
+          wrap={!full || isMobile || wrapped}
           search={search}
           open={opened.get(key) ?? foundInFold}
           onToggle={toggle}
-          onJob={searchTo}
+          onJob={showAll}
           />
         );
       })
@@ -434,42 +754,28 @@ export const LogViewer = ({ api, toast, first = false }) => {
     )}
     </div>
 
-    {/* How it is doing, and what to do with it. */}
-    <div style={{
-      display: "flex",
-      alignItems: "center",
-      flexWrap: "wrap",
-      gap: space.sm,
-      marginTop: space.sm,
-      color: quiet,
-      fontSize: type.size.sm,
-    }}>
-    {updating && following && (
-      <span style={{ display: "inline-flex", alignItems: "center", gap: space.xs, color: palette.green }}>
-      <LED color={palette.green} pulse />LIVE
-      </span>
+    {full ? isMobile && belowPhone : (
+      <div style={{
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: space.sm,
+        marginTop: space.sm,
+        color: quiet,
+        fontSize: type.size.sm,
+      }}>
+      {status}
+      <div style={{
+        display: "flex",
+        gap: space.sm,
+        ...(isMobile ? { flex: "1 0 100%" } : { marginLeft: "auto" }),
+      }}>
+      {actions}
+      </div>
+      </div>
     )}
-    {updating === false && <span style={{ color: palette.amber }}>NOT UPDATING</span>}
-    <span>
-    {records.length === allRecords.length
-      ? lines(allRecords.length)
-      : `${records.length} of ${lines(allRecords.length)}`}
-    </span>
-    <div style={{
-      display: "flex",
-      gap: space.sm,
-      ...(isMobile ? { flex: "1 0 100%" } : { marginLeft: "auto" }),
-    }}>
-    <Btn size={tool} label={copied ? "✓ COPIED" : "COPY"} color={quiet}
-    onClick={copy} disabled={records.length === 0} />
-    <Btn size={tool} label="DOWNLOAD" color={quiet}
-    onClick={download} disabled={records.length === 0} />
-    <Btn size={tool}
-    label={clearing ? "CLEARING…" : armed ? "CLICK AGAIN TO CONFIRM" : "CLEAR"}
-    color={armed ? palette.red : quiet}
-    onClick={clearLogs} disabled={clearing || allRecords.length === 0} />
-    </div>
-    </div>
+
+    {panel && overPhone}
     </div>
   );
 };

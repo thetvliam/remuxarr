@@ -55,12 +55,15 @@
  *   • a cleared log not followed
  *   • JUMP TO NEWEST losing the focus, and offered at the end too
  *   • LIVE while scrolled up
+ *
+ * Run again with full screen, one of them re-aimed: all killed. Full screen's
+ * own are in LogViewer.full.test.jsx.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LogViewer } from "../LogViewer";
-import { ThemeProvider } from "../../../theme";
+import { ThemeProvider, themes } from "../../../theme";
 
 /* ── A layout ─────────────────────────────────────────────────────────────── */
 
@@ -68,10 +71,17 @@ const BOX_TOP = 100;
 const BOX_HEIGHT = 380;
 
 const isBox = (el) => el?.getAttribute?.("role") === "log";
+/* A message's own height. A tall one has fewer rows across the whole window,
+ * and one with wrapping off; any of them grows with the text. */
+const textHeight = (row) => {
+  const size = parseFloat(row.parentElement.style.fontSize) / themes.terminal.type.size.md;
+  if (!row.textContent.includes("tall")) return 20.4 * size;
+  if (!row.closest('[role="dialog"]')) return 47.3 * size;
+  return (row.querySelector('[style*="white-space: pre;"]') ? 20.4 : 33.8) * size;
+};
 // A row under a day's heading ("WED 16 DEC") is taller by it, and one whose
 // folded lines are shown by those.
-const heightOf = (row) =>
-  (row.textContent.includes("tall") ? 47.3 : 20.4)
+const heightOf = (row) => textHeight(row)
   + (/^[A-Z]{3} \d/.test(row.textContent) ? 26.2 : 0)
   + (row.querySelector('[aria-expanded="true"]') ? 244.8 : 0);
 const contentHeight = (box) => [...box.children].reduce((sum, row) => sum + heightOf(row), 0);
@@ -174,6 +184,7 @@ const expectPlace = (n, at, run) =>
   expect(Math.abs(placeOf(n, run) - at)).toBeLessThan(1);
 
 beforeEach(() => {
+  localStorage.clear();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   undoLayout = layOut();
 });
@@ -452,6 +463,60 @@ describe("LogViewer — following again", () => {
 
     expect(following()).toBe(true);
     expect(box().scrollTop).toBe(furthest(box()));
+  });
+});
+
+describe("LogViewer — full screen while reading", () => {
+  const enter = () => fireEvent.click(screen.getByRole("button", { name: "FULL SCREEN" }));
+  const leave = () => fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+
+  it("keeps the line where it is on the way in and on the way out", async () => {
+    await renderViewer(lines(1, 100));
+    readFrom(40);
+
+    enter();
+    expectPlace(40, -7);
+    scrollTo(box().scrollTop + placeOf(62));
+    expectPlace(62, 0);
+
+    leave();
+    expectPlace(62, 0);
+    expect(following()).toBe(false);
+  });
+
+  it("goes on following for someone who was", async () => {
+    await renderViewer(lines(1, 100));
+    enter();
+    expect(box().scrollTop).toBe(furthest(box()));
+    leave();
+    expect(box().scrollTop).toBe(furthest(box()));
+    expect(following()).toBe(true);
+  });
+
+  it.each(["Larger text", "Wrap long lines"])("keeps it through %s", async (name) => {
+    await renderViewer(lines(1, 100));
+    enter();
+    // Read to since the last change, or the place noted then would do.
+    readFrom(40);
+    const before = contentHeight(box());
+
+    fireEvent.click(screen.getByRole("button", { name }));
+
+    expect(contentHeight(box())).not.toBe(before);
+    expectPlace(40, -7);
+  });
+});
+
+describe("LogViewer — choosing a source while reading", () => {
+  it("puts its next line at the top", async () => {
+    await renderViewer(lines(1, 120)
+      .map((r, i) => (i % 4 === 3 ? { ...r, module: "app.core.ffmpeg" } : r)));
+    fireEvent.click(screen.getByRole("button", { name: "FULL SCREEN" }));
+    readFrom(41);
+
+    fireEvent.change(screen.getByLabelText("Source"), { target: { value: "ffmpeg" } });
+
+    expectPlace(44, 0);
   });
 });
 

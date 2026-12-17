@@ -16,13 +16,15 @@ import { useTheme } from "../../theme";
 // share of a row of them: the log viewer's actions on a phone. Its label may
 // break over two lines, as CLICK AGAIN TO CONFIRM has to in a third of one.
 //
+// `name` is what a screen reader calls it, when the label is a symbol.
+//
 // Disabled differs by size. An sm button greys itself, and so does a touch one. An md button keeps the
 // colour its caller passes, because the Settings actions were not consistent
 // and moving them here was agreed to leave their colours alone: the checks
 // turn muted while their request runs, and so does an action with nothing to
 // act on, but the destructive ones stay red while theirs runs. Both sizes
 // show the not-allowed cursor.
-export const Btn = ({ label, color, bg, onClick, disabled, pressed, size = "sm" }) => {
+export const Btn = ({ label, color, bg, onClick, disabled, pressed, name, size = "sm" }) => {
     const { palette, type, space, radius } = useTheme();
     const md = size === "md";
     const shown = disabled && !md ? palette.dim : color;
@@ -37,6 +39,7 @@ export const Btn = ({ label, color, bg, onClick, disabled, pressed, size = "sm" 
         onClick={onClick}
         disabled={disabled}
         aria-pressed={pressed}
+        aria-label={name}
         style={{
             ...sized,
             background: bg || "transparent",
