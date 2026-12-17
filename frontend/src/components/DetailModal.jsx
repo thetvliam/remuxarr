@@ -3,6 +3,7 @@ import { useTheme, alpha, ALPHA, LAYER } from "../theme";
 import { fmtSize, fmtDur, formatBytesSaved } from "../utils";
 import { StatusBadge } from "./atoms/StatusBadge";
 import { ActionBadge } from "./atoms/ActionBadge";
+import { HeldBadge } from "./atoms/HeldBadge";
 import { Stat } from "./atoms/Stat";
 import { Btn } from "./atoms/Btn";
 import { SettingText } from "./atoms/SettingText";
@@ -159,6 +160,7 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       gap: space.md,
     }}>
     <StatusBadge status={item.status} />
+    {item.held_for_links && <HeldBadge />}
     <span style={{
       flex: 1,
       color: palette.text,
@@ -225,6 +227,15 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       <div style={{ color: palette.text, fontSize: type.size.md, lineHeight: type.leading.relaxed }}>
       <SettingText text={item.reason || "No reason recorded"} />
       </div>
+      {/* Said in full here, as the badge explains itself only in a tooltip,
+        which a phone never shows. */}
+      {item.held_for_links && (
+        <div style={{ color: palette.cyan, fontSize: type.size.md, lineHeight: type.leading.relaxed, marginTop: space.xs }}>
+        Held: this file has another hard link, usually a download that is
+        still seeding. It is processed after the first scan that finds that
+        link gone.
+        </div>
+      )}
       </div>
 
       {/* Planned actions — the key "why" breakdown */}

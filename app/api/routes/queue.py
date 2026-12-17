@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
+from app.core.hard_links import must_hold
 from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
@@ -275,6 +276,9 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
     # Honor dry_run_mode as it stands NOW, not as it was when the file
     # was originally scanned.
     item.is_dry_run = _current_dry_run_mode(db)
+    item.held_for_links = must_hold(get_app_settings(db), media.path, item.is_dry_run)
+    if item.held_for_links:
+        item.is_new_file = False
     media.status = "queued"
     db.flush()
     for i, action in enumerate(decision.actions):
@@ -293,11 +297,15 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
 
 @router.get("/")
 def list_queue(db: Session = Depends(get_db)):
-    """All pending + processing items (the queue panel)."""
+    """
+    All pending + processing items (the queue panel). Those held for their
+    hard links come last, as they are not what runs next.
+    """
     items = (
         db.query(QueueItem)
         .filter(QueueItem.status.in_(["pending", "processing"]))
-        .order_by(QueueItem.priority.asc(), QueueItem.created_at.asc())
+        .order_by(QueueItem.held_for_links.is_(True),
+                  QueueItem.priority.asc(), QueueItem.created_at.asc())
         .all()
     )
     return [_serialize(item) for item in items]
@@ -1612,6 +1620,9 @@ def _serialize(item: QueueItem, include_actions: bool = False) -> dict:
         # items not in review, and on rows written before the column
         # existed.
         "review_reason":     item.review_reason,
+        # Waiting for its file's other hard links to go. With the status, as
+        # the column says.
+        "held_for_links":    item.status == "pending" and bool(item.held_for_links),
         "file": {
             "id":        media.id,
             "filename":  media.filename,

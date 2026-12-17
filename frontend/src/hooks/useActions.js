@@ -220,6 +220,7 @@ export function useActions({
   // reply's own message is not used: it says "no further action needed" in
   // that second case too.
   const retryOutcome = (name, body) => {
+    if (body?.held_for_links) return `Re-queued: ${name}, held for its other hard link`;
     if (body?.status === "pending") return `Re-queued: ${name}`;
     if (body?.status === "manual_review") return `${name} is waiting in Review`;
     if (body?.media_status === "skipped") return `Re-checked: ${name} needs no changes`;

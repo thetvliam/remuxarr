@@ -3,6 +3,7 @@ import { useTheme, alpha, ALPHA } from "../../theme";
 import { useBreakpoint } from "../../hooks/useBreakpoint";
 import { fmtTime } from "../../utils";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
+import { HeldBadge } from "../atoms/HeldBadge";
 import { LED } from "../atoms/LED";
 import { SettingText } from "../atoms/SettingText";
 import { EmptyState } from "../atoms/EmptyState";
@@ -13,11 +14,16 @@ import { PanelHeader } from "../layout/PanelHeader";
  * Shows per-item ↑ TOP and × buttons on hover. Only pending items reach
  * this component (the parent filters out processing items), so there's
  * no processing/progress state here.
+ *
+ * One waiting for its file's other hard links to go (held_for_links) wears a
+ * colour and a badge of its own, and has no ↑ TOP: the worker passes it over
+ * wherever it stands.
  ═══════════════════════════════════════════════════════════════════════════ */
 const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
     const { palette, type, space, radius, size, surface, statusColor } = useTheme();
     const [hover, setHover] = useState(false);
     const f = item.file || {};
+    const held = item.held_for_links;
 
     const stopProp = (fn) => (e) => { e.stopPropagation(); fn(); };
 
@@ -86,7 +92,8 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             width: "100%",
             textAlign: "left",
             padding: `${space.md}px ${space.xl}px`,
-            background: hover ? surface.rowHoverBg : "transparent",
+            background: hover ? surface.rowHoverBg
+                : held ? alpha(palette.cyan, ALPHA.subtle) : "transparent",
             borderTop: "none",
             borderRight: "none",
             borderBottom: `1px solid ${palette.border}`,
@@ -101,7 +108,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             gap: space.xs, marginBottom: space.xxs,
         }}>
         <LED
-        color={statusColor[item.status] || palette.dim}
+        color={held ? palette.cyan : (statusColor[item.status] || palette.dim)}
         pulse={false}
         size={size.ledSizeSm}
         />
@@ -111,7 +118,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             onClick={stopProp(() => onSelect(item))}
             title="Show details"
             style={{
-                color: palette.text,
+                color: held ? palette.muted : palette.text,
             fontSize: type.size.base,
             fontWeight: type.weight.medium,
             flex: 1,
@@ -129,9 +136,11 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             {f.filename || "—"}
             </button>
 
+            {held && <HeldBadge />}
+
             {/* Per-row actions (this row is always a pending item) */}
             <div style={{ display: "flex", gap: space.xxs, alignItems: "center" }}>
-            {actionBtn("↑ TOP", palette.amber, () => onPrioritize(item), "Move to top of queue")}
+            {!held && actionBtn("↑ TOP", palette.amber, () => onPrioritize(item), "Move to top of queue")}
             {actionBtn("×", palette.red, () => onDismiss(item), "Remove from queue")}
             </div>
 
@@ -173,6 +182,7 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
     // again, which implied the list could hold something else — it cannot,
     // and the header count and the rows themselves already assume it cannot.
     const pendingCount = items.length;
+    const heldCount    = items.filter(i => i.held_for_links).length;
     const filtered     = search.trim()
     ? items.filter(i =>
     (i.file?.filename || "").toLowerCase().includes(search.trim().toLowerCase())
@@ -213,7 +223,8 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
         <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
         <PanelHeader
         label="QUEUE"
-        count={search.trim() ? `${filtered.length}/${items.length}` : items.length}
+        count={search.trim() ? `${filtered.length}/${items.length}`
+            : heldCount ? `${items.length} · ${heldCount} held` : items.length}
         right={right}
         />
 

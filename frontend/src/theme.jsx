@@ -77,7 +77,7 @@ export const ALPHA = {
   faint:  0.016,  // was "04"  — RecycleBinSection
   ghost:  0.027,  // was "07"  — unused
   hint:   0.031,  // was "08"  — unused
-  subtle: 0.047,  // was "0c"  — unused
+  subtle: 0.047,  // was "0c"  — QueuePanel, a held row
   trace:  0.071,  // was "12"
   soft:   0.078,  // was "14"
   low:    0.094,  // was "18"

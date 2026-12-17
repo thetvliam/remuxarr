@@ -19,8 +19,12 @@
  * The last test is a setting's name in a reason, shown as a chip through
  * SettingText. The reason shown as it is survived the unchanged 817-test
  * suite and is killed by it.
+ *
+ * The held tests are for a job waiting on its file's other hard links. Their
+ * mutants are recorded in tests/test_hard_linked_files.py with the rest of
+ * that change's.
  */
-import { fireEvent, render, screen, act } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { QueuePanel } from "../QueuePanel";
@@ -98,5 +102,51 @@ describe("QueuePanel — setting names", () => {
     setup([{ ...pending(1), reason: "Turn on ⟦Prefer MP4 Container⟧ to convert it." }]);
 
     expect(screen.getByText("Prefer MP4 Container").style.whiteSpace).toBe("nowrap");
+  });
+});
+
+describe("QueuePanel — a job held for its file's hard links", () => {
+  const held = (id) => ({ ...pending(id), held_for_links: true });
+  // The row: the filename button's nearest ancestor that takes the click.
+  const rowOf = (name) => screen.getByRole("button", { name }).parentElement.parentElement;
+
+  it("is marked, and the others are not", () => {
+    setup([pending(1), held(2)]);
+
+    expect(within(rowOf("f2.mkv")).getByText("HELD")).toBeTruthy();
+    expect(within(rowOf("f1.mkv")).queryByText("HELD")).toBeNull();
+  });
+
+  it("has a colour of its own: the dot, the row and the name", () => {
+    setup([pending(1), held(2), held(3)]);
+    const look = (name) => {
+      const row = rowOf(name);
+      return [
+        row.querySelector("span").style.background,           // the dot
+        row.style.background,
+        screen.getByRole("button", { name }).style.color,
+      ];
+    };
+
+    expect(look("f2.mkv")).toEqual(look("f3.mkv"));
+    look("f1.mkv").forEach((value, i) => expect(look("f2.mkv")[i]).not.toBe(value));
+  });
+
+  it("can be removed but not moved to the top, where the worker would pass it over", () => {
+    setup([pending(1), held(2)]);
+
+    const buttons = (name) => within(rowOf(name)).getAllByRole("button")
+      .map(b => b.getAttribute("aria-label")).filter(Boolean);
+    expect(buttons("f1.mkv")).toEqual(["Move to top of queue", "Remove from queue"]);
+    expect(buttons("f2.mkv")).toEqual(["Remove from queue"]);
+  });
+
+  it("is counted beside the total, which is left alone when nothing is held", () => {
+    setup([pending(1), held(2), held(3)]);
+    expect(screen.getByText("3 · 2 held")).toBeTruthy();
+    cleanup();
+
+    setup([pending(1), pending(2)]);
+    expect(screen.getByText("QUEUE").nextSibling.textContent).toBe("2");
   });
 });

@@ -39,9 +39,15 @@ fixture sets one for its library; every test above ran with none, which was
 incidental to what each asks. The last test pins that an ignored import is
 not shown to Plex either. Its mutations are recorded in
 test_webhook_intake.py, where the check's own tests are.
+
+An import held for its file's hard links is the one queued import that is
+told, as its job may be weeks away. Its mutation is recorded in
+test_hard_linked_files.py with the rest of that change's.
 """
 import asyncio
 import json
+import logging
+import os
 import time
 from types import SimpleNamespace
 
@@ -209,6 +215,26 @@ def test_an_import_a_job_will_change_waits_for_the_job(lib):
 
     assert lib.items() == [("pending", False)]
     assert lib.told == []
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "not held"])
+def test_an_import_held_for_its_hard_links_is_shown_to_plex(lib, caplog, held):
+    """
+    Its job runs once the download has stopped seeding, and the file is there
+    to be watched until then. With the setting off the same linked file is
+    one more import its job will tell Plex about.
+    """
+    lib.settings(dry_run_mode=False, hold_hard_linked_files=held, **PLEX_ON)
+    path = lib.media()
+    os.link(path, path + ".download")
+
+    with caplog.at_level(logging.INFO, logger="app.api.routes.webhooks"):
+        lib.import_(path)
+
+    assert lib.items() == [("pending", False)]
+    assert lib.told == ([(PLEX_CALL, path)] if held else [])
+    assert any("no job will change yet (its job waits" in r.getMessage()
+               for r in caplog.records) is held
 
 
 def test_nothing_is_sent_with_plex_notifications_off(lib):

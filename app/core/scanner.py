@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.config import settings as app_settings
 from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
+from app.core.hard_links import must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
@@ -355,6 +356,10 @@ def scan_library(
         stats.queued, stats.manual_review, stats.skipped, stats.errors,
         stats.removed, stats.excluded, stats.held,
     )
+
+    # A file waiting in the queue is one the walk above reads as unchanged:
+    # a download deleted beside it leaves its size and date as they were.
+    refresh_holds(db, app_cfg)
     return stats
 
 
@@ -1849,6 +1854,7 @@ def _process_file(
     _clear_stale_status_records(db, media_file.id, ("skipped", "manual_review"))
     media_file.status = "queued"
 
+    held = must_hold(app_cfg, path, dry_run)
     qi = QueueItem(
         file_id          = media_file.id,
         status           = "pending",
@@ -1858,7 +1864,8 @@ def _process_file(
         priority         = 5,
         sonarr_series_id = sonarr_series_id,
         radarr_movie_id  = radarr_movie_id,
-        is_new_file      = is_new_file,
+        is_new_file      = is_new_file and not held,
+        held_for_links   = held,
     )
     db.add(qi)
     db.flush()
@@ -1876,7 +1883,9 @@ def _process_file(
 
     db.commit()
     stats.queued += 1
-    logger.info("Queued [%d] %s — %s", qi.id, os.path.basename(path), decision.reason)
+    logger.info("Queued [%d]%s %s — %s", qi.id,
+                " (held, hard-linked)" if held else "",
+                os.path.basename(path), decision.reason)
 
 
 # ── Stored answers: keyed by what a track IS, not where it sits ──────────────

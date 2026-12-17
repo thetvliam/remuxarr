@@ -1765,3 +1765,28 @@ def test_queue_items_gain_the_swap_record(tmp_path, monkeypatch):
     columns = [row[1] for row in _query(path, "PRAGMA table_info(queue_items)")]
     assert "swap_record" in columns
     assert _query(path, "SELECT status, swap_record FROM queue_items") == [("pending", None)]
+
+
+# ── Jobs held for their hard links ───────────────────────────────────────────
+
+def test_queue_items_gain_the_held_mark_unset(tmp_path, monkeypatch):
+    """A job waiting when the app is updated goes on waiting its turn. The
+    worker's claim reads the column, so without the step nothing would run.
+    Recorded in test_hard_linked_files.py."""
+    from app.database.models import Base
+
+    path = tmp_path / "remuxarr.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE queue_items DROP COLUMN held_for_links")
+    conn.execute("INSERT INTO media_files (id, path, filename, directory, size, mtime, status) "
+                 "VALUES (1, '/m/F.mkv', 'F.mkv', '/m', 1, 1.0, 'queued')")
+    conn.execute("INSERT INTO queue_items (file_id, status) VALUES (1, 'pending')")
+    conn.commit()
+    conn.close()
+
+    _start(path, monkeypatch)
+
+    assert _query(path, "SELECT status, held_for_links FROM queue_items") == [("pending", 0)]

@@ -68,6 +68,10 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "exclude_patterns": [],
     # Overrides both of the above for the files it matches (Always Include).
     "include_patterns": [],
+    # Wait for a file's other hard links to go before processing it
+    # (app/core/hard_links.py). Off, so an upgrade stops nothing that was
+    # being processed.
+    "hold_hard_linked_files": False,
     # Extract kept text-based subtitle tracks (SubRip, mov_text, ASS/SSA) to
     # an external .srt sidecar file (Plex naming: Movie.en.srt /
     # Movie.en.forced.srt) and remove them from the muxed output. Kept
@@ -1005,6 +1009,8 @@ def _migrate_schema() -> None:
          "ALTER TABLE queue_items ADD COLUMN radarr_movie_id INTEGER"),
         ("queue_items", "is_new_file",
          "ALTER TABLE queue_items ADD COLUMN is_new_file BOOLEAN DEFAULT 1"),
+        ("queue_items", "held_for_links",
+         "ALTER TABLE queue_items ADD COLUMN held_for_links BOOLEAN DEFAULT 0"),
         ("queue_items", "swap_record",
          "ALTER TABLE queue_items ADD COLUMN swap_record TEXT"),
         ("planned_actions", "target_language",

@@ -501,3 +501,38 @@ describe("App — Back from the log's full screen, with unsaved settings", () =>
     expect(await screen.findByRole("dialog")).toHaveTextContent(/unsaved/i);
   });
 });
+
+/* The strip at the top says the worker is picking up the next item while one
+ * waits and none runs. A job held for its file's hard links is not next, and
+ * may wait for weeks. Mutant recorded in tests/test_hard_linked_files.py. */
+describe("App — the active strip and held jobs", () => {
+  const waiting = (id, held_for_links) => ({
+    id, status: "pending", reason: "remux", held_for_links,
+    file: { id, filename: `ep${id}.mkv` },
+  });
+  const serveQueue = (items) => vi.stubGlobal("fetch", vi.fn(async (url) => ({
+    ok: true, status: 200,
+    json: async () => String(url).endsWith("/api/queue/")
+      ? structuredClone(items) : emptyAnswer(url),
+  })));
+
+  // Tests above end on other pages, and the address keeps the last one.
+  beforeEach(() => window.history.replaceState(null, "", "/"));
+
+  it("is idle when every waiting job is held", async () => {
+    serveQueue([waiting(1, true), waiting(2, true)]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("ep1.mkv");
+
+    expect(screen.getByText(/WORKER IDLE/)).toBeTruthy();
+    expect(screen.queryByText(/PICKING UP NEXT ITEM/)).toBeNull();
+  });
+
+  it("is picking one up when another is ready", async () => {
+    serveQueue([waiting(1, false), waiting(2, true)]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("ep1.mkv");
+
+    expect(screen.getByText(/PICKING UP NEXT ITEM/)).toBeTruthy();
+  });
+});

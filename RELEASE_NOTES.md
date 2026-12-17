@@ -60,6 +60,10 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Added
+
+- **Hold Hard-Linked Files**, in Settings, Library. Processing a file that is hard-linked to a download still seeding breaks the link, and the two copies then take their space twice. With this on, such a file stays in the queue, marked HELD, and is processed after the first scan that finds the other link gone. It is off unless you turn it on.
+
 ## Changed
 
 - The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.

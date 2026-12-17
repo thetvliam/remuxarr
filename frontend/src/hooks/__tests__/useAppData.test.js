@@ -1251,3 +1251,28 @@ describe("useAppData — the address it talks to", () => {
     expect(ws.url).toBe(`ws://${window.location.host}/ws`);
   });
 });
+
+/* Jobs waiting on their file's other hard links. Mutants recorded in
+ * tests/test_hard_linked_files.py. */
+describe("useAppData — held jobs", () => {
+  it("reads the queue again when jobs are held or released", async () => {
+    await mount();
+    fetch.mockClear();
+
+    await act(async () => { ws.onMessage({ event: "queue_changed" }); });
+
+    expect(fetch.mock.calls.map(([url]) => String(url)))
+      .toContain(`${window.location.origin}/api/queue/`);
+  });
+
+  it("does not report a job that went back to waiting as a failure", async () => {
+    const { result } = await mount();
+
+    await act(async () => {
+      ws.onMessage({ event: "job_completed", status: "pending", filename: "Movie.mkv" });
+    });
+
+    expect(result.current.toasts.map(t => [t.msg, t.tone]))
+      .toEqual([["Movie.mkv — BACK IN THE QUEUE", "info"]]);
+  });
+});

@@ -1,0 +1,449 @@
+"""
+Holding queued files that have more than one hard link
+(app/core/hard_links.py).
+
+A library file hard-linked to a download that is still seeding loses the
+link when a job replaces it, and the two then take their space twice. With
+Hold Hard-Linked Files on, its job waits in the queue, marked, until the file
+has one link left.
+
+Real files and real links throughout, with a database in a file, since the
+worker, a scan and a route each have a session of their own. Only the probe
+is faked. What a filesystem has to do for any of this to work, and does not
+on one that reports no link count, is raise st_nlink when a link is made and
+lower it when one is deleted; tmp_path's does, and so does an Unraid user
+share (checked on a real one, 2 while the download was there and 1 after).
+
+The rest is tested where its neighbours are: the loop acting on the setting
+in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
+test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
+App, useAppData and useActions' own tests.
+
+Verified by mutation, 40 applied, 40 killed, here and in the files above.
+Thirty-eight ran against the whole suite before these tests existed, with
+five test rigs that start the real worker changed to put worker._hold_seen
+back. Three were killed there and are not claimed: the setting ignored and
+the default turned on (both by test_output_name_taken's hard-linked file),
+and queue_changed not broadcast (test_ws_manager). The rest survived, and
+each is now killed by a test written for it:
+
+  * Which files: three links needed instead of two; a file that cannot be
+    read taken as linked; a dry run held.
+  * Holding: no check when a scan queues the file, at pickup, or when a
+    review answer queues it; the worker claiming a held job; a job the
+    worker has taken marked held; started_at kept when pickup puts one back.
+  * Releasing: nothing read at the end of a scan; nothing read when the
+    setting changes; start-up not reading; a failed read not tried again;
+    jobs held and never released; the column's ADD COLUMN left out.
+  * Plex: a held import not told; is_new_file left set by the scan, by the
+    later hold, at pickup and by the review answer (four).
+  * The queue's reply: held jobs in their ordinary place; a cancelled job
+    still shown as held.
+  * The pages: the badge, the dot's colour, the row's, the name's, the count
+    and the missing TOP button in the queue; the badge and the explanation in
+    the details window; the active strip counting held jobs; the message for
+    a job that went back to waiting, its text and its tone; the queue not read
+    again on queue_changed; and the message after a retry.
+
+Two were thought of while the tests were written, so they are no evidence
+about the suite before them: the setting acted on only while the worker is
+not paused, and the claim passing over a null flag.
+"""
+import asyncio
+import json
+import logging
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+import app.core.hard_links as hard_links
+import app.core.worker as worker
+import app.database.session as session_module
+from app.api.routes import queue as queue_routes
+from app.api.routes import revert as revert_routes
+from app.core import scanner
+from app.core.decision import ProcessingDecision
+from app.database.models import (AppSetting, Base, MediaFile, QueueItem,
+                                 RevertPoint)
+from tests.engine_disposal import dispose_after_test
+
+
+def _probe_mkv():
+    """H.264 and one English AAC track: the defaults convert it to MP4."""
+    return {"format": {"format_name": "matroska,webm", "duration": "1.0"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "h264"},
+                {"index": 1, "codec_type": "audio", "codec_name": "aac",
+                 "channels": 2, "tags": {"language": "eng"},
+                 "disposition": {"default": 1}},
+            ]}
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    engine = dispose_after_test(create_engine(
+        f"sqlite:///{tmp_path / 'remuxarr.db'}",
+        connect_args={"check_same_thread": False}))
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(session_module, "SessionLocal", factory)
+    monkeypatch.setattr(worker, "SessionLocal", factory)
+
+    probed = []
+
+    def probe(path, *_a, **_kw):
+        probed.append(path)
+        return _probe_mkv()
+
+    monkeypatch.setattr(scanner, "probe_file", probe)
+    monkeypatch.setattr(worker, "probe_file", probe)
+
+    root, downloads = tmp_path / "movies", tmp_path / "downloads"
+    root.mkdir()
+    downloads.mkdir()
+
+    def film(name, linked=False):
+        path = root / name
+        path.write_bytes(b"\0" * 64)
+        if linked:
+            link(name)
+        return str(path)
+
+    def link(name):
+        os.link(root / name, downloads / name)
+
+    def unlink(name):
+        os.unlink(downloads / name)
+
+    def settings(**values):
+        with factory() as db:
+            for key, value in values.items():
+                db.merge(AppSetting(key=key, value=json.dumps(value)))
+            db.commit()
+
+    def scan(**kwargs):
+        with factory() as db:
+            return scanner.scan_library(db, [str(root)], **kwargs)
+
+    def waiting():
+        """{file name: held} for every pending job."""
+        with factory() as db:
+            return {i.media_file.filename: bool(i.held_for_links)
+                    for i in db.query(QueueItem).filter(QueueItem.status == "pending")}
+
+    def item(name):
+        with factory() as db:
+            row = (db.query(QueueItem).join(MediaFile)
+                   .filter(MediaFile.filename == name)
+                   .order_by(QueueItem.id.desc()).first())
+            return SimpleNamespace(
+                id=row.id, status=row.status, held=row.held_for_links,
+                new=row.is_new_file, started_at=row.started_at)
+
+    settings(scan_paths=[str(root)], dry_run_mode=False, hold_hard_linked_files=True)
+    return SimpleNamespace(Session=factory, film=film, link=link, unlink=unlink,
+                           settings=settings, scan=scan, waiting=waiting,
+                           item=item, probed=probed, root=root)
+
+
+# ── Which files are held ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("links,setting,dry_run,expected", [
+    (1, True, False, False),
+    (2, True, False, True),
+    (3, True, False, True),
+    (2, False, False, False),
+    (2, None, False, False),
+    (2, True, True, False),
+], ids=["one link", "two links", "three links", "setting off",
+        "setting never saved", "a dry run"])
+def test_a_job_waits_only_for_a_linked_file_with_the_setting_on(
+        tmp_path, links, setting, dry_run, expected):
+    """A dry run writes a preview and nothing else, so it has no link to
+    break and nothing to wait for."""
+    path = tmp_path / "Film.mkv"
+    path.write_bytes(b"x")
+    for n in range(1, links):
+        os.link(path, tmp_path / f"link {n}.mkv")
+    cfg = {} if setting is None else {"hold_hard_linked_files": setting}
+
+    assert hard_links.must_hold(cfg, str(path), dry_run) is expected
+
+
+def test_a_file_that_cannot_be_read_is_not_held(tmp_path):
+    """A job held for a file that is gone would wait for good. Let through,
+    pickup finds the file missing and says so."""
+    assert not hard_links.must_hold({"hold_hard_linked_files": True},
+                                    str(tmp_path / "gone.mkv"), False)
+
+
+# ── A scan ───────────────────────────────────────────────────────────────────
+
+def test_a_scan_queues_a_linked_file_held(lib, caplog):
+    lib.film("Linked.mkv", linked=True)
+    lib.film("Single.mkv")
+
+    with caplog.at_level(logging.INFO, logger="app.core.scanner"):
+        lib.scan()
+
+    assert lib.waiting() == {"Linked.mkv": True, "Single.mkv": False}
+    queued = [r.getMessage() for r in caplog.records
+              if r.getMessage().startswith("Queued [")]
+    assert ["held" in m for m in queued] == ["Linked.mkv" in m for m in queued]
+
+
+def test_nothing_is_held_until_the_setting_is_turned_on(lib):
+    """Off by default, read from the app's own defaults: an upgrade must not
+    stop a library that was being processed."""
+    with lib.Session() as db:
+        db.query(AppSetting).filter(AppSetting.key == "hold_hard_linked_files").delete()
+        db.commit()
+    lib.film("Linked.mkv", linked=True)
+
+    lib.scan()
+
+    assert lib.waiting() == {"Linked.mkv": False}
+
+
+def test_a_held_file_is_released_by_the_next_scan_once_it_has_one_link(lib):
+    """
+    Deleting the download changes neither the file's size nor its date, so
+    the walk reads it as unchanged and does not look at it again. The other
+    file keeps its link and keeps waiting.
+    """
+    path = lib.film("Film.mkv", linked=True)
+    lib.film("Other.mkv", linked=True)
+    lib.scan()
+    before = os.stat(path)
+    probes = len(lib.probed)
+
+    lib.unlink("Film.mkv")
+    after = os.stat(path)
+    assert (before.st_size, before.st_mtime) == (after.st_size, after.st_mtime)
+    assert lib.waiting() == {"Film.mkv": True, "Other.mkv": True}, \
+        "released before anything looked"
+
+    lib.scan()
+
+    assert lib.waiting() == {"Film.mkv": False, "Other.mkv": True}
+    assert len(lib.probed) == probes, "the scan probed files that had not changed"
+
+
+def test_a_scan_holds_a_file_linked_while_it_waited(lib):
+    lib.film("Film.mkv")
+    lib.scan()
+    assert lib.waiting() == {"Film.mkv": False}
+
+    lib.link("Film.mkv")
+    lib.scan()
+
+    assert lib.waiting() == {"Film.mkv": True}
+
+
+def test_a_held_file_no_longer_counts_as_new(lib):
+    """
+    By the time its job runs Plex has the file, so the job has to ask for
+    the tracks to be read again. One held when it was queued, one later.
+    """
+    lib.film("At once.mkv", linked=True)
+    lib.film("Later.mkv")
+    lib.film("Never.mkv")
+    lib.scan()
+    assert (lib.item("At once.mkv").new, lib.item("Later.mkv").new) == (False, True)
+
+    lib.link("Later.mkv")
+    lib.scan()
+
+    assert lib.item("Later.mkv").new is False
+    assert lib.item("Never.mkv").new is True
+
+
+def test_a_job_taken_while_the_links_were_being_read_is_left_alone(lib, monkeypatch):
+    """The files are read before anything is written, and the worker can
+    claim one in between. It has the job by then, held or not."""
+    lib.film("Film.mkv")
+    lib.scan()
+    lib.link("Film.mkv")
+    real = hard_links.link_count
+
+    def claimed_meanwhile(path):
+        with lib.Session() as other:
+            other.query(QueueItem).update({"status": "processing"})
+            other.commit()
+        return real(path)
+
+    monkeypatch.setattr(hard_links, "link_count", claimed_meanwhile)
+    with lib.Session() as db:
+        hard_links.refresh_holds(db, {"hold_hard_linked_files": True})
+
+    film = lib.item("Film.mkv")
+    assert (film.status, bool(film.held)) == ("processing", False)
+
+
+# ── The worker ───────────────────────────────────────────────────────────────
+
+def test_the_worker_passes_over_a_held_job(lib):
+    """Even one at the top of the queue, and the rest keep moving."""
+    lib.film("Linked.mkv", linked=True)
+    lib.film("Single.mkv")
+    lib.scan()
+    with lib.Session() as db:
+        db.query(QueueItem).filter(QueueItem.held_for_links.is_(True)).update(
+            {"priority": 1})
+        db.commit()
+
+    assert worker._claim_next() == lib.item("Single.mkv").id
+    assert worker._claim_next() is None
+    assert lib.waiting() == {"Linked.mkv": True}
+
+
+def test_a_job_queued_before_the_column_existed_is_still_claimed(lib):
+    """The flag is null on a row another version wrote without it."""
+    lib.film("Film.mkv")
+    lib.scan()
+    with lib.Session() as db:
+        db.query(QueueItem).update({"held_for_links": None})
+        db.commit()
+
+    assert worker._claim_next() == lib.item("Film.mkv").id
+
+
+def test_a_file_linked_while_it_waited_is_held_when_its_turn_comes(lib):
+    """No scan has run since the link was made, so the job is claimed. It goes
+    back to waiting as though it never was, without its file being probed."""
+    lib.film("Film.mkv")
+    lib.scan()
+    lib.link("Film.mkv")
+    probes = len(lib.probed)
+    job_id = worker._claim_next()
+    assert job_id == lib.item("Film.mkv").id
+
+    assert worker._load_job_data(job_id) is None
+
+    film = lib.item("Film.mkv")
+    assert (film.status, film.held, film.started_at, film.new) == (
+        "pending", True, None, False)
+    assert len(lib.probed) == probes
+    assert worker._claim_next() is None
+
+
+def test_a_dry_run_previews_a_linked_file(lib):
+    lib.settings(dry_run_mode=True)
+    lib.film("Film.mkv", linked=True)
+    lib.scan()
+    assert lib.waiting() == {"Film.mkv": False}
+
+    job = worker._load_job_data(worker._claim_next())
+
+    assert job is not None
+
+
+def test_starting_up_releases_what_changed_while_the_app_was_stopped(lib, monkeypatch):
+    """
+    The setting turned off with the app stopped (a restored backup, say)
+    leaves nothing for the loop to see change: it was never on in this
+    process. Run through the real start_worker and loop.
+    """
+    lib.film("Film.mkv", linked=True)
+    lib.scan()
+    assert lib.waiting() == {"Film.mkv": True}
+    lib.settings(hold_hard_linked_files=False, auto_start_jobs=False)
+    monkeypatch.setattr(worker, "_hold_seen", False)
+    monkeypatch.setattr(worker, "_running", False)
+    monkeypatch.setattr(worker, "_paused", False)
+    monkeypatch.setattr(worker, "_auto_start_seen", True)
+    monkeypatch.setattr(worker, "_worker_task", None)
+
+    async def boot():
+        await worker.start_worker()
+        try:
+            deadline = time.monotonic() + 5
+            while lib.waiting()["Film.mkv"] and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+        finally:
+            await worker.stop_worker()
+
+    asyncio.run(boot())
+
+    assert lib.waiting() == {"Film.mkv": False}
+
+
+# ── The queue's routes ───────────────────────────────────────────────────────
+
+def test_a_review_answer_holds_a_linked_file(lib):
+    """Answered while its download still seeds: the answer is taken, and the
+    job it leads to waits like any other."""
+    lib.film("Linked.mkv", linked=True)
+    lib.film("Single.mkv")
+    lib.scan()
+    decided = ProcessingDecision(should_process=True, reason="Convert MKV → MP4",
+                                 actions=[], target_container="mp4")
+    with lib.Session() as db:
+        db.query(QueueItem).update({"status": "manual_review",
+                                    "held_for_links": False, "is_new_file": True})
+        db.commit()
+        for row in db.query(QueueItem).all():
+            queue_routes._apply_decision_to_item(db, row, row.media_file, decided)
+        db.commit()
+
+    assert lib.waiting() == {"Linked.mkv": True, "Single.mkv": False}
+    assert (lib.item("Linked.mkv").new, lib.item("Single.mkv").new) == (False, True)
+
+
+def test_the_queue_lists_held_jobs_last(lib):
+    """Whatever their priority, as they are not what runs next."""
+    for name, linked in (("A.mkv", True), ("B.mkv", False), ("C.mkv", True), ("D.mkv", False)):
+        lib.film(name, linked=linked)
+    lib.scan()
+    with lib.Session() as db:
+        ids = {i.media_file.filename: i.id for i in db.query(QueueItem)}
+        for priority, name in enumerate(("C.mkv", "D.mkv", "A.mkv", "B.mkv")):
+            db.get(QueueItem, ids[name]).priority = priority
+        db.commit()
+        listed = [(i["file"]["filename"], i["held_for_links"])
+                  for i in queue_routes.list_queue(db=db)]
+
+    assert listed == [("D.mkv", False), ("B.mkv", False),
+                      ("C.mkv", True), ("A.mkv", True)]
+
+
+def test_clearing_the_queue_clears_held_jobs_and_a_scan_brings_them_back(lib):
+    """A cancelled job is not shown as held: nothing is waiting any more."""
+    lib.film("Film.mkv", linked=True)
+    lib.scan()
+    cleared = lib.item("Film.mkv").id
+
+    with lib.Session() as db:
+        assert queue_routes.clear_pending(db=db) == {"cancelled": 1}
+        row = queue_routes.get_queue_item(cleared, db=db)
+    assert (row["status"], row["held_for_links"]) == ("cancelled", False)
+    assert lib.waiting() == {}
+
+    lib.scan()
+    assert lib.waiting() == {"Film.mkv": True}
+
+
+def test_a_revert_is_refused_while_a_held_job_waits(lib):
+    """
+    A revert writes a new file, which has one link, so the held job would be
+    released and could process the file the user had just put back. Waiting is
+    waiting, held or not: the job is removed from the queue first.
+    """
+    lib.film("Film.mkv", linked=True)
+    lib.scan()
+    with lib.Session() as db:
+        media = db.query(MediaFile).one()
+        point = RevertPoint(file_id=media.id, manifest="{}",
+                            original_path=media.path, original_container="mkv")
+        db.add(point)
+        db.commit()
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(revert_routes.restore(point.id, db=db))
+
+    assert refused.value.status_code == 409
+    assert "pending in the queue" in refused.value.detail

@@ -350,10 +350,15 @@ export function useAppData() {
             toast(
               msg.status === "dry_run"
               ? `${msg.filename || "File"} — DRY RUN PREVIEW READY`
+              // Not an end: the job went back to waiting, held for its
+              // file's hard links or cut off by a shutdown.
+              : msg.status === "pending"
+              ? `${msg.filename || "File"} — BACK IN THE QUEUE`
               : `${msg.filename || "File"} — ${(msg.status || "unknown").toUpperCase()}` +
               (msg.error ? `: ${msg.error.slice(0, 55)}` : ""),
                   msg.status === "success" ? "success"
                   : msg.status === "dry_run" ? "preview"
+                  : msg.status === "pending" ? "info"
                   : "error",
             );
             break;
@@ -398,6 +403,12 @@ export function useAppData() {
            * until something else happened to refresh it. */
           case "worker_paused":
             setWorkerPaused(true);
+            break;
+
+          // Waiting jobs were held or released for their hard links, after
+          // the setting changed.
+          case "queue_changed":
+            fetchAll();
             break;
 
           case "scan_started":

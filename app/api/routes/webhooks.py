@@ -61,6 +61,11 @@ it, and a plain refresh often does not make Plex re-read a file's tracks;
 that is what the Plex Analyze Backlog exists for. Nor is this a reprocess,
 so it queues nothing for that backlog.
 
+Unless its job is held for the file's hard links (app/core/hard_links.py).
+That job may not run until the download stops seeding, weeks away, and the
+file is there to be watched until then, so Plex is told at once. When the
+job does run it counts as a reprocess, so the backlog covers it if it is on.
+
 Imports and the library paths
 -----------------------------
 Media Library Paths are empty on a fresh install, so that nothing happens
@@ -500,6 +505,9 @@ def _tell_plex_if_unchanged(path: str, started) -> None:
     probe, or already has a job running. An earlier skip of the same path
     does not count either; it was a different file.
 
+    Told as well when the job is held for the file's hard links, for the
+    reason the notes above give.
+
     Never raises: this runs after the import has been dealt with, and a
     Plex failure must not look like a failure to queue.
     """
@@ -510,7 +518,7 @@ def _tell_plex_if_unchanged(path: str, started) -> None:
             if cfg.get("dry_run_mode", False):
                 return
             if ExcludeRules.from_settings(cfg).reason(path):
-                why = "it is excluded"
+                held, why = False, "it is excluded"
             else:
                 media = db.query(MediaFile).filter(MediaFile.path == path).first()
                 skipped_now = media is not None and (
@@ -522,17 +530,29 @@ def _tell_plex_if_unchanged(path: str, started) -> None:
                     )
                     .first()
                 ) is not None
-                if not skipped_now:
+                held = media is not None and (
+                    db.query(QueueItem)
+                    .filter(
+                        QueueItem.file_id == media.id,
+                        QueueItem.status == "pending",
+                        QueueItem.held_for_links.is_(True),
+                    )
+                    .first()
+                ) is not None
+                if held:
+                    why = "its job waits for another hard link to go"
+                elif skipped_now:
+                    why = "it needs no changes"
+                else:
                     return
-                why = "it needs no changes"
             connection = plex_connection(cfg, f"the import of {path}")
         finally:
             db.close()
 
         if connection is None:
             return
-        logger.info("Plex: refreshing for an import no job will change "
-                    "(%s): %s", why, path)
+        logger.info("Plex: refreshing for an import no job will change%s "
+                    "(%s): %s", " yet" if held else "", why, path)
         notify_plex_new_file(*connection, path)
     except Exception:
         logger.exception("Plex refresh failed for the import of %s", path)

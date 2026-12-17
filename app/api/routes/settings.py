@@ -413,6 +413,7 @@ KNOWN_KEYS = {
     "skip_extras",
     "exclude_patterns",
     "include_patterns",
+    "hold_hard_linked_files",
     "extract_text_subtitles_to_srt",
     "existing_srt_handling",
     "image_subtitle_handling",
@@ -600,6 +601,22 @@ SETTINGS_SCHEMA = [
                        "changes its container, so Film-sample.mkv still "
                        "covers Film-sample.mp4. Files this brings back are "
                        "picked up at the next scan.",
+    },
+    {
+        "key":         "hold_hard_linked_files",
+        "group":       "Library",
+        "label":       "Hold Hard-Linked Files",
+        "type":        "boolean",
+        "description": "Keep a file that has another hard link, usually a "
+                       "download that is still seeding, waiting in the queue "
+                       "instead of processing it. Processing it breaks the "
+                       "link, and the two copies then take their space twice. "
+                       "It is processed after the first scan that finds the "
+                       "other link gone. A file stays held for as long as "
+                       "any other name for it exists, including one in your "
+                       "library or in a backup made with hard links. Turning "
+                       "this off releases everything held. Reverting a file "
+                       "is not affected, and neither is AC3 Forge.",
     },
     {
         "key":         "prefer_mp4_container",

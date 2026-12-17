@@ -325,13 +325,22 @@ describe("useActions — retryItem", () => {
  * without an item read as needing no changes, the reason left out of a
  * refusal, no re-queued branch, and "Re-queued" for every success as before.
  * Run against the three test files that reach useActions (this one,
- * useAppData.test.js and App.test.jsx) on both sides. */
+ * useAppData.test.js and App.test.jsx) on both sides. The held reply's mutant
+ * is recorded in tests/test_hard_linked_files.py. */
 describe("useActions — what a retry says it did", () => {
   it("says the file was queued again when it was", async () => {
     mockFetch({ ok: true, body: { id: 12, status: "pending" } });
     await useSubject().retryItem(ITEM);
 
     expect(deps.toast).toHaveBeenCalledWith("Re-queued: Movie.mkv", "notice");
+  });
+
+  it("says when the job it queued is held for the file's hard links", async () => {
+    mockFetch({ ok: true, body: { id: 12, status: "pending", held_for_links: true } });
+    await useSubject().retryItem(ITEM);
+
+    expect(deps.toast).toHaveBeenCalledWith(
+      "Re-queued: Movie.mkv, held for its other hard link", "notice");
   });
 
   it("says the file is waiting in Review when that is where it went", async () => {

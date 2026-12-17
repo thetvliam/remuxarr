@@ -1,0 +1,90 @@
+"""
+Holding queued files that have more than one hard link.
+
+A job puts a new file in place of the old one, so a library file that is a
+hard link to a download still seeding loses the link: the download keeps the
+old copy and the two take their space twice. With Hold Hard-Linked Files on,
+such a file waits in the queue until it has one link left.
+
+A held item is an ordinary pending one with QueueItem.held_for_links set,
+which the worker's claim passes over. It is not a status of its own, so
+everything that asks whether a file is waiting (a revert, Clear Queue, the
+scan's check for a job already there) goes on being right about it.
+
+The flag is set in four places: when a scan or a webhook queues the file
+(scanner._process_file), when a review answer does
+(queue._apply_decision_to_item), at pickup, for a file linked while it waited
+(worker._load_job_data), and here for the whole queue. It is cleared only
+here. refresh_holds runs at the end of every scan and in the worker's loop
+when the setting changes or the app starts. There is no timer: deleting a
+download changes nothing but the link count, which takes a stat of every held
+file to notice, and a scan already does that to the whole library. A timer
+would do it to files whose disks may be asleep.
+
+The count is all that is asked. The other name cannot be found from it, and
+need not be inside a library or even visible in the container. Inode numbers
+are not compared: Unraid's forum has linked files on a user share showing two
+different ones, each with a link count of 2.
+"""
+import logging
+import os
+
+from sqlalchemy.orm import Session
+
+from app.database.models import MediaFile, QueueItem
+
+logger = logging.getLogger(__name__)
+
+
+def link_count(path: str) -> int:
+    """How many names the file has, or 1 when it cannot be read: pickup is
+    what says a file is gone, and it never sees one that is held."""
+    try:
+        return os.stat(path).st_nlink
+    except OSError:
+        return 1
+
+
+def must_hold(app_cfg: dict, path: str, is_dry_run: bool | None) -> bool:
+    """Whether a queued job for this file has to wait. Never a dry run's,
+    which only writes a preview."""
+    return (bool(app_cfg.get("hold_hard_linked_files"))
+            and not is_dry_run
+            and link_count(path) > 1)
+
+
+def refresh_holds(db: Session, app_cfg: dict) -> None:
+    """
+    Hold or release every waiting job, as its file and the setting now are.
+
+    Every file is read before anything is written. The first write takes
+    SQLite's lock, and a disk that has to spin up would keep every other
+    write in the app waiting for it.
+    """
+    waiting = (
+        db.query(QueueItem.id, QueueItem.held_for_links,
+                 QueueItem.is_dry_run, MediaFile.path)
+        .join(MediaFile, MediaFile.id == QueueItem.file_id)
+        .filter(QueueItem.status == "pending")
+        .all()
+    )
+    changed = []
+    for item_id, held, is_dry_run, path in waiting:
+        hold = must_hold(app_cfg, path, is_dry_run)
+        if hold != bool(held):
+            changed.append((item_id, hold))
+    if not changed:
+        return
+
+    for item_id, hold in changed:
+        values: dict = {"held_for_links": hold}
+        if hold:
+            values["is_new_file"] = False     # see QueueItem.held_for_links
+        # Only while it still waits: the worker may have taken it since.
+        (db.query(QueueItem)
+           .filter(QueueItem.id == item_id, QueueItem.status == "pending")
+           .update(values, synchronize_session=False))
+    db.commit()
+    held_now = sum(1 for _, hold in changed if hold)
+    logger.info("Hard-linked files in the queue: %d held, %d released",
+                held_now, len(changed) - held_now)
