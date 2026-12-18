@@ -21,6 +21,9 @@ the setting changes or the app starts, and when a deletion is reported
 nothing but the link count, which takes a stat of every held file to notice,
 and a timer would do that to files whose disks may be asleep.
 
+Each of these places reads the setting at that moment. A scan used the one it
+had read at its start, and so undid a change made since.
+
 AC3 Forge has a queue of its own and refuses such a file instead
 (forge_refusal). A revert and a Forge undo go ahead.
 

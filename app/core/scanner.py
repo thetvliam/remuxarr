@@ -359,7 +359,10 @@ def scan_library(
 
     # A file waiting in the queue is one the walk above reads as unchanged:
     # a download deleted beside it leaves its size and date as they were.
-    refresh_holds(db, app_cfg)
+    # With the settings as they are now: the worker acts on Hold Hard-Linked
+    # Files as soon as it changes, and the ones this scan began with put back
+    # what had been released.
+    refresh_holds(db, get_app_settings(db))
     return stats
 
 
@@ -1854,7 +1857,10 @@ def _process_file(
     _clear_stale_status_records(db, media_file.id, ("skipped", "manual_review"))
     media_file.status = "queued"
 
-    held = must_hold(app_cfg, path, dry_run)
+    # The setting as it is now, not as app_cfg has it. A scan or Retry All
+    # reads that once for all its files, and an import before its probe. Held
+    # after the setting had been turned off, a job stayed held until a scan.
+    held = must_hold(get_app_settings(db), path, dry_run)
     qi = QueueItem(
         file_id          = media_file.id,
         status           = "pending",

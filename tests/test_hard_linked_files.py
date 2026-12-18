@@ -19,9 +19,9 @@ in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
 test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
 App, useAppData and useActions' own tests.
 
-Verified by mutation, 54 applied, 54 killed, here and in the files above.
-Forty are the hold's, six AC3 Forge's and eight a file that cannot be read's.
-Of the forty, thirty-eight ran
+Verified by mutation, 56 applied, 56 killed, here and in the files above.
+Forty are the hold's, six AC3 Forge's, eight a file that cannot be read's and
+two the setting changing part-way through. Of the forty, thirty-eight ran
 against the whole suite before these tests existed, with five test rigs that
 start the real worker changed to put worker._hold_seen back. Three were killed
 there and are not claimed: the setting ignored and the default turned on (both
@@ -66,6 +66,11 @@ scan paths not passed on. The other two are in the rule it shares with pickup
 (deleted_by_itself), which no longer asked about the folder or about the scan
 paths. The tests of pickup in test_job_preflight.py and
 test_source_changed_mid_job.py killed those already, so they are not claimed.
+
+Reading the setting again, where a long run has it from its start, came after
+that. Both of its mutants survived the whole suite, together, and each is
+killed by a test written for it: the run's own settings used when a file is
+queued, and at the end of a scan.
 """
 import asyncio
 import errno
@@ -304,6 +309,71 @@ def test_a_job_taken_while_the_links_were_being_read_is_left_alone(lib, monkeypa
 
     film = lib.item("Film.mkv")
     assert (film.status, bool(film.held)) == ("processing", False)
+
+
+# ── The setting changed part-way through ─────────────────────────────────────
+#
+# A scan reads the settings once, when it starts. The worker acts on this one
+# as soon as it changes, which worker._refresh_holds stands for here.
+
+def _once(action):
+    """A progress callback that does it after the first file only."""
+    def progress(scanned, _total):
+        if scanned == 1:
+            action()
+    return progress
+
+
+def test_turning_the_setting_off_during_a_scan_holds_nothing_again(lib):
+    """Not even in a scan that queues nothing: it looks at every waiting job
+    when it ends."""
+    lib.film("One.mkv", linked=True)
+    lib.film("Two.mkv", linked=True)
+    lib.scan()
+    released = []
+
+    def turn_off():
+        lib.settings(hold_hard_linked_files=False)
+        worker._refresh_holds()
+        released.append(lib.waiting())
+
+    stats = lib.scan(progress_callback=_once(turn_off))
+
+    assert stats.unchanged == 2
+    assert released == [{"One.mkv": False, "Two.mkv": False}]
+    assert lib.waiting() == {"One.mkv": False, "Two.mkv": False}
+
+
+def test_turning_the_setting_on_during_a_scan_holds_what_it_queued(lib):
+    """Queued before the change or after it."""
+    lib.settings(hold_hard_linked_files=False)
+    lib.film("One.mkv", linked=True)
+    lib.film("Two.mkv", linked=True)
+
+    def turn_on():
+        lib.settings(hold_hard_linked_files=True)
+        worker._refresh_holds()
+
+    lib.scan(progress_callback=_once(turn_on))
+
+    assert lib.waiting() == {"One.mkv": True, "Two.mkv": True}
+
+
+def test_turning_the_setting_off_while_an_import_is_probed_does_not_hold_it(
+        lib, monkeypatch):
+    """Held, it stayed so until the next scan. Retry All had the same gap for
+    every file it had still to queue, and goes through the same place."""
+    path = lib.film("Film.mkv", linked=True)
+
+    def probe(*_a, **_kw):
+        lib.settings(hold_hard_linked_files=False)
+        return _probe_mkv()
+
+    monkeypatch.setattr(scanner, "probe_file", probe)
+    with lib.Session() as db:
+        scanner.queue_single_file(db, path)
+
+    assert lib.waiting() == {"Film.mkv": False}
 
 
 # ── A held file that cannot be read ──────────────────────────────────────────
