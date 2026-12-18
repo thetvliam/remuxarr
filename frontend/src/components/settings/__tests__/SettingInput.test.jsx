@@ -289,3 +289,20 @@ describe("IntegerInput — onChange fires while typing", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+/* Paths are case-sensitive, and TagInput lowercases unless told not to. The
+ * downloads folder's mutant is recorded in tests/test_link_watch.py. */
+describe("SettingInput — a list of paths keeps its capitals", () => {
+  it.each(["scan_paths", "downloads_folders", "plex_path_mappings"])("%s", async (key) => {
+    const onChange = vi.fn();
+    render(
+      <ThemeProvider>
+        <SettingInput field={field({ key, type: "string_list" })} value={[]} onChange={onChange} />
+      </ThemeProvider>,
+    );
+
+    await userEvent.type(screen.getByRole("textbox"), "/Media/Downloads{Enter}");
+
+    expect(onChange).toHaveBeenCalledWith(["/Media/Downloads"]);
+  });
+});

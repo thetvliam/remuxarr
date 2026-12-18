@@ -232,8 +232,8 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       {item.held_for_links && (
         <div style={{ color: palette.cyan, fontSize: type.size.md, lineHeight: type.leading.relaxed, marginTop: space.xs }}>
         Held: this file has another hard link, usually a download that is
-        still seeding. It is processed after the first scan that finds that
-        link gone.
+        still seeding. It is processed once that link is gone, which Downloads
+        Folders in Settings notices within seconds, and a scan whenever it runs.
         </div>
       )}
       </div>

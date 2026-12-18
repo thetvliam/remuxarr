@@ -15,11 +15,11 @@ The flag is set in four places: when a scan or a webhook queues the file
 (scanner._process_file), when a review answer does
 (queue._apply_decision_to_item), at pickup, for a file linked while it waited
 (worker._load_job_data), and here for the whole queue. It is cleared only
-here. refresh_holds runs at the end of every scan and in the worker's loop
-when the setting changes or the app starts. There is no timer: deleting a
-download changes nothing but the link count, which takes a stat of every held
-file to notice, and a scan already does that to the whole library. A timer
-would do it to files whose disks may be asleep.
+here. refresh_holds runs at the end of every scan, in the worker's loop when
+the setting changes or the app starts, and when a deletion is reported
+(app/core/link_watch.py). There is no timer: deleting a download changes
+nothing but the link count, which takes a stat of every held file to notice,
+and a timer would do that to files whose disks may be asleep.
 
 AC3 Forge has a queue of its own and refuses such a file instead
 (forge_refusal). A revert and a Forge undo go ahead.
@@ -71,9 +71,11 @@ def forge_refusal(app_cfg: dict, path: str) -> str | None:
             "changed. Add it again once that link is gone.")
 
 
-def refresh_holds(db: Session, app_cfg: dict) -> None:
+def refresh_holds(db: Session, app_cfg: dict, held_only: bool = False) -> bool:
     """
     Hold or release every waiting job, as its file and the setting now are.
+    Returns whether anything changed. held_only looks at the held ones alone,
+    for a caller that knows a link has gone and not that one was made.
 
     Every file is read before anything is written. The first write takes
     SQLite's lock, and a disk that has to spin up would keep every other
@@ -84,15 +86,16 @@ def refresh_holds(db: Session, app_cfg: dict) -> None:
                  QueueItem.is_dry_run, MediaFile.path)
         .join(MediaFile, MediaFile.id == QueueItem.file_id)
         .filter(QueueItem.status == "pending")
-        .all()
     )
+    if held_only:
+        waiting = waiting.filter(QueueItem.held_for_links.is_(True))
     changed = []
-    for item_id, held, is_dry_run, path in waiting:
+    for item_id, held, is_dry_run, path in waiting.all():
         hold = must_hold(app_cfg, path, is_dry_run)
         if hold != bool(held):
             changed.append((item_id, hold))
     if not changed:
-        return
+        return False
 
     for item_id, hold in changed:
         values: dict = {"held_for_links": hold}
@@ -106,3 +109,4 @@ def refresh_holds(db: Session, app_cfg: dict) -> None:
     held_now = sum(1 for _, hold in changed if hold)
     logger.info("Hard-linked files in the queue: %d held, %d released",
                 held_now, len(changed) - held_now)
+    return True

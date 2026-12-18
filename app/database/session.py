@@ -72,6 +72,9 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     # (app/core/hard_links.py). Off, so an upgrade stops nothing that was
     # being processed.
     "hold_hard_linked_files": False,
+    # Where downloads are, as seen inside the container. Watched while a file
+    # is held, for the download being deleted (app/core/link_watch.py).
+    "downloads_folders": [],
     # Extract kept text-based subtitle tracks (SubRip, mov_text, ASS/SSA) to
     # an external .srt sidecar file (Plex naming: Movie.en.srt /
     # Movie.en.forced.srt) and remove them from the muxed output. Kept
