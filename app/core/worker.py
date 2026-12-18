@@ -24,7 +24,7 @@ from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
-from app.core.hard_links import must_hold, refresh_holds
+from app.core.hard_links import deleted_by_itself, must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
@@ -2016,10 +2016,7 @@ def _load_job_data(job_id: int):
             # failures and the email should still come. A file directly in a
             # scan path is treated the same way: an unmounted mount point is
             # still there as an empty folder, so its existing proves nothing.
-            folder = os.path.dirname(media.path)
-            roots = {os.path.normpath(p)
-                     for p in (get_app_settings(db).get("scan_paths") or [])}
-            if os.path.isdir(folder) and os.path.normpath(folder) not in roots:
+            if deleted_by_itself(media.path, get_app_settings(db).get("scan_paths")):
                 _cancel_for_changed_source(
                     job_id,
                     f"{media.filename} is no longer on disk: it was deleted, "

@@ -19,8 +19,9 @@ in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
 test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
 App, useAppData and useActions' own tests.
 
-Verified by mutation, 46 applied, 46 killed, here and in the files above.
-Forty are the hold's and six AC3 Forge's. Of the forty, thirty-eight ran
+Verified by mutation, 54 applied, 54 killed, here and in the files above.
+Forty are the hold's, six AC3 Forge's and eight a file that cannot be read's.
+Of the forty, thirty-eight ran
 against the whole suite before these tests existed, with five test rigs that
 start the real worker changed to put worker._hold_seen back. Three were killed
 there and are not claimed: the setting ignored and the default turned on (both
@@ -56,11 +57,22 @@ test written for it: no check when the file is added, or when the job's turn
 comes; the setting ignored; an undo refused as well; and, in useActions'
 tests, the server's reason left out of the message, or shown only as long as
 a short one.
+
+Keeping a held file that cannot be read came later, after a review. Six of its
+eight survived the whole suite as it was, and each is killed by a test written
+for it: the check left out; a missing file never, or always, taken for one out
+of reach; any other error taken for a deletion; the setting ignored; and the
+scan paths not passed on. The other two are in the rule it shares with pickup
+(deleted_by_itself), which no longer asked about the folder or about the scan
+paths. The tests of pickup in test_job_preflight.py and
+test_source_changed_mid_job.py killed those already, so they are not claimed.
 """
 import asyncio
+import errno
 import json
 import logging
 import os
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -185,8 +197,8 @@ def test_a_job_waits_only_for_a_linked_file_with_the_setting_on(
 
 
 def test_a_file_that_cannot_be_read_is_not_held(tmp_path):
-    """A job held for a file that is gone would wait for good. Let through,
-    pickup finds the file missing and says so."""
+    """Nothing new is held for a file that cannot be read: pickup finds it
+    missing and says so. One already held is asked about further down."""
     assert not hard_links.must_hold({"hold_hard_linked_files": True},
                                     str(tmp_path / "gone.mkv"), False)
 
@@ -292,6 +304,120 @@ def test_a_job_taken_while_the_links_were_being_read_is_left_alone(lib, monkeypa
 
     film = lib.item("Film.mkv")
     assert (film.status, bool(film.held)) == ("processing", False)
+
+
+# ── A held file that cannot be read ──────────────────────────────────────────
+#
+# Films in folders of their own here, as a library has them: whether the
+# folder is still there is what tells a deleted file from a missing share.
+
+def _film_in_a_folder(lib, name):
+    (lib.root / name).mkdir()
+    (lib.root.parent / "downloads" / name).mkdir()
+    return lib.film(f"{name}/{name}.mkv", linked=True)
+
+
+def _unmount(lib):
+    """What an unmounted share leaves: its mount point, as an empty folder.
+    Returns what mounts it again."""
+    away = lib.root.with_name("away")
+    lib.root.rename(away)
+    lib.root.mkdir()
+
+    def mount():
+        lib.root.rmdir()
+        away.rename(lib.root)
+    return mount
+
+
+def test_a_library_out_of_reach_releases_nothing(lib):
+    """
+    Every held file used to be released, and failed at pickup. Failed they
+    stayed once the share was back, as a scan sees files that have not
+    changed. Held, they go on waiting for what they waited for before.
+    """
+    _film_in_a_folder(lib, "One")
+    _film_in_a_folder(lib, "Two")
+    lib.scan()
+    mount = _unmount(lib)
+
+    lib.scan()
+    assert lib.waiting() == {"One.mkv": True, "Two.mkv": True}
+
+    mount()
+    lib.unlink("One/One.mkv")
+    lib.scan()
+    assert lib.waiting() == {"One.mkv": False, "Two.mkv": True}
+
+
+def test_a_held_file_deleted_from_its_folder_is_let_go(lib):
+    """Replaced by an upgrade of another type, say. Pickup cancels its job,
+    as it does one that was not held, and nothing is left waiting."""
+    path = _film_in_a_folder(lib, "Film")
+    lib.scan()
+    os.remove(path)
+
+    worker._refresh_holds()
+    assert lib.waiting() == {"Film.mkv": False}
+
+    assert worker._load_job_data(worker._claim_next()) is None
+    assert lib.item("Film.mkv").status == "cancelled"
+
+
+def test_a_held_file_deleted_with_its_folder_waits_for_a_scan(lib):
+    """That alone could be a share that is away. A scan sees the films beside
+    it and removes the record, and the job with it."""
+    _film_in_a_folder(lib, "Gone")
+    _film_in_a_folder(lib, "Kept")
+    lib.scan()
+    shutil.rmtree(lib.root / "Gone")
+
+    worker._refresh_holds()
+    assert lib.waiting() == {"Gone.mkv": True, "Kept.mkv": True}
+
+    lib.scan()
+    assert lib.waiting() == {"Kept.mkv": True}
+
+
+def test_a_held_file_missing_from_a_scan_path_itself_stays_held(lib):
+    """Its folder still being there says nothing: a mount point always is."""
+    path = lib.film("Film.mkv", linked=True)
+    lib.scan()
+    os.remove(path)
+
+    worker._refresh_holds()
+
+    assert lib.waiting() == {"Film.mkv": True}
+
+
+def test_a_held_file_on_a_share_that_does_not_answer_stays_held(lib, monkeypatch):
+    """Any error but "no such file" says nothing about the file, even with its
+    folder in plain view. This one is what a FUSE share that died gives."""
+    path = _film_in_a_folder(lib, "Film")
+    lib.scan()
+    real = os.stat
+
+    def stat(name, *args, **kwargs):
+        if name == path:
+            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN), path)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    worker._refresh_holds()
+
+    assert lib.waiting() == {"Film.mkv": True}
+
+
+def test_turning_the_setting_off_releases_a_file_out_of_reach_too(lib):
+    """Nothing is held with the setting off, whatever can be read."""
+    _film_in_a_folder(lib, "Film")
+    lib.scan()
+    _unmount(lib)
+    lib.settings(hold_hard_linked_files=False)
+
+    worker._refresh_holds()
+
+    assert lib.waiting() == {"Film.mkv": False}
 
 
 # ── The worker ───────────────────────────────────────────────────────────────

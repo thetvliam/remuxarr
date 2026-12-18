@@ -28,6 +28,11 @@ The count is all that is asked. The other name cannot be found from it, and
 need not be inside a library or even visible in the container. Inode numbers
 are not compared: Unraid's forum has linked files on a user share showing two
 different ones, each with a link count of 2.
+
+A held file that cannot be read stays held unless the disk shows it was
+deleted (out_of_reach). Held files can wait for weeks, so a share that is away
+for a moment finds a queue of them. They used to be released, and every job
+failed at pickup and stayed failed once the share was back.
 """
 import logging
 import os
@@ -40,8 +45,9 @@ logger = logging.getLogger(__name__)
 
 
 def link_count(path: str) -> int:
-    """How many names the file has, or 1 when it cannot be read: pickup is
-    what says a file is gone, and it never sees one that is held."""
+    """How many names the file has, or 1 when it cannot be read: nothing new
+    is held for that, and pickup is what says a file is gone. One already held
+    is another matter: see out_of_reach."""
     try:
         return os.stat(path).st_nlink
     except OSError:
@@ -54,6 +60,38 @@ def must_hold(app_cfg: dict, path: str, is_dry_run: bool | None) -> bool:
     return (bool(app_cfg.get("hold_hard_linked_files"))
             and not is_dry_run
             and link_count(path) > 1)
+
+
+def deleted_by_itself(path: str, scan_paths: list[str] | None) -> bool:
+    """
+    Whether a file that is missing was deleted, renamed or replaced, rather
+    than gone with everything around it. Asked only about a missing file.
+
+    Its folder still being there is what shows it. A folder that is gone too
+    is what an unmounted share looks like. So is a file missing from a scan
+    path itself, since the mount point stays behind as an empty folder.
+    """
+    folder = os.path.dirname(path)
+    roots = {os.path.normpath(p) for p in (scan_paths or [])}
+    return os.path.isdir(folder) and os.path.normpath(folder) not in roots
+
+
+def out_of_reach(path: str, scan_paths: list[str] | None) -> bool:
+    """
+    Whether the file cannot be read and nothing shows that it was deleted.
+
+    One that was is let go, so that pickup cancels its job and says why. One
+    deleted together with its folder looks like a missing share and stays
+    held, until a scan removes its record (scanner.cleanup_deleted_files).
+    """
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return not deleted_by_itself(path, scan_paths)
+    except OSError:
+        # A share that has stopped answering, for one.
+        return True
+    return False
 
 
 def forge_refusal(app_cfg: dict, path: str) -> str | None:
@@ -77,6 +115,8 @@ def refresh_holds(db: Session, app_cfg: dict, held_only: bool = False) -> bool:
     Returns whether anything changed. held_only looks at the held ones alone,
     for a caller that knows a link has gone and not that one was made.
 
+    With the setting off everything is released, in reach or not.
+
     Every file is read before anything is written. The first write takes
     SQLite's lock, and a disk that has to spin up would keep every other
     write in the app waiting for it.
@@ -92,8 +132,12 @@ def refresh_holds(db: Session, app_cfg: dict, held_only: bool = False) -> bool:
     changed = []
     for item_id, held, is_dry_run, path in waiting.all():
         hold = must_hold(app_cfg, path, is_dry_run)
-        if hold != bool(held):
-            changed.append((item_id, hold))
+        if hold == bool(held):
+            continue
+        if (not hold and app_cfg.get("hold_hard_linked_files")
+                and out_of_reach(path, app_cfg.get("scan_paths"))):
+            continue
+        changed.append((item_id, hold))
     if not changed:
         return False
 
