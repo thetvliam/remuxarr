@@ -113,6 +113,7 @@ from app.api.ws_manager import ws_manager
 from app.config import settings
 from app.core.exclude import ExcludeRules
 from app.core.langcodes import from_arr_language
+from app.core.hard_links import job_is_held
 from app.core.plex import notify_plex_new_file, plex_connection
 from app.core.scanner import move_renamed_file, queue_single_file
 from app.core.pathmap import swap_prefix, translate_path
@@ -501,7 +502,8 @@ def _tell_plex_if_unchanged(path: str, started) -> None:
     job, or held for review, has no such row: its job tells Plex itself, when
     it finishes or when it is skipped at pickup
     (worker._tell_plex_skipped_at_pickup), and a review tells Plex when it
-    ends with nothing to change (queue.left_alone_after_review). Nor does a file that vanished, failed to
+    ends with nothing to change, or with a job that is held
+    (queue.left_alone_after_review). Nor does a file that vanished, failed to
     probe, or already has a job running. An earlier skip of the same path
     does not count either; it was a different file.
 
@@ -530,15 +532,7 @@ def _tell_plex_if_unchanged(path: str, started) -> None:
                     )
                     .first()
                 ) is not None
-                held = media is not None and (
-                    db.query(QueueItem)
-                    .filter(
-                        QueueItem.file_id == media.id,
-                        QueueItem.status == "pending",
-                        QueueItem.held_for_links.is_(True),
-                    )
-                    .first()
-                ) is not None
+                held = media is not None and job_is_held(db, media.id)
                 if held:
                     why = "its job waits for another hard link to go"
                 elif skipped_now:

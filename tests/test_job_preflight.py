@@ -96,6 +96,11 @@ scanner._build_analysis_inputs leaving it out is recorded in
 test_forge_undo_resolution, and that test kills it as well. 37 applied,
 37 killed.
 
+A newly found file's job held at pickup for its hard links tells Plex too. Two
+more mutations, each surviving the whole 3659-test suite before the test beside
+the skips': no telling, and telling for a file seen before. 39 applied, 39
+killed.
+
 The log test for a job skipped at pickup came with marked setting names
 (setting_refs): the line gives the reason without its brackets. The
 brackets left in survived the whole suite and are killed by it; the record
@@ -938,6 +943,21 @@ def test_a_file_seen_before_is_not_told(rig, told):
     assert worker._load_job_data(1) is None
     assert job(rig).status == "skipped", "fixture changed"
     assert told == []
+
+
+@pytest.mark.parametrize("new", [True, False], ids=["new", "seen before"])
+def test_a_job_held_at_pickup_tells_plex_about_a_new_file(rig, told, new):
+    """Linked since it was queued. Its job would have told Plex, and now waits
+    until the other link is gone, which can take weeks."""
+    media_row(rig)
+    queue_row(rig, is_new_file=new)
+    os.link(rig.path, rig.path + ".download")
+    _setting(rig, "hold_hard_linked_files", True)
+
+    assert worker._load_job_data(1) is None
+    assert (job(rig).status, job(rig).held_for_links) == ("pending", True), \
+        "fixture changed"
+    assert told == ([rig.path] if new else [])
 
 
 def test_a_new_files_job_that_becomes_a_review_is_not_told_yet(rig, told):

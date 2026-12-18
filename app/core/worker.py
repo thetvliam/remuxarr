@@ -2075,10 +2075,16 @@ def _load_job_data(job_id: int):
             job.status         = "pending"
             job.started_at     = None
             job.held_for_links = True
+            first_seen         = job.is_new_file
             job.is_new_file    = False
             db.commit()
             logger.info("Job %d: %s has another hard link — held in the queue",
                         job_id, media.path)
+            # As for one skipped here (_tell_plex_skipped_at_pickup): its job
+            # would have told Plex, and may now be weeks away.
+            if first_seen:
+                refresh_in_background(app_cfg, [media.path],
+                                      f"job {job_id}, held at pickup")
             return None
 
         # The job is decided below from the stored tracks, so they are

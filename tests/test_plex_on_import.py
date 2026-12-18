@@ -42,7 +42,11 @@ test_webhook_intake.py, where the check's own tests are.
 
 An import held for its file's hard links is the one queued import that is
 told, as its job may be weeks away. Its mutation is recorded in
-test_hard_linked_files.py with the rest of that change's.
+test_hard_linked_files.py with the rest of that change's. What says a job is
+held moved to hard_links.job_is_held later, with two mutations of its own, 8
+applied, 8 killed. Taking any waiting job for a held one was already killed
+here. Taking one that had been cancelled for it survived the whole suite, and is
+killed by the test of that.
 """
 import asyncio
 import json
@@ -235,6 +239,25 @@ def test_an_import_held_for_its_hard_links_is_shown_to_plex(lib, caplog, held):
     assert lib.told == ([(PLEX_CALL, path)] if held else [])
     assert any("no job will change yet (its job waits" in r.getMessage()
                for r in caplog.records) is held
+
+
+def test_a_job_cancelled_while_held_does_not_count_as_held(lib):
+    """It keeps the flag. The same name imported again, with no link this
+    time, has a job that will run and tell Plex itself."""
+    lib.settings(dry_run_mode=False, hold_hard_linked_files=True, **PLEX_ON)
+    path = lib.media()
+    os.link(path, path + ".download")
+    lib.import_(path)
+    assert lib.told == [(PLEX_CALL, path)], "fixture changed"
+    with webhooks.SessionLocal() as db:
+        db.query(QueueItem).update({"status": "cancelled"})
+        db.commit()
+    os.unlink(path + ".download")
+
+    lib.import_(path)
+
+    assert lib.items() == [("cancelled", False), ("pending", False)]
+    assert lib.told == [(PLEX_CALL, path)]
 
 
 def test_nothing_is_sent_with_plex_notifications_off(lib):

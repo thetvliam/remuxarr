@@ -46,6 +46,7 @@ from app.core.scanner import (ScanStats, _load_track_answers, _process_file, pro
                               _track_to_dict, descriptors_by_stream)
 from app.core.decision import subtitle_language_kept
 from app.core.langcodes import canonical, two_letter
+from app.core.hard_links import job_is_held
 from app.core.plex import refresh_in_background
 from app.core import revert_lock
 from app.core.revert_capture import created_file_changed, repoint_created_file
@@ -548,8 +549,8 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
         # has nothing to list.
         if kind.slug == "subtitle":
             results["removed"] = []
-        # Files this leaves with nothing to change them, for Plex once
-        # everything is committed. See queue.left_alone_after_review.
+        # New files this leaves with nothing to change them, or with a job
+        # that is held, for Plex once everything is committed. See queue.left_alone_after_review.
         left_alone: list[str] = []
 
         # Group the flags by file before doing anything.
@@ -929,10 +930,11 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                     })
                 else:
                     results["applied"] += 1
-                    # The file was skipped as needing nothing. A job tells
+                    # The file was skipped as needing nothing, or its job is
+                    # held for the file's hard links. Any other job tells
                     # Plex itself, and another review is not an ending. Dry
                     # run is refresh_in_background's to check.
-                    if first_seen and stats.skipped:
+                    if first_seen and (stats.skipped or job_is_held(db, file_id)):
                         left_alone.append(media.path)
             except Exception as exc:
                 # Without this, one bad file (e.g. the ValueError decision.py

@@ -97,6 +97,21 @@ def out_of_reach(path: str, scan_paths: list[str] | None) -> bool:
     return False
 
 
+def job_is_held(db: Session, file_id: int) -> bool:
+    """
+    Whether the file has a job waiting for its other hard links to go, which
+    can be weeks away. Plex is told about a new file then and not by its job.
+
+    With the status, as QueueItem.held_for_links says: a job cancelled while
+    it was held keeps the flag.
+    """
+    return (db.query(QueueItem.id)
+            .filter(QueueItem.file_id == file_id,
+                    QueueItem.status == "pending",
+                    QueueItem.held_for_links.is_(True))
+            .first()) is not None
+
+
 def forge_refusal(app_cfg: dict, path: str) -> str | None:
     """
     Why AC3 Forge may not add a track to this file now, or None.

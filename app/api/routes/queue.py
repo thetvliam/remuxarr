@@ -753,6 +753,7 @@ def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_d
             })
             continue
 
+        first_seen = item.is_new_file     # before the answer: holding clears it
         try:
             _answer_subtitle_review(db, item, item.media_file, entry.answers)
         except ReviewAnswerRefused as refused:
@@ -761,7 +762,7 @@ def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_d
             continue
 
         db.commit()
-        if left_alone_after_review(item):
+        if left_alone_after_review(item, first_seen):
             left_alone.append(item.media_file.path)
         outcomes.append({
             "file_id":    entry.file_id,
@@ -782,7 +783,7 @@ def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_d
 
         _cancel_item_row(item)
         db.commit()
-        if left_alone_after_review(item) and item.media_file:
+        if left_alone_after_review(item, item.is_new_file) and item.media_file:
             left_alone.append(item.media_file.path)
         outcomes.append({
             "file_id":    file_id,
@@ -1115,7 +1116,8 @@ def cancel_item(item_id: int, db: Session = Depends(get_db)):
     db.commit()
     # Only a review: cancelling a pending job leaves the file for the next
     # scan to queue again, and the job that follows tells Plex.
-    if was_review and left_alone_after_review(item) and item.media_file:
+    if (was_review and left_alone_after_review(item, item.is_new_file)
+            and item.media_file):
         refresh_in_background(get_app_settings(db), [item.media_file.path],
                               "a skipped review")
     return {"success": True}
@@ -1381,25 +1383,32 @@ def _answer_subtitle_review(db: Session, item: QueueItem, media: MediaFile,
     _apply_decision_to_item(db, item, media, decision)
 
 
-def left_alone_after_review(item: QueueItem) -> bool:
+def left_alone_after_review(item: QueueItem, first_seen: bool) -> bool:
     """
     Whether a review that has just ended leaves a file Plex should now hear
     about: one Remuxarr first saw when the review was raised, that nothing
-    is going to change.
+    is going to change, or not for as long as its job is held.
 
     A file first seen with a question is usually an import, and Plex has not
     been told about it: with Plex's own connection removed from Sonarr or
     Radarr, Remuxarr is what tells Plex, and it does so when a job finishes.
     A review answered so the file needs nothing ("skipped"), or skipped from
     the Review page ("cancelled"), never gets that job. A pending job is left
-    to tell Plex itself, after it has changed the file. is_new_file is what
-    the scan wrote when it raised the review; see _process_file. Call it on
-    an item that was in review.
+    to tell Plex itself, after it has changed the file, unless it is held for
+    the file's hard links: that can take weeks, and an import held at once is
+    not left waiting either (webhooks._tell_plex_if_unchanged). Call it on an
+    item that was in review.
+
+    first_seen is the item's is_new_file as it was in review, which the scan
+    wrote when it raised it; see _process_file. Read it before the answer is
+    applied, as holding the job clears it.
 
     Says nothing about dry run: refresh_in_background sends nothing while it
     is on, for every route that calls it.
     """
-    return bool(item.is_new_file) and item.status in ("skipped", "cancelled")
+    return bool(first_seen) and (
+        item.status in ("skipped", "cancelled")
+        or (item.status == "pending" and bool(item.held_for_links)))
 
 
 def _cancel_item_row(item: QueueItem) -> None:
