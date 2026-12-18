@@ -194,6 +194,11 @@ services:
       # stays off. Must survive restarts, so not under /tmp.
       - /path/to/appdata/remuxarr/recycle:/recycle
 
+      # Optional: your finished downloads, watched so that a file held for
+      # a download still seeding is released once that is deleted. See
+      # "Hard links" below.
+      # - /path/to/your/downloads:/downloads:ro
+
     environment:
       - TZ=America/New_York   # see "Setting your time zone" below
       # Optional: run as this user and group instead of root, and the

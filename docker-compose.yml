@@ -50,6 +50,14 @@ services:
       # fraction of the file, but a large library sweep adds up.
       - ./recycle:/recycle:Z
 
+      # Optional: your finished downloads, for Hold Hard-Linked Files. With
+      # /downloads added to Downloads Folders in Settings as well, a file
+      # held for a download still seeding is released as soon as that
+      # download is deleted, without a scan. Read-only is enough, as it is
+      # only watched. Not needed when the library and the downloads are on
+      # one ordinary disk: see "Hard links" in the README.
+      # - /path/to/your/downloads:/downloads:ro,z
+
     # Reads from .env (see .env.example). Every variable there already
     # matches this app's own built-in default (see app/config.py) — an
     # untouched .env with nothing uncommented is completely fine, this
