@@ -240,6 +240,27 @@ def test_an_answered_subtitle_goes_by_its_answer_not_its_old_region():
     assert action.external_path.endswith("Movie.es.srt"), action.external_path
 
 
+@pytest.mark.parametrize("video, names", [
+    ("Movie.mkv", ["Movie.es-419.srt", "Movie.es.srt", "Movie.zh-Hans.srt",
+                   "Movie.zh-Hant.srt"]),
+    # "hant" is in the title, so that name would lose its language in Sonarr.
+    ("Enchanted.mkv", ["Enchanted.es-419.srt", "Enchanted.es.srt",
+                       "Enchanted.zh-Hans.srt", "Enchanted.zh.srt"]),
+])
+def test_an_extracted_subtitle_is_named_by_its_region(video, names):
+    """Two Spanish and two Chinese subtitles were told apart by a number
+    alone (Movie.es.srt, Movie.es.2.srt)."""
+    cfg = _prod(keep_subtitle_languages=["spa", "chi"])
+    regions = [("spa", "es-419"), ("spa", "es-ES"), ("chi", "zh-Hans"), ("chi", "zh-Hant-TW")]
+    subs = [{**_sub(n, lang=lang), "language_ietf": tag}
+            for n, (lang, tag) in enumerate(regions, start=2)]
+
+    d = analyze_file(_fmt(f"/media/{video}"), [VIDEO, _audio(), *subs], cfg)
+
+    assert [_action_for(d, s["stream_index"]).external_path for s in subs] == [
+        f"/media/{name}" for name in names]
+
+
 def test_override_is_ignored_when_extraction_is_off():
     """With extraction off the track stays embedded and the existing
     copy_track override pass handles it — the older path must still work."""

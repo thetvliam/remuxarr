@@ -12,7 +12,7 @@ A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr l
 
 - **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records.
 - **Direct play** - MKV, AVI, TS/M2TS and FLV files become MP4 when the video, audio and everything else kept already fit (Prefer MP4 Container, on by default). Otherwise the container stays, and unwanted tracks still go.
-- **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default.
+- **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default. Latin American Spanish and Simplified or Traditional Chinese are named as such (`Movie.es-419.srt`, `Movie.zh-Hans.srt`, `Movie.zh-Hant.srt`) when the file says so, unless the video's own name contains that region's letters (`Enchanted` holds `hant`), which makes Sonarr and Radarr misread it. Other regions are left out, as Jellyfin, Sonarr or Radarr would lose the language.
 - **Matroska kept whole** - a job that keeps a file Matroska is written with mkvmerge when FFmpeg would drop a language's region, chapter editions or tags.
 - **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept.
 - **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.

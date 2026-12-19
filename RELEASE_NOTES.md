@@ -63,6 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - The lines a job writes to the log now name it, FFmpeg's own error among them. Clicking a job's name in the log viewer, or searching for it, shows what it did from start to finish, dry runs included; before, many of its lines were left out. A line about an AC3 Forge job no longer turns up under the queue job with the same number.
+- Subtitles extracted from Latin American Spanish and Simplified or Traditional Chinese tracks now say so in their file name: `Movie.es-419.srt`, `Movie.zh-Hans.srt` and `Movie.zh-Hant.srt`, where they were `Movie.es.srt` and `Movie.zh.srt`. Files already extracted keep their names. An existing `Movie.es.srt` is left beside the new file, even with **Existing Subtitle Files** set to replace.
 
 ## Fixed
 

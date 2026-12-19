@@ -22,7 +22,9 @@ a shape check is all anything here can do with it.
 
 two_letter() is the other direction, for the .srt names Plex reads
 (Movie.en.srt): the ISO 639-1 code where the language has one, the
-three-letter code where it does not.
+three-letter code where it does not. srt_name_code() adds the region or
+script to the few such names that every program reading them can use
+(Movie.es-419.srt).
 
 from_arr_language() reads the language objects Sonarr and Radarr send, such
 as a series' or movie's original language, which carry an English name and
@@ -195,6 +197,45 @@ def keep_entry(code: str) -> str | None:
     if rest or len(subtags) == 1:
         return None
     return "-".join(subtags)
+
+
+# The regions and scripts an extracted subtitle's name carries. A name is read
+# by other programs, and one a program does not know costs the subtitle its
+# language there, so this is a short list, not every region a track can have:
+#   - Jellyfin knows only the tags in a list of its own (12.4, iso6392.txt):
+#     these three, pt-BR, pt-PT, fr-CA and a few more for Chinese.
+#     Movie.en-US.srt or Movie.es-ES.srt has no language there.
+#   - Sonarr and Radarr read what follows the hyphen as a title or a number,
+#     and read the name again without one when the video's own name contains
+#     it, whatever the case. They then take pt-BR for "br", no language, and
+#     fr-CA for "ca", Catalan. "br" is in every WEBRip. Their Rename Files
+#     goes on to write the name without the language. (LanguageParser.cs and
+#     AggregateSubtitleInfo.cs, Sonarr bc54afb, Radarr af772b0; their patterns
+#     were run in a port, not in the services.)
+#   - Plex shows es-419 as Spanish (Latin America) and zh-Hant as Chinese
+#     (Taiwan), but pt-BR as plain Portuguese (the user's server, 2026-12).
+SRT_NAME_REGIONS = ("es-419", "zh-Hans", "zh-Hant")
+
+
+def srt_name_code(code: str, language_ietf: str | None = None,
+                  video_stem: str = "") -> str:
+    """
+    The code an extracted subtitle's name carries: two_letter()'s, or the
+    track's own BCP 47 language (Track.language_ietf) where that is one of
+    SRT_NAME_REGIONS or a narrower tag under one (zh-Hant-TW gives zh-Hant).
+
+    two_letter()'s as well when the tag is of another language than `code`,
+    and when the video's name contains the region ("hant" is in Enchanted),
+    which Sonarr and Radarr misread: see SRT_NAME_REGIONS.
+    """
+    plain = two_letter(code)
+    entry = keep_entry(language_ietf or "") or ""
+    for region in SRT_NAME_REGIONS:
+        language, subtag = region.split("-")
+        if (entry.startswith(region) and language == plain
+                and subtag.lower() not in video_stem.lower()):
+            return region
+    return plain
 
 
 def regional(entry: str) -> bool:

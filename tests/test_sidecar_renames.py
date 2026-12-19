@@ -111,6 +111,11 @@ needs_ffmpeg = pytest.mark.skipif(
     reason="needs real ffmpeg and ffprobe",
 )
 
+needs_mkvtoolnix = pytest.mark.skipif(
+    shutil.which("mkvmerge") is None or shutil.which("mkvpropedit") is None,
+    reason="needs real mkvmerge and mkvpropedit",
+)
+
 SRT = "1\n00:00:00,000 --> 00:00:00,900\n{}\n"
 
 
@@ -311,6 +316,38 @@ def test_a_revert_still_removes_an_extraction_a_later_job_renamed(lib):
 
     assert outcome.success, outcome.error
     assert sorted(os.listdir(lib.library)) == ["Show - S01E01.mkv"]
+
+
+@needs_ffmpeg
+@needs_mkvtoolnix
+def test_an_extracted_regional_subtitle_is_named_by_it_until_a_conversion(lib):
+    """
+    Latin American and European Spanish, from the file's own tags: the
+    region is in the name the job writes, beside the right text. Converting
+    the file later renames both to three letters, where there is no region
+    to read, with neither text lost.
+    """
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=["LATINO", "CASTELLANO"])
+    subprocess.run(["mkvpropedit", "-q", str(video),
+                    "--edit", "track:s1", "--set", "language=spa", "--set", "language-ietf=es-419",
+                    "--edit", "track:s2", "--set", "language=spa", "--set", "language-ietf=es-ES"],
+                   check=True)
+    lib.setting("keep_subtitle_languages", ["spa"])
+    lib.setting("prefer_mp4_container", False)
+    _run(lib, video)
+
+    def text(name):
+        return (lib.library / f"Show - S01E01.{name}.srt").read_text()
+    assert lib.rescans[-1] == ["Show - S01E01.es-419.srt", "Show - S01E01.es.srt",
+                               "Show - S01E01.mkv"]
+    assert "LATINO" in text("es-419") and "CASTELLANO" in text("es")
+
+    lib.setting("prefer_mp4_container", True)
+    _run(lib, video)
+
+    assert lib.rescans[-1] == ["Show - S01E01.mp4", "Show - S01E01.spa.2.srt",
+                               "Show - S01E01.spa.srt"]
+    assert "LATINO" in text("spa") and "CASTELLANO" in text("spa.2")
 
 
 # ── A revert ─────────────────────────────────────────────────────────────────
