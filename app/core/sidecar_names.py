@@ -33,6 +33,16 @@ three-letter form is the /B one that langcodes.canonical gives ("ger", not
 "deu"). The reverse direction (a user's own Movie.eng.srt becomes
 Movie.en.srt) uses the same function, so whatever the name was, it changes.
 
+A region or a script goes when the code becomes three letters:
+Movie.es-419.srt becomes Movie.spa.srt, not Movie.spa-419.srt. Jellyfin
+looks the whole code up in a list of its own, which holds es-419, pt-BR and
+zh-Hant and no three-letter code with a region, so the subtitle lost its
+language there, and the plain spa keeps it (read in Jellyfin 12.4:
+LocalizationManager.FindLanguageInfo and iso6392.txt). The recorded
+original name still has the region, for when that name is put back. A
+three-letter code that has one already (Movie.spa-419.srt) keeps it on the
+way to two letters.
+
 Each rename is recorded (RenamedSidecar), so a later step can put the
 original name back once Sonarr or Radarr has scanned since: before that
 scan, the original name is still the path on record for the old video, and
@@ -98,8 +108,10 @@ def other_code(token: str) -> str | None:
     """The other form of one language code, or None if it has none."""
     tagged = _TAGGED.match(token)
     if tagged:
-        swapped = other_code(tagged.group(1))
-        return swapped + tagged.group(2) if swapped else None
+        language, region = tagged.groups()
+        swapped = other_code(language)
+        # Kept on a two-letter code only: see the module docstring.
+        return swapped + region if swapped and len(swapped) == 2 else swapped
     code = token.lower()
     if len(code) == 2:
         return langcodes.TWO_LETTER.get(code)
