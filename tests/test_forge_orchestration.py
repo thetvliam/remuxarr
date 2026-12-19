@@ -43,6 +43,7 @@ the wrong number, survived the suite first and is killed by
 test_the_run_is_told_its_own_job_number.
 """
 import asyncio
+import logging
 from dataclasses import dataclass
 
 import pytest
@@ -465,15 +466,21 @@ def test_a_failed_run_is_recorded_with_its_error(forge, monkeypatch):
     assert fin["error"] == "exit 1: invalid data"
 
 
-def test_the_run_is_told_its_own_job_number(forge):
+def test_the_run_is_told_its_own_job_number(forge, caplog):
     """
-    run_forge_command names the job in the line that logs a failed run, which
-    is how the log viewer finds that line from the job. A wrong number would
+    run_forge_command names the job in the lines that log how a run ended,
+    which is how the log viewer finds them from the job. A wrong number would
     list FFmpeg's error under someone else's job.
+
+    The line before it says "forge job" for the same reason: "picked up job 7"
+    was listed under the queue's job 7, and not under this one. Its mutant is
+    recorded in test_timeout_logging.
     """
-    _run(_WS())
+    with caplog.at_level(logging.INFO, logger="app.core.worker"):
+        _run(_WS())
 
     assert [run["job_id"] for run in forge._calls["ran"]] == [7]
+    assert "Forge worker picked up forge job 7" in caplog.messages
 
 
 def test_a_successful_run_records_the_output_size(forge):

@@ -53,11 +53,13 @@ const marked = (text) =>
 
 describe("pathPieces", () => {
   it.each([
-    ["FFmpeg success → /media/TV/Season 01/Show - S01E01.mp4 (0.3 MB)",
-      "FFmpeg success → {/media/TV/Season 01/}Show - S01E01.mp4 (0.3 MB)"],
-    ["Subtitle extracted → /media/x/Film.en.srt", "Subtitle extracted → {/media/x/}Film.en.srt"],
+    ["Job 3: FFmpeg success → /media/TV/Season 01/Show - S01E01.mp4 (0.3 MB)",
+      "Job 3: FFmpeg success → {/media/TV/Season 01/}Show - S01E01.mp4 (0.3 MB)"],
+    ["Job 3: subtitle extracted → /media/x/Film.en.srt",
+      "Job 3: subtitle extracted → {/media/x/}Film.en.srt"],
     ["(path=/media/x/17 - old.AVI)", "(path={/media/x/}17 - old.AVI)"],
-    ["Removed original: /media/x/20 - bluray.m2ts", "Removed original: {/media/x/}20 - bluray.m2ts"],
+    ["Job 3: removed original after container change: /media/x/20 - bluray.m2ts",
+      "Job 3: removed original after container change: {/media/x/}20 - bluray.m2ts"],
   ])("marks the folder in %s", (text, expected) => {
     expect(marked(text)).toBe(expected);
   });

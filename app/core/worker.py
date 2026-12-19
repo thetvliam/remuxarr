@@ -1181,9 +1181,10 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
             logger.warning("[DRY RUN] Job %d: %s", job_id, taken)
             await loop.run_in_executor(None, _finish_job, job_id, False, None, None, taken)
             return
-        logger.info("[DRY RUN] Would process: %s", file_dict["path"])
+        logger.info("[DRY RUN] Job %d: would process %s", job_id, file_dict["path"])
         for action in extract_actions:
-            logger.info("[DRY RUN]   would extract subtitle → %s", action.external_path)
+            logger.info("[DRY RUN] Job %d: would extract subtitle → %s",
+                        job_id, action.external_path)
         await asyncio.sleep(0.3)
         await loop.run_in_executor(None, _finish_job, job_id, True, None, None, None)
         return
@@ -1599,8 +1600,8 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
             encoding_failed_pairs: list[tuple[int, str]] = []
             for i, action in enumerate(extract_actions, start=1):
                 label = f"Extracting subtitle to SRT ({i}/{len(extract_actions)})"
-                logger.info("%s — stream %d → %s",
-                            label, action.stream_index, action.external_path)
+                logger.info("Job %d: %s — stream %d → %s",
+                            job_id, label, action.stream_index, action.external_path)
                 # Awaited, unlike on_progress's writes: one per extraction,
                 # and two in flight at once can land in either order, which
                 # left the stored label on "(1/2)" while the second ran.
@@ -1721,9 +1722,11 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                 else:
                     try:
                         os.remove(input_path)
-                        logger.info("Removed original after container change: %s", input_path)
+                        logger.info("Job %d: removed original after container change: %s",
+                                    job_id, input_path)
                     except OSError as exc:
-                        logger.warning("Could not remove original %s: %s", input_path, exc)
+                        logger.warning("Job %d: could not remove original %s: %s",
+                                       job_id, input_path, exc)
 
             # The source's name is gone, so Sonarr or Radarr will drop its
             # record at their next scan and recycle every subtitle still at
@@ -3789,7 +3792,7 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
     )
     from app.core.ffmpeg import copy_out_cover_art, discard_cover_art
 
-    logger.info("Forge worker picked up job %d", job_id)
+    logger.info("Forge worker picked up forge job %d", job_id)
     await ws_manager.broadcast_json({"event": "forge_job_started", "job_id": job_id})
 
     job_data = await loop.run_in_executor(None, load_forge_job_data, job_id)

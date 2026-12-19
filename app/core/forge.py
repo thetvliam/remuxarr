@@ -505,7 +505,8 @@ async def run_forge_command(
         )
 
     size = os.path.getsize(output_path)
-    logger.info("Forge success → %s (%.1f MB)", output_path, size / 1024 / 1024)
+    logger.info("Forge job %d: FFmpeg success → %s (%.1f MB)",
+                job_id, output_path, size / 1024 / 1024)
     return ForgeResult(
         success=True, output_path=output_path, output_size=size, error=None
     )

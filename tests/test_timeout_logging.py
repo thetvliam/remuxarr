@@ -1,6 +1,6 @@
 """
-What the container log says when an FFmpeg run fails: at the job time limit,
-and with an exit code of its own.
+What the container log says when an FFmpeg run ends: failed at the job time
+limit, failed with an exit code of its own, and finished.
 
 run_staged_subprocess returns no exit code for a run the time limit stopped,
 and only for that one. Each of the four places here that log a failed run
@@ -34,6 +34,16 @@ the eight lines here, and "Job" for "Forge job" in forge's two. The five with
 an exit code survived the suite as it stood; the five at the time limit were
 killed there by these tests, which already compared that line whole. Each is
 killed by its place's test here, by the one way of failing it belongs to.
+
+The lines for a run that finished name the job too, as does every other line
+a job always writes: "removed original", "would process" and the rest are
+tested beside what they report, in test_mkvmerge_jobs, test_run_job_preflight,
+test_source_file_preservation, test_subtitle_extraction_routing and
+test_forge_orchestration. 14 mutants over all of them, 14 killed, each having
+survived the suite as it stood first: the job left out of each of 12 lines,
+"Job" for "Forge job" where forge's run finished, and forge's worker picking
+up "job 7" rather than "forge job 7". Six of them are in the lines here, and
+killed by the last four tests.
 """
 import asyncio
 import logging
@@ -67,18 +77,11 @@ class Ending:
     reason: str
 
 
-@pytest.fixture(params=ENDINGS)
-def ending(request, monkeypatch, tmp_path):
-    """Every FFmpeg run is replaced by one that ends this way."""
+def _replace_runs(monkeypatch, tmp_path, run):
+    """`run` in place of the runner, and nothing probed."""
     from app.config import settings as app_settings
 
-    command, limit, code, reason = ENDINGS[request.param]
     monkeypatch.setattr(app_settings, "TEMP_DIR", str(tmp_path / "tmp"))
-    real = subprocess_runner.run_staged_subprocess
-
-    async def run(cmd, outputs, **kwargs):
-        assert kwargs["timeout_seconds"] == limit, "the limit was not passed down"
-        return await real(command, outputs, **kwargs)
 
     async def no_duration(path):
         return None
@@ -86,7 +89,35 @@ def ending(request, monkeypatch, tmp_path):
     for module in (ffmpeg, forge):
         monkeypatch.setattr(module, "run_staged_subprocess", run)
         monkeypatch.setattr(module, "probe_duration", no_duration)
+
+
+@pytest.fixture(params=ENDINGS)
+def ending(request, monkeypatch, tmp_path):
+    """Every FFmpeg run is replaced by one that fails this way."""
+    command, limit, code, reason = ENDINGS[request.param]
+    real = subprocess_runner.run_staged_subprocess
+
+    async def run(cmd, outputs, **kwargs):
+        assert kwargs["timeout_seconds"] == limit, "the limit was not passed down"
+        return await real(command, outputs, **kwargs)
+
+    _replace_runs(monkeypatch, tmp_path, run)
     return Ending(limit, code, reason)
+
+
+@pytest.fixture
+def finishing(monkeypatch, tmp_path):
+    """Every FFmpeg run is replaced by one that writes each of its outputs and
+    exits 0, for the real runner to put in place."""
+    real = subprocess_runner.run_staged_subprocess
+
+    async def run(cmd, outputs, **kwargs):
+        for output in outputs:
+            with open(output.temp_path, "wb") as f:
+                f.write(b"WRITTEN")
+        return await real(["true"], outputs, **kwargs)
+
+    _replace_runs(monkeypatch, tmp_path, run)
 
 
 def _decision(source, settings):
@@ -198,3 +229,65 @@ def test_forge_logs_the_reason(ending, tmp_path, caplog):
     assert _logged(caplog, "Forge job 44: FFmpeg failed") == (
         _line("Forge job 44: FFmpeg failed", ending, result.error))
     assert source.read_bytes() == b"ORIGINAL"
+
+
+# ── A run that finished ──────────────────────────────────────────────────────
+
+def _written(caplog):
+    """Every message that says a file was written."""
+    return [m for m in caplog.messages if " → " in m]
+
+
+def test_a_finished_remux_names_its_job(finishing, tmp_path, settings, caplog):
+    source = _source(tmp_path)
+    decision, tracks = _decision(source, settings)
+
+    with caplog.at_level(logging.INFO, logger=ffmpeg.logger.name):
+        result = asyncio.run(ffmpeg.execute_ffmpeg(
+            str(source), str(source), decision, tracks, job_id=51))
+
+    assert result.success, result.error
+    assert _written(caplog) == [f"Job 51: FFmpeg success → {source} (0.0 MB)"]
+
+
+def test_a_finished_combined_remux_names_its_job_for_every_file(
+        finishing, tmp_path, settings, caplog):
+    source = _source(tmp_path)
+    decision, tracks = _decision(source, settings)
+    srts = [tmp_path / "Movie.en.srt", tmp_path / "Movie.fr.srt"]
+
+    with caplog.at_level(logging.INFO, logger=ffmpeg.logger.name):
+        result, _ = asyncio.run(ffmpeg.execute_ffmpeg_combined(
+            str(source), str(source), decision, tracks,
+            [(3, str(srts[0])), (4, str(srts[1]))], job_id=52))
+
+    assert result.success, result.error
+    assert _written(caplog) == [
+        f"Job 52: FFmpeg success → {source} (0.0 MB)",
+        f"Job 52: subtitle extracted → {srts[0]}",
+        f"Job 52: subtitle extracted → {srts[1]}",
+    ]
+
+
+def test_a_finished_extraction_names_its_job(finishing, tmp_path, caplog):
+    source = _source(tmp_path)
+    srt = tmp_path / "Movie.en.srt"
+
+    with caplog.at_level(logging.INFO, logger=ffmpeg.logger.name):
+        result = asyncio.run(ffmpeg.execute_subtitle_extraction(
+            str(source), 3, str(srt), job_id=53))
+
+    assert result.success, result.error
+    assert _written(caplog) == [f"Job 53: subtitle extracted → {srt}"]
+
+
+def test_a_finished_forge_run_names_its_forge_job(finishing, tmp_path, caplog):
+    source = _source(tmp_path)
+
+    with caplog.at_level(logging.INFO, logger=forge.logger.name):
+        result = asyncio.run(forge.run_forge_command(
+            ["ffmpeg"], str(source), str(source), str(tmp_path / "forge.tmp"),
+            "Adding AC3", job_id=54))
+
+    assert result.success, result.error
+    assert _written(caplog) == [f"Forge job 54: FFmpeg success → {source} (0.0 MB)"]

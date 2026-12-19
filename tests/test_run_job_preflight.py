@@ -187,6 +187,10 @@ def test_a_dry_run_lists_the_subtitles_it_would_extract(rig, caplog):
     This is here for the extraction listing specifically, which no dry-run
     test reaches because none of them carries extract actions — and which
     reads a field, action.external_path, that only extract actions have.
+
+    Both of a dry run's lines name the job, which is how the log viewer finds
+    them from it; a dry run logs little else. The mutants are recorded in
+    test_timeout_logging.
     """
     rig.is_dry_run = True
     rig.actions = [
@@ -196,9 +200,12 @@ def test_a_dry_run_lists_the_subtitles_it_would_extract(rig, caplog):
     ]
 
     with caplog.at_level(logging.INFO, logger="app.core.worker"):
-        run(rig)
+        run(rig, job_id=61)
 
-    assert any("/media/Show.eng.srt" in r.getMessage() for r in caplog.records)
+    assert caplog.messages == [
+        f"[DRY RUN] Job 61: would process {rig.input_path}",
+        "[DRY RUN] Job 61: would extract subtitle → /media/Show.eng.srt",
+    ]
     assert rig.disk_calls == []
 
 

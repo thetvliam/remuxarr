@@ -1463,7 +1463,8 @@ async def execute_ffmpeg(
 
     output_size = os.path.getsize(output_path)
     logger.info(
-        "FFmpeg success → %s (%.1f MB)", output_path, output_size / 1024 / 1024
+        "Job %d: FFmpeg success → %s (%.1f MB)",
+        job_id, output_path, output_size / 1024 / 1024,
     )
     return FFmpegResult(
         success=True, output_path=output_path, error=None, output_size=output_size
@@ -1556,7 +1557,7 @@ async def execute_subtitle_extraction(
                 )
             return ExtractionResult(success=False, output_path=None, error=result.error)
 
-        logger.info("Subtitle extracted → %s", output_srt_path)
+        logger.info("Job %d: subtitle extracted → %s", job_id, output_srt_path)
         return ExtractionResult(success=True, output_path=output_srt_path, error=None)
 
     except Exception as exc:
@@ -1890,7 +1891,8 @@ async def execute_ffmpeg_combined(
         return fail, srt_fails
 
     output_size = os.path.getsize(output_path)
-    logger.info("FFmpeg success → %s (%.1f MB)", output_path, output_size / 1024 / 1024)
+    logger.info("Job %d: FFmpeg success → %s (%.1f MB)",
+                job_id, output_path, output_size / 1024 / 1024)
     main_result = FFmpegResult(
         success=True, output_path=output_path, error=None, output_size=output_size
     )
@@ -1899,7 +1901,7 @@ async def execute_ffmpeg_combined(
     # the main file — report and log them all as extracted.
     srt_results: list[ExtractionResult] = []
     for _, srt_dest in subtitle_extractions:
-        logger.info("Subtitle extracted → %s", srt_dest)
+        logger.info("Job %d: subtitle extracted → %s", job_id, srt_dest)
         srt_results.append(ExtractionResult(success=True, output_path=srt_dest, error=None))
 
     return main_result, srt_results
@@ -2126,7 +2128,8 @@ async def _run_mkvmerge(
 
     if result.success:
         output_size = os.path.getsize(output_path)
-        logger.info("mkvmerge success → %s (%.1f MB)", output_path, output_size / 1024 / 1024)
+        logger.info("Job %d: mkvmerge success → %s (%.1f MB)",
+                    job_id, output_path, output_size / 1024 / 1024)
         return FFmpegResult(success=True, output_path=output_path, error=None,
                             output_size=output_size)
     if refused or result.returncode is None:
@@ -2226,7 +2229,7 @@ async def _combined_through_mkvmerge(
         return result, [ExtractionResult(success=False, output_path=None, error=result.error)
                         for _ in subtitle_extractions]
     for _, dest in subtitle_extractions:
-        logger.info("Subtitle extracted → %s", dest)
+        logger.info("Job %d: subtitle extracted → %s", job_id, dest)
     return result, [ExtractionResult(success=True, output_path=dest, error=None)
                     for _, dest in subtitle_extractions]
 

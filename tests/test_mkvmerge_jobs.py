@@ -224,22 +224,29 @@ def test_a_language_code_mkvmerge_would_rewrite_keeps_the_file_with_ffmpeg(tmp_p
 
 # ── A job that extracts subtitles ────────────────────────────────────────────
 
-def test_an_extracting_job_writes_its_sidecars_with_ffmpeg_and_its_file_with_mkvmerge(tmp_path):
+def test_an_extracting_job_writes_its_sidecars_with_ffmpeg_and_its_file_with_mkvmerge(tmp_path, caplog):
     source = _source(tmp_path)
     srt = tmp_path / "film.en.srt"
     extract = Action(action_type="extract_subtitle", description="extract", track_type="subtitle",
                      stream_index=5, external_path=str(srt))
     seen = []
 
-    result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
-        str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7302,
-        progress_callback=_run_progress(seen), before_staging=Hook()))
+    with caplog.at_level(logging.INFO, logger="app.core.ffmpeg"):
+        result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
+            str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7302,
+            progress_callback=_run_progress(seen), before_staging=Hook()))
 
     assert result.success, result.error
     assert extracted[0].success and srt.read_text().strip().endswith("Cafe")
     assert _writer(source).startswith("mkvmerge")
     assert _languages(source) == ["und", "en-GB", "es-419", "es-ES"]
     assert _temps(7302) == []
+    # Each line for what was written names the job, for the log viewer. The
+    # mutants are recorded in test_timeout_logging.
+    size = os.path.getsize(source) / 1024 / 1024
+    assert [r.getMessage() for r in caplog.records if " → " in r.getMessage()] == [
+        f"Job 7302: mkvmerge success → {source} ({size:.1f} MB)",
+        f"Job 7302: subtitle extracted → {srt}"]
     assert seen and max(seen) == ff.subprocess_percent(100.0)
     assert seen == sorted(seen)
 

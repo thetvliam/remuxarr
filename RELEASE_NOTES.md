@@ -62,7 +62,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- When FFmpeg fails, the log line with its error now names the job. Clicking a job's name in the log viewer, or searching for it, shows that line too; before, it was left out.
+- The lines a job writes to the log now name it, FFmpeg's own error among them. Clicking a job's name in the log viewer, or searching for it, shows what it did from start to finish, dry runs included; before, many of its lines were left out. A line about an AC3 Forge job no longer turns up under the queue job with the same number.
 
 ## Fixed
 
