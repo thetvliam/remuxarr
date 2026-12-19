@@ -37,6 +37,10 @@ speed figure until that left the payload. Its mutant, the label blanked
 while FFmpeg runs and kept for the copy into place, survived the suite
 first. Blanking it throughout did not: test_forge_shutdown waits for the
 copy's label to hold a run there, and times out without it.
+
+The number handed to run_forge_command, which its log lines name: one mutant,
+the wrong number, survived the suite first and is killed by
+test_the_run_is_told_its_own_job_number.
 """
 import asyncio
 from dataclasses import dataclass
@@ -459,6 +463,17 @@ def test_a_failed_run_is_recorded_with_its_error(forge, monkeypatch):
     fin = forge._calls["finish"][0]
     assert fin["success"] is False
     assert fin["error"] == "exit 1: invalid data"
+
+
+def test_the_run_is_told_its_own_job_number(forge):
+    """
+    run_forge_command names the job in the line that logs a failed run, which
+    is how the log viewer finds that line from the job. A wrong number would
+    list FFmpeg's error under someone else's job.
+    """
+    _run(_WS())
+
+    assert [run["job_id"] for run in forge._calls["ran"]] == [7]
 
 
 def test_a_successful_run_records_the_output_size(forge):

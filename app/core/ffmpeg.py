@@ -1453,9 +1453,10 @@ async def execute_ffmpeg(
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
         if result.returncode is None:
-            logger.error("FFmpeg failed: %s", result.error)
+            logger.error("Job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
-            logger.error("FFmpeg failed (rc=%d):\n%s", result.returncode, result.error)
+            logger.error("Job %d: FFmpeg failed (rc=%d):\n%s",
+                         job_id, result.returncode, result.error)
         return FFmpegResult(
             success=False, output_path=None, error=result.error, output_size=None
         )
@@ -1546,12 +1547,12 @@ async def execute_subtitle_extraction(
             # with its reason; it used to be either skipped or formatted with
             # %d, which raised inside logging and left a traceback instead.
             if result.returncode is None:
-                logger.error("Subtitle extraction failed (stream %d): %s",
-                             stream_index, result.error)
+                logger.error("Job %d: subtitle extraction failed (stream %d): %s",
+                             job_id, stream_index, result.error)
             elif result.returncode != 0:
                 logger.error(
-                    "Subtitle extraction failed (stream %d, rc=%d): %s",
-                    stream_index, result.returncode, result.error,
+                    "Job %d: subtitle extraction failed (stream %d, rc=%d): %s",
+                    job_id, stream_index, result.returncode, result.error,
                 )
             return ExtractionResult(success=False, output_path=None, error=result.error)
 
@@ -1873,10 +1874,11 @@ async def execute_ffmpeg_combined(
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
         if result.returncode is None:
-            logger.error("FFmpeg (combined) failed: %s", result.error)
+            logger.error("Job %d: FFmpeg (combined) failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(
-                "FFmpeg (combined) failed (rc=%d):\n%s", result.returncode, result.error
+                "Job %d: FFmpeg (combined) failed (rc=%d):\n%s",
+                job_id, result.returncode, result.error,
             )
         fail = FFmpegResult(
             success=False, output_path=None, error=result.error, output_size=None
@@ -2202,7 +2204,8 @@ async def _combined_through_mkvmerge(
         raise
     if not sidecar_run.success:
         discard()
-        logger.error("FFmpeg (subtitles for mkvmerge) failed: %s", sidecar_run.error)
+        logger.error("Job %d: FFmpeg (subtitles for mkvmerge) failed: %s",
+                     job_id, sidecar_run.error)
         return failed(sidecar_run.error)
     missing = [temp for _, temp in temps if not os.path.exists(temp)]
     if missing:

@@ -3713,7 +3713,7 @@ def _requeue_cut_off_forge_job(job_id: int) -> None:
 
 
 
-async def _forge_run(job_data, input_path, temp_path, covers,
+async def _forge_run(job_id, job_data, input_path, temp_path, covers,
                      on_progress, on_before_staging, on_before_swap,
                      timeout_seconds):
     """
@@ -3772,6 +3772,7 @@ async def _forge_run(job_data, input_path, temp_path, covers,
         output_path   = input_path,   # overwrite in-place
         temp_path     = temp_path,
         action_label  = action_label,
+        job_id        = job_id,
         progress_callback = on_progress,
         timeout_seconds   = timeout_seconds,
         before_staging    = on_before_staging,
@@ -3955,7 +3956,7 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
                                      output_size=None, error=cover_error)
             else:
                 result = await _forge_run(
-                    job_data, input_path, temp_path, covers,
+                    job_id, job_data, input_path, temp_path, covers,
                     on_progress, on_before_staging, on_before_swap,
                     timeout_seconds,
                 )

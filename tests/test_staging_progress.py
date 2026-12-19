@@ -573,7 +573,7 @@ def test_forge_transcode_owns_the_first_share_of_the_bar(tmp_path):
 
     result = asyncio.run(run_forge_command(
         cmd, str(source), str(output), str(temp),
-        action_label="Adding AC3 5.1 track",
+        action_label="Adding AC3 5.1 track", job_id=1,
         progress_callback=on_progress,
     ))
 
@@ -603,7 +603,7 @@ def test_forge_reports_its_write_to_the_library(tmp_path):
 
     result = asyncio.run(run_forge_command(
         cmd, str(source), str(output), str(temp),
-        action_label="Adding AC3 5.1 track",
+        action_label="Adding AC3 5.1 track", job_id=1,
         progress_callback=on_progress,
     ))
 
@@ -629,7 +629,7 @@ def test_forge_without_a_progress_callback_still_runs(tmp_path):
 
     result = asyncio.run(run_forge_command(
         cmd, str(source), str(output), str(temp),
-        action_label="Adding AC3 5.1 track",
+        action_label="Adding AC3 5.1 track", job_id=1,
     ))
 
     assert result.success is True, result.error
