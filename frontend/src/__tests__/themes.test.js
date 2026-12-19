@@ -13,9 +13,14 @@
  * pinning a floor here would either fail the two themes this app was built
  * around or be set so low it asserted nothing. What is checked instead is
  * the handful of relationships that are objectively wrong when inverted.
+ *
+ * surface.logMeta is the exception, and does have a floor: it is the log's
+ * time, level and source, which are read rather than glanced past, and it was
+ * at 1.9 to 3.5 until each theme's was chosen to pass. Verified by mutation:
+ * one theme's put back to what it was.
  */
 import { describe, it, expect } from "vitest";
-import { themes } from "../theme";
+import { ALPHA, alpha, themes } from "../theme";
 
 const SHIPPED = Object.entries(themes);
 
@@ -42,10 +47,11 @@ const composite = (fg, bg) => {
   return [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
 };
 
-const contrast = (a, b) => {
-  const [hi, lo] = [luminance(parse(a)), luminance(parse(b))].sort((x, y) => y - x);
+const ratio = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 };
+const contrast = (a, b) => ratio(parse(a), parse(b));
 
 describe("every shipped theme", () => {
   it.each(SHIPPED)("%s moves row highlights away from its own background", (id, t) => {
@@ -76,6 +82,16 @@ describe("every shipped theme", () => {
      * only ever renders in the degraded path, which is exactly where nobody
      * would notice it going wrong. */
     expect(contrast(t.surface.logoInk, t.palette.amber)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(SHIPPED)("%s keeps the log's time, level and source readable", (id, t) => {
+    // On every background a log row can have (LogRow): plain, striped, and
+    // the wash behind an error.
+    const { logBg, logMeta, zebraBg } = t.surface;
+    const wash = alpha(t.levelColor.ERROR, ALPHA.low);
+    for (const bg of [parse(logBg), composite(zebraBg, logBg), composite(wash, logBg)]) {
+      expect(ratio(parse(logMeta), bg)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it.each(SHIPPED)("%s distinguishes dim from muted from text", (id, t) => {

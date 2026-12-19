@@ -17,13 +17,21 @@ import { useTheme } from "../../theme";
  * replaces the amber for a heading that has to stand apart; Danger Zone is
  * the only one.
  *
+ * `aside` is a control at the end of the heading's line, beside the heading
+ * rather than in it: the log viewer's FULL SCREEN on a phone.
+ *
  * A heading to assistive technology as well, at level 2. None of the page's
  * section titles was one, so a screen reader could not move from section
  * to section. The role rather than an <h2>, so there are no browser heading
  * styles to undo. */
-export const SectionHeader = ({ label, first = false, tone }) => {
+export const SectionHeader = ({ label, first = false, tone, aside }) => {
   const { palette, type, space } = useTheme();
-  return (
+  const line = {
+    margin: first ? `${space.xxs}px 0 0` : `${space.xxxl}px 0 0`,
+    paddingBottom: space.sm,
+    borderBottom: `1px solid ${palette.border}`,
+  };
+  const heading = (
     <div
     role="heading"
     aria-level={2}
@@ -31,14 +39,19 @@ export const SectionHeader = ({ label, first = false, tone }) => {
       display: "flex",
       alignItems: "center",
       gap: space.md,
-      margin: first ? `${space.xxs}px 0 0` : `${space.xxxl}px 0 0`,
-      paddingBottom: space.sm,
-      borderBottom: `1px solid ${palette.border}`,
+      ...(aside ? {} : line),
     }}
     >
     <span style={{ color: tone ?? palette.amber, fontSize: type.size.xs, letterSpacing: type.tracking.max, fontWeight: type.weight.bold }}>
     {label.toUpperCase()}
     </span>
+    </div>
+  );
+  if (!aside) return heading;
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", ...line }}>
+    {heading}
+    {aside}
     </div>
   );
 };

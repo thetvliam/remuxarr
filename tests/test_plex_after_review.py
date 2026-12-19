@@ -18,7 +18,9 @@ background. A newly found file is one whose review was raised the first time
 Remuxarr saw it, which is what the queue item's is_new_file records: every
 import, and a brand-new file a scan found, which Plex has not heard of either.
 A file seen before is not told, and an answer that leads to a job leaves the
-telling to the job, after it has changed the file.
+telling to the job, after it has changed the file. Unless that job is held for
+the file's hard links (app/core/hard_links.py): it can be weeks away, so Plex is
+told at the answer.
 
 Nothing is sent while dry run is on, whatever the answer: dry run sends
 nothing to Plex, Sonarr or Radarr. The first version of this told Plex about
@@ -44,10 +46,19 @@ suite without this file:
   • one refresh per file rather than per folder
   • the background refresh sent with Plex notifications off, or while dry
     run is on (two)
+
+Telling Plex when the job is held came later, with three more, 18 applied, 18
+killed. Those survived the whole suite before their tests: a held job not
+counted after a review's answer, or after a language's, and is_new_file read
+only once the answer had cleared it. The same change's mutants of pickup are in
+test_job_preflight.py's record, and those of hard_links.job_is_held in
+test_plex_on_import.py's.
 """
 import json
 
 import pytest
+
+import app.core.hard_links as hard_links
 
 PLEX_ON = {
     "plex_enabled":       True,
@@ -254,6 +265,28 @@ def test_cancelling_a_pending_job_does_not(db, told):
     assert told == []
 
 
+@pytest.mark.parametrize("first_seen", [True, False], ids=["new", "seen before"])
+def test_an_answer_whose_job_is_held_tells_plex_about_a_new_file(
+        db, told, monkeypatch, first_seen):
+    """
+    The job waits for a download to stop seeding, and the file is there to be
+    watched until then. Holding the job clears is_new_file, so what the review
+    said has to be read first. Plex has a file seen before already.
+    """
+    from app.database.models import QueueItem
+
+    monkeypatch.setattr(hard_links, "link_count", lambda _path: 2)
+    _settings(db, dry_run=False, hold_hard_linked_files=True)
+    path = _review_file(db, 1, first_seen=first_seen)
+
+    _apply(db, files=[(1, {2: "remove"})])
+
+    item = db.query(QueueItem).one()
+    assert (item.status, item.held_for_links, item.is_new_file) == (
+        "pending", True, False), "fixture changed"
+    assert told == ([path] if first_seen else [])
+
+
 # ── Language Review ──────────────────────────────────────────────────────────
 
 def _flagged(db, tmp_path, item_status, *, first_seen=True):
@@ -276,15 +309,22 @@ def _flagged(db, tmp_path, item_status, *, first_seen=True):
     return media.path, db.query(AudioLanguageFlag).one().id
 
 
-def _answer(db, monkeypatch, flag_id, *, dry_run, outcome):
+def _answer(db, monkeypatch, flag_id, *, dry_run, outcome, held=False):
     """Apply English, with the re-check landing on `outcome`, as the ScanStats
-    _process_file fills in say: "skipped", "queued" or "manual_review"."""
+    _process_file fills in say: "skipped", "queued" or "manual_review". held
+    leaves the job it queues waiting for the file's hard links."""
     import app.api.routes._language_review as lr
     from app.api.routes._language_review import ApplyRequest
     from app.api.routes.audio_language import apply_language
+    from app.database.models import MediaFile, QueueItem
 
-    def recheck(_db, _path, _cfg, *, stats, **_kw):
+    def recheck(db, path, _cfg, *, stats, **_kw):
         setattr(stats, outcome, 1)
+        if outcome == "queued":
+            media = db.query(MediaFile).filter(MediaFile.path == path).one()
+            db.add(QueueItem(file_id=media.id, status="pending",
+                             is_new_file=False, held_for_links=held))
+            db.commit()
 
     monkeypatch.setattr(lr, "get_app_settings",
                         lambda _db: {**PLEX_ON, "dry_run_mode": dry_run})
@@ -339,6 +379,17 @@ def test_a_language_answer_that_cancels_an_imports_job_tells_plex(
     path, flag_id = _flagged(db, tmp_path, "pending")
 
     _answer(db, monkeypatch, flag_id, dry_run=False, outcome="skipped")
+
+    assert told == [path]
+
+
+def test_a_language_answer_whose_job_is_held_tells_plex(
+        db, tmp_path, monkeypatch, told):
+    """The job it replaces was not held: the link was made, or the setting
+    turned on, since the file was queued."""
+    path, flag_id = _flagged(db, tmp_path, "pending")
+
+    _answer(db, monkeypatch, flag_id, dry_run=False, outcome="queued", held=True)
 
     assert told == [path]
 

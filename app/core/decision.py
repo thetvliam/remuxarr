@@ -612,7 +612,11 @@ def analyze_file(
             f"writing the wrong format."
         )
     current_container = raw_container.lower()
-    logger.info(
+    # Debug, not info: it is written for every file analysed, and at info it
+    # and build_ffmpeg_command's were nearly a third of the log in a scan of
+    # the test library (tools/testlib), pushing out the lines that say what
+    # was done.
+    logger.debug(
         "analyze_file: file_info.get('container')=%r -> current_container=%r "
         "(path=%s)",
         file_info.get("container"), current_container, file_info.get("path"),

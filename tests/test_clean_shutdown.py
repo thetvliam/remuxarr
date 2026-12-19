@@ -90,6 +90,7 @@ def env(tmp_path, monkeypatch):
     # Module state, fresh on the way in; monkeypatch puts the originals back.
     monkeypatch.setattr(worker, "_running", False)
     monkeypatch.setattr(worker, "_paused", False)
+    monkeypatch.setattr(worker, "_hold_seen", worker._hold_seen)
     monkeypatch.setattr(worker, "_worker_task", None)
     monkeypatch.setattr(worker, "_active_jobs", set())
     monkeypatch.setattr(worker, "_active_task_registry", {})

@@ -413,6 +413,8 @@ KNOWN_KEYS = {
     "skip_extras",
     "exclude_patterns",
     "include_patterns",
+    "hold_hard_linked_files",
+    "downloads_folders",
     "extract_text_subtitles_to_srt",
     "existing_srt_handling",
     "image_subtitle_handling",
@@ -600,6 +602,42 @@ SETTINGS_SCHEMA = [
                        "changes its container, so Film-sample.mkv still "
                        "covers Film-sample.mp4. Files this brings back are "
                        "picked up at the next scan.",
+    },
+    {
+        "key":         "hold_hard_linked_files",
+        "group":       "Library",
+        "label":       "Hold Hard-Linked Files",
+        "type":        "boolean",
+        "description": "Keep a file that has another hard link, usually a "
+                       "download that is still seeding, waiting in the queue "
+                       "instead of processing it. Processing it breaks the "
+                       "link, and the two copies then take their space twice. "
+                       "It is processed once the other link is gone, which a "
+                       "scan finds, or " + mark("Downloads Folders") + " within "
+                       "seconds. A file stays held for as long as "
+                       "any other name for it exists, including one in your "
+                       "library or in a backup made with hard links. Turning "
+                       "this off releases everything held. AC3 Forge does "
+                       "not add a track to such a file either. Reverting a "
+                       "file or undoing an AC3 Forge run still breaks the "
+                       "link.",
+    },
+    {
+        "key":         "downloads_folders",
+        "group":       "Library",
+        "label":       "Downloads Folders",
+        "type":        "string_list",
+        "placeholder": "/downloads",
+        "description": "Where your download client keeps finished downloads, "
+                       "as a path inside this container. With "
+                       + mark("Hold Hard-Linked Files") + " on, deleting a "
+                       "download there releases its file within seconds, "
+                       "without a scan. Map the folder into the container "
+                       "first; read-only is enough, and Remuxarr never "
+                       "changes anything in it. On Unraid both containers "
+                       "have to use /mnt/user: a deletion made through "
+                       "/mnt/cache or a disk is not seen. On an ordinary "
+                       "disk this can stay empty.",
     },
     {
         "key":         "prefer_mp4_container",

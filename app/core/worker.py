@@ -24,6 +24,7 @@ from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
+from app.core.hard_links import deleted_by_itself, must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
@@ -285,10 +286,16 @@ def recover_interrupted_jobs(db, finished: list[int] | None = None) -> tuple[int
 # not collected while they run.
 _startup_tasks: set[asyncio.Task] = set()
 
+# hold_hard_linked_files as the loop last acted on it, so a change is acted
+# on once. None at start-up, which the first pass reads as a change: links
+# can come and go while the app is stopped.
+_hold_seen: bool | None = False
+
 
 async def start_worker() -> None:
-    global _worker_task, _running, _paused, _auto_start_seen
+    global _worker_task, _running, _paused, _auto_start_seen, _hold_seen
     _running = True
+    _hold_seen = None
 
     # Initialise the pause state from the auto_start_jobs setting.
     # auto_start_jobs = True  → start unpaused (process immediately)
@@ -536,7 +543,7 @@ async def _loop() -> None:
       4. Sleep briefly before the next iteration.
     """
     from app.api.ws_manager import ws_manager   # avoid circular import
-    global _forge_task, _auto_start_seen
+    global _forge_task, _auto_start_seen, _hold_seen
 
     loop         = asyncio.get_running_loop()
     active_tasks: dict[int, asyncio.Task] = {}  # job_id → Task
@@ -575,6 +582,16 @@ async def _loop() -> None:
             if turned_off:
                 pause_worker()
                 await ws_manager.broadcast_json({"event": "worker_paused"})
+
+            # ── Hold Hard-Linked Files turned on or off ────────────────────
+            # Read on every pass for the same reason, and acted on while
+            # paused as well, as the queue is on screen then too. In the
+            # executor: it reads every waiting file's link count.
+            hold_links = bool(cfg.get("hold_hard_linked_files"))
+            if hold_links != _hold_seen:
+                await loop.run_in_executor(None, _refresh_holds)
+                _hold_seen = hold_links
+                await ws_manager.broadcast_json({"event": "queue_changed"})
 
             if not _paused:
                 total_active = len(active_tasks) + (1 if forge_task is not None else 0)
@@ -633,7 +650,8 @@ async def _loop() -> None:
                 # check and the claim above both ran this pass and found
                 # nothing, so the queue is empty, except for a job the claim
                 # skips because a revert is rewriting its file. That one
-                # stays pending until the next Resume.
+                # stays pending until the next Resume, as does one held for
+                # its hard links.
                 if not auto_start and total_active == 0:
                     logger.info("Queue finished with auto-start off")
                     pause_worker()
@@ -1779,6 +1797,11 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
 
 # ── Sync DB helpers (run in thread executor) ───────────────────────────────────
 
+def _refresh_holds() -> None:
+    with SessionLocal() as db:
+        refresh_holds(db, get_app_settings(db))
+
+
 def _claim_next() -> int | None:
     """Atomically claim the highest-priority pending job. Returns its ID or None."""
     with revert_lock.CLAIM_LOCK:
@@ -1790,7 +1813,9 @@ def _claim_next_locked() -> int | None:
     try:
         query = (
             db.query(QueueItem)
-            .filter(QueueItem.status == "pending")
+            .filter(QueueItem.status == "pending",
+                    # Waiting for another hard link to go (hard_links.py).
+                    QueueItem.held_for_links.isnot(True))
         )
 
         # Never claim the file a revert is rewriting.
@@ -1923,7 +1948,9 @@ def _load_job_data(job_id: int):
         fresh reason and flagged subtitles), returns None — no execution.
       • should_process=False → item transitions to "skipped" (+ completed_at),
         returns None — no execution.
-      Either way the file's other skipped and review rows are cleared
+      • the file has another hard link and Hold Hard-Linked Files is on →
+        item goes back to "pending", held, returns None (hard_links.py).
+      For the first two the file's other skipped and review rows are cleared
       first (_clear_leftover_rows), and so they are for a job skipped
       because the file has been excluded since it was queued. A skipped
       job for a newly found file tells Plex (_tell_plex_skipped_at_pickup).
@@ -1989,10 +2016,7 @@ def _load_job_data(job_id: int):
             # failures and the email should still come. A file directly in a
             # scan path is treated the same way: an unmounted mount point is
             # still there as an empty folder, so its existing proves nothing.
-            folder = os.path.dirname(media.path)
-            roots = {os.path.normpath(p)
-                     for p in (get_app_settings(db).get("scan_paths") or [])}
-            if os.path.isdir(folder) and os.path.normpath(folder) not in roots:
+            if deleted_by_itself(media.path, get_app_settings(db).get("scan_paths")):
                 _cancel_for_changed_source(
                     job_id,
                     f"{media.filename} is no longer on disk: it was deleted, "
@@ -2040,6 +2064,27 @@ def _load_job_data(job_id: int):
             logger.info("Job %d: %s is excluded (%s) — skipped",
                         job_id, media.path, plain(excluded_by))
             _tell_plex_skipped_at_pickup(job, media.path, app_cfg)
+            return None
+
+        # Linked since it was queued, or since the last scan. Asked here
+        # and not where the job is claimed: the claim runs under CLAIM_LOCK,
+        # which a revert's start waits for on the event loop, and a disk
+        # that is asleep can take seconds to answer. Before the probe, which
+        # a job that is not going to run does not need.
+        if must_hold(app_cfg, media.path, job.is_dry_run):
+            job.status         = "pending"
+            job.started_at     = None
+            job.held_for_links = True
+            first_seen         = job.is_new_file
+            job.is_new_file    = False
+            db.commit()
+            logger.info("Job %d: %s has another hard link — held in the queue",
+                        job_id, media.path)
+            # As for one skipped here (_tell_plex_skipped_at_pickup): its job
+            # would have told Plex, and may now be weeks away.
+            if first_seen:
+                refresh_in_background(app_cfg, [media.path],
+                                      f"job {job_id}, held at pickup")
             return None
 
         # The job is decided below from the stored tracks, so they are

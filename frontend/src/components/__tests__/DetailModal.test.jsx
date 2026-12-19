@@ -101,3 +101,22 @@ describe("DetailModal — setting names", () => {
     expect(screen.getByText("Primary Language").style.whiteSpace).toBe("nowrap");
   });
 });
+
+/* A tooltip explains the badge in the queue, and a phone shows no tooltips, so
+ * the window says what the job is waiting for. Mutants recorded in
+ * tests/test_hard_linked_files.py. */
+describe("DetailModal — a job held for its file's hard links", () => {
+  it("is marked, and says what it waits for", () => {
+    show({ item: { ...ITEM, status: "pending", held_for_links: true } });
+
+    expect(screen.getByText("HELD")).toBeTruthy();
+    expect(screen.getByText(/has another hard link/)).toBeTruthy();
+  });
+
+  it("says nothing of the sort about any other", () => {
+    show({ item: { ...ITEM, status: "pending", held_for_links: false } });
+
+    expect(screen.queryByText("HELD")).toBeNull();
+    expect(screen.queryByText(/hard link/)).toBeNull();
+  });
+});

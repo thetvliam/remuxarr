@@ -12,3 +12,9 @@ pydantic-settings==2.14.2
 # registered without it. So this pin is what keeps the container able to
 # boot, not an optional add-on.
 python-multipart==0.0.32
+
+# Watches the downloads folder for hard-linked files on hold
+# (app/core/link_watch.py), and app.main imports it. uvicorn's [standard]
+# extra brings it too, for --reload; named here so that the app does not stop
+# starting if that extra ever drops it.
+watchfiles==1.3.0

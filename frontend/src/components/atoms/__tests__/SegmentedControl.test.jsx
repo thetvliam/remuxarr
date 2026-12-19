@@ -110,6 +110,38 @@ describe("SegmentedControl", () => {
   });
 });
 
+describe("SegmentedControl — for the log viewer's levels", () => {
+  /* Counts are read off the segments that are not selected too, and on a
+   * phone they are aimed at with a finger. Both are asked for: History's tabs
+   * keep the dim colour and the height they had. Verified by mutation: the
+   * colour given not used. */
+  const renderLevels = (props) => render(
+    <ThemeProvider>
+      <SegmentedControl label="Things" options={OPTIONS} value="a" onChange={() => {}} {...props} />
+    </ThemeProvider>,
+  );
+
+  it("draws the segments not selected in the colour given, and dim without one", () => {
+    const { unmount } = renderLevels({ idle: "rgb(1, 2, 3)" });
+    expect(button("CHARLIE").style.color).toBe("rgb(1, 2, 3)");
+    expect(button("ALPHA").style.color).not.toBe("rgb(1, 2, 3)");
+    unmount();
+
+    renderLevels();
+    expect(button("CHARLIE").style.color).not.toBe("");
+    expect(button("CHARLIE").style.color).not.toBe("rgb(1, 2, 3)");
+  });
+
+  it("is a finger's height only when asked", () => {
+    const { unmount } = renderLevels({ tall: true });
+    expect(button("ALPHA").style.minHeight).toBe("44px");
+    unmount();
+
+    renderLevels();
+    expect(button("ALPHA").style.minHeight).toBe("");
+  });
+});
+
 describe("SegmentedControl — fill", () => {
   /* For a strip given a row of its own, History's tabs. Without it a
    * squeezed segment broke its label across lines ("DRY / RUN"), and at its

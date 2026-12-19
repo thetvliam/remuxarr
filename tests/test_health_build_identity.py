@@ -41,6 +41,7 @@ def client(monkeypatch):
     # out on purpose: stop_worker turns it off again, and conftest's guard
     # fails these tests if it stops doing so.
     monkeypatch.setattr(worker, "_worker_task", worker._worker_task)
+    monkeypatch.setattr(worker, "_hold_seen", worker._hold_seen)
     monkeypatch.setattr(scheduler, "_last_checked", scheduler._last_checked)
 
     with TestClient(app) as c:

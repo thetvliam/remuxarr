@@ -1,3 +1,5 @@
+import { REASON_TOAST_MS } from "./useAppData";
+
 /* ═══════════════════════════════════════════════════════════════════════════
  *  useActions
  *  Collection of functions that call the backend API and update state via
@@ -220,6 +222,7 @@ export function useActions({
   // reply's own message is not used: it says "no further action needed" in
   // that second case too.
   const retryOutcome = (name, body) => {
+    if (body?.held_for_links) return `Re-queued: ${name}, held for its other hard link`;
     if (body?.status === "pending") return `Re-queued: ${name}`;
     if (body?.status === "manual_review") return `${name} is waiting in Review`;
     if (body?.media_status === "skipped") return `Re-checked: ${name} needs no changes`;
@@ -276,7 +279,11 @@ export function useActions({
       body: JSON.stringify({ file_id: fileId }),
     }).catch(() => null);
     if (!r?.ok) {
-      toast("Could not add to the forge queue", "error");
+      // With the server's reason: a file refused for its hard links is one
+      // the user can do something about, and the Forge page does not show it.
+      const body = r ? await r.json().catch(() => ({})) : {};
+      if (body?.detail) toast(`Could not add to the forge queue: ${body.detail}`, "error", REASON_TOAST_MS);
+      else toast("Could not add to the forge queue", "error");
       return;
     }
     toast("Added to forge queue", "info");

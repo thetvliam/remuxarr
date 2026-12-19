@@ -368,6 +368,21 @@ class QueueItem(Base):
     #           paths it has already indexed).
     is_new_file = Column(Boolean, default=True)
 
+    # True while a pending job waits for its file's other hard links to go
+    # (app/core/hard_links.py), which the worker's claim passes over. Read it
+    # together with the status: a job cancelled while it was held keeps it.
+    #
+    # Holding a job clears is_new_file. The wait can last as long as a
+    # download seeds, and Plex has the file by the time the job runs. It is
+    # told when a new file is held: by the import (webhooks.
+    # _tell_plex_if_unchanged), by the answer that led to the job (queue.
+    # left_alone_after_review, _language_review), or at pickup
+    # (worker._load_job_data). Not when a scan finds the file, nor when
+    # hard_links.refresh_holds holds what was already waiting: the setting
+    # turned on after a first scan would send a refresh for every folder in the
+    # library. Plex's own scan finds those.
+    held_for_links = Column(Boolean, default=False)
+
     media_file      = relationship("MediaFile",    back_populates="queue_items")
     planned_actions = relationship("PlannedAction", back_populates="queue_item",
                                    cascade="all, delete-orphan",

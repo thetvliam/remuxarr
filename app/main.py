@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.core.cross_site import CrossSiteGuard
+from app.core.link_watch import watch_downloads_folders, watch_held_files
 from app.core.scheduler import run_scheduler, run_plex_backlog_drain
 from app.core.worker import start_worker, stop_worker
 from app.database.session import init_db
@@ -152,6 +153,8 @@ async def lifespan(app: FastAPI):
     from app.api.ws_manager import ws_manager
     _spawn(run_scheduler(ws_manager), name="remuxarr-scheduler")
     _spawn(run_plex_backlog_drain(), name="remuxarr-plex-backlog-drain")
+    _spawn(watch_held_files(ws_manager), name="remuxarr-watch-held-files")
+    _spawn(watch_downloads_folders(ws_manager), name="remuxarr-watch-downloads")
     yield
     await stop_worker()
     await _cancel_background_tasks()

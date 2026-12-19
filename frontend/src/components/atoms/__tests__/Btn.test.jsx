@@ -1,5 +1,5 @@
 /**
- * Btn — its two sizes, and what each does when disabled.
+ * Btn — its sizes, and what each does when disabled.
  *
  * WHY THIS FILE EXISTS
  * --------------------
@@ -29,6 +29,8 @@
  *   • the not-allowed cursor shown when enabled too
  * Two were already killed by ReviewCard.test.jsx and are left to it:
  * aria-pressed not passed through, and the caller's colour ignored.
+ *
+ * With the touch size, one more: its buttons not sharing the row.
  */
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -67,6 +69,25 @@ describe("Btn — sizes", () => {
     expect(b.style.letterSpacing).toBe(type.tracking.wide);
     expect(b.style.whiteSpace).toBe("nowrap");
     expect(b.style.flexShrink).toBe("0");
+  });
+});
+
+describe("Btn — touch", () => {
+  it("is sm at a finger's height, sharing its row out equally", () => {
+    const b = button({ size: "touch" });
+    expect(b.style.minHeight).toBe("44px");
+    expect([b.style.flexGrow, b.style.flexShrink, b.style.flexBasis]).toEqual(["1", "1", "0px"]);
+    expect(b.style.fontSize).toBe(css("fontSize", type.size.xs));
+    expect(b.style.whiteSpace).toBe("");
+  });
+
+  it.each(["sm", "md"])("is not what %s does", (size) => {
+    const b = button({ size });
+    expect([b.style.minHeight, b.style.flexGrow]).toEqual(["", ""]);
+  });
+
+  it("greys when disabled, as sm does", () => {
+    expect(button({ size: "touch", disabled: true }).style.color).toBe(css("color", palette.dim));
   });
 });
 

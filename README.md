@@ -133,6 +133,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Never drops a file's own tags or its Dolby Vision unless told to** - before a processed file replaces the original, its tags are compared with the original's, and so is what marks its video as Dolby Vision: if any would be lost, the original is kept and History names what would have gone. AC3 Forge is checked the same way. Tags FFmpeg cannot write into an MP4, such as an IMDB ID in a Matroska, are found before any job runs, and **Tags an MP4 Can't Hold** decides what happens to a file Prefer MP4 Container would convert: left as it is (the default), converted without them, or kept in its container with its unwanted tracks still removed. A file already MP4 that would lose tags when rewritten, such as the content rating and cast an iTunes-tagged MP4 carries, is always left as it is, as is one that would lose the date it says it was made.
 - **Keeps who owns a file** - what a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from, and a subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it. Giving a file to its owner needs root, which the image runs as unless `PUID` and `PGID` are set. Run as another user, through them or `--user`, Remuxarr still keeps the permissions, but a file that belonged to someone else then belongs to that user and the log says so.
 - **Leaves extras alone** - trailers, featurettes and other extras named the way Plex or Jellyfin expect, and Plex's optimised versions, are skipped by default, and your own exclude patterns keep Remuxarr away from any other folder or file. Always Include brings back any file either of them catches that you do want processed.
+- **Can wait for seeding downloads** - with Hold Hard-Linked Files on, a file that is hard-linked to a download waits in the queue until that link is gone, so it does not take its space twice.
 - **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does.
 - **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on; see Settings → Integrations → Plex Analyze Backlog for why.
 - **AC3 Forge** - AAC 5.1 → AC3 for older receivers, on files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
@@ -192,6 +193,11 @@ services:
       # can be put back the way it was. Leave it out and the feature
       # stays off. Must survive restarts, so not under /tmp.
       - /path/to/appdata/remuxarr/recycle:/recycle
+
+      # Optional: your finished downloads, watched so that a file held for
+      # a download still seeding is released once that is deleted. See
+      # "Hard links" below.
+      # - /path/to/your/downloads:/downloads:ro
 
     environment:
       - TZ=America/New_York   # see "Setting your time zone" below
@@ -311,7 +317,11 @@ The bundled `docker-compose.yml` builds the image locally rather than pulling it
 
 ## First-time configuration
 
-**Hard links.** Everything Remuxarr writes - a job, a revert, AC3 Forge - puts a new file in place of the old one, even when the name stays the same. If your downloads are hard-linked into the library so that a torrent keeps seeding, the link is broken: the seeding copy stays exactly as it was, and the two then take their space twice. Remuxarr has no setting to skip hard-linked files.
+**Hard links.** Everything Remuxarr writes - a job, a revert, AC3 Forge - puts a new file in place of the old one, even when the name stays the same. If your downloads are hard-linked into the library so that a torrent keeps seeding, the link is broken: the seeding copy stays exactly as it was, and the two then take their space twice.
+
+To wait for the download instead, turn on **Hold Hard-Linked Files** in **Settings → Library & Processing → Library** (off by default). A file with another hard link then stays in the queue, marked HELD, and is processed once the other link is gone. It stays held for as long as any other name for the file exists, so two linked copies inside your library, or a backup made with hard links, hold it until one of them goes. A link made while a job is already running is not noticed. AC3 Forge refuses to add a track to such a file until then. Reverting a file or undoing an AC3 Forge run, which you start yourself, still goes ahead and breaks the link.
+
+A scan releases a held file whose other link has gone. To have it released within seconds of the download being deleted instead, map your downloads folder into the Remuxarr container (read-only is enough) and add it to **Downloads Folders**, just below that setting, as a container-side path such as `/downloads`. It is watched only while something is held, along with the folders inside it, and none of your files is read on a timer. On an ordinary Linux disk the held files can be watched directly, and you can leave it empty. On an Unraid user share it is needed, and the download client's container has to reach its downloads through `/mnt/user` too: a deletion made through `/mnt/cache` or `/mnt/disk1`, or on another machine, is not reported and waits for a scan. If the folder cannot be watched, the log says why.
 
 Everything from here happens in the web UI, not in any config file:
 

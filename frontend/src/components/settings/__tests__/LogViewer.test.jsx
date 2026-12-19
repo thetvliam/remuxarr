@@ -4,7 +4,7 @@
  * WHY THIS FILE EXISTS
  * --------------------
  * LEVEL_ORDER deliberately ranks CRITICAL above ERROR, so that filtering on
- * ERROR includes CRITICAL. The row rendering did not follow: it bolded the
+ * ERRORS includes CRITICAL. The row rendering did not follow: it bolded the
  * level label with `r.level === "ERROR" || r.level === "WARNING"`, naming two
  * levels instead of reading the rank, which left CRITICAL at normal weight.
  * Since buildLevelColor gives CRITICAL and ERROR the same red, the most
@@ -24,8 +24,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LogViewer } from "../LogViewer";
 import { ThemeProvider } from "../../../theme";
 
+// Numbered, as the backend numbers them: the viewer tells lines apart by
+// number and time together, and every line here has the same time.
+let lastId = 0;
 const rec = (level, message) => ({
-  ts: "2026-06-18 11:24:37.655", level, module: "worker", message,
+  id: ++lastId, ts: "2026-06-18 11:24:37.655", level, module: "worker", message,
 });
 
 const RECORDS = [
@@ -52,11 +55,13 @@ const renderViewer = (records = RECORDS) => {
 const weightOf = (level) =>
   screen.getByText(level, { selector: "span" }).style.fontWeight;
 
+/** A level's button, whatever count it has after its name. */
+const filter = (label) => screen.getByRole("button", { name: new RegExp(`^${label} \\d+$`) });
+
 /** fireEvent rather than the button's own click(): fireEvent runs inside
  *  act(), so the filter's state update is applied before the next line. A
  *  bare click() updated outside act(), which src/test/setup.js fails. */
-const clickFilter = (label) =>
-  fireEvent.click(screen.getByRole("button", { name: label }));
+const clickFilter = (label) => fireEvent.click(filter(label));
 
 beforeEach(() => { vi.restoreAllMocks(); });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -83,11 +88,6 @@ describe("LogViewer — level emphasis", () => {
     // Anything the backend sends that is not in LEVEL_ORDER has no rank. It
     // must not fall on the emphasised side of the comparison.
     renderViewer([rec("ERROR", "error line"), rec("NOTICE", "odd line")]);
-    await screen.findByText("error line");
-
-    // Shown via ALL: an unranked level sorts below INFO, so the default
-    // filter hides it entirely and there would be nothing to measure.
-    clickFilter("ALL");
     await screen.findByText("odd line");
 
     expect(weightOf("NOTICE")).not.toBe(weightOf("ERROR"));
@@ -95,22 +95,31 @@ describe("LogViewer — level emphasis", () => {
 });
 
 describe("LogViewer — level filter", () => {
-  it("shows CRITICAL when filtering on ERROR, since it outranks it", async () => {
+  it("shows CRITICAL when filtering on ERRORS, since it outranks it", async () => {
     renderViewer();
     await screen.findByText("error line");
 
-    clickFilter("ERROR");
+    clickFilter("ERRORS");
 
     await waitFor(() => expect(screen.queryByText("warning line")).toBeNull());
     expect(screen.queryByText("critical line")).toBeTruthy();
     expect(screen.queryByText("error line")).toBeTruthy();
   });
 
-  it("hides DEBUG at the default INFO filter", async () => {
-    renderViewer();
+  it("shows every line there is until a level is chosen", async () => {
+    // There was an INFO button, chosen at first, which hid DEBUG. The backend
+    // keeps nothing below INFO, so it and ALL showed the same lines.
+    renderViewer([...RECORDS, rec("NOTICE", "odd line")]);
     await screen.findByText("info line");
 
-    expect(screen.queryByText("debug line")).toBeNull();
+    for (const { message } of RECORDS) expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("odd line")).toBeInTheDocument();
+
+    // A level with no rank is above none of them.
+    clickFilter("WARNINGS");
+    expect(screen.queryByText("odd line")).toBeNull();
+    expect(screen.queryByText("info line")).toBeNull();
+    expect(screen.getByText("warning line")).toBeInTheDocument();
   });
 });
 
@@ -210,14 +219,13 @@ const edges = (el) => ["Top", "Right", "Bottom", "Left"].map(side => [
 describe("LogViewer — the selected level's outline", () => {
   /* The same defect as History's tabs, built the same way: the border
    * shorthand plus borderRight: "none", which React applies in order on the
-   * first render and only partly on later ones. INFO is selected by default
-   * and is not the last button, so it is the case that showed. */
+   * first render and only partly on later ones. ALL is selected by default and
+   * is not the last button, so it is the case that shows. */
   it("is drawn on all four sides on first render", async () => {
     renderViewer();
     await screen.findByText("info line");
-    const info = screen.getByRole("button", { name: "INFO" });
 
-    const [top, right, bottom, left] = edges(info);
+    const [top, right, bottom, left] = edges(filter("ALL"));
     expect(top[0]).toBe("solid");
     expect([right, bottom, left]).toEqual([top, top, top]);
   });
@@ -225,23 +233,22 @@ describe("LogViewer — the selected level's outline", () => {
   it("moves to the level that was clicked", async () => {
     renderViewer();
     await screen.findByText("info line");
-    const pressed = () => ["ALL", "INFO", "WARNING", "ERROR"].map(label =>
-      screen.getByRole("button", { name: label }).getAttribute("aria-pressed"));
+    const pressed = () => ["ALL", "WARNINGS", "ERRORS"].map(label =>
+      filter(label).getAttribute("aria-pressed"));
 
-    expect(pressed()).toEqual(["false", "true", "false", "false"]);
-    act(() => clickFilter("ERROR"));
-    expect(pressed()).toEqual(["false", "false", "false", "true"]);
+    expect(pressed()).toEqual(["true", "false", "false"]);
+    act(() => clickFilter("ERRORS"));
+    expect(pressed()).toEqual(["false", "false", "true"]);
   });
 
   it("looks the same after switching away and back", async () => {
     renderViewer();
     await screen.findByText("info line");
-    const info = screen.getByRole("button", { name: "INFO" });
-    const before = edges(info);
+    const before = edges(filter("ALL"));
 
-    act(() => clickFilter("ERROR"));
-    act(() => clickFilter("INFO"));
+    act(() => clickFilter("ERRORS"));
+    act(() => clickFilter("ALL"));
 
-    expect(edges(info)).toEqual(before);
+    expect(edges(filter("ALL"))).toEqual(before);
   });
 });

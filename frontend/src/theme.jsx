@@ -77,7 +77,7 @@ export const ALPHA = {
   faint:  0.016,  // was "04"  — RecycleBinSection
   ghost:  0.027,  // was "07"  — unused
   hint:   0.031,  // was "08"  — unused
-  subtle: 0.047,  // was "0c"  — unused
+  subtle: 0.047,  // was "0c"  — QueuePanel, a held row
   trace:  0.071,  // was "12"
   soft:   0.078,  // was "14"
   low:    0.094,  // was "18"
@@ -334,7 +334,7 @@ const terminal = {
       trackRowBg:       "#00000022",
       rowSelectedBg:    "#ffffff08",
       logBg:            "#0d0f1a",
-      logMeta:          "#3a4060",
+      logMeta:          "#8e96b4",
       logText:          "#c8cce8",
       zebraBg:          "#ffffff04",
       modalScrimBg:     "#000000bb",
@@ -462,7 +462,7 @@ const soft = {
       trackRowBg:       "#00000033",
       rowSelectedBg:    "#ffffff0d",
       logBg:            "#1b1f2b",
-      logMeta:          "#575f7d",
+      logMeta:          "#8f95ac",
       logText:          "#dde0ec",
       zebraBg:          "#ffffff07",
       modalScrimBg:     "#000000cc",
@@ -608,7 +608,7 @@ const midnight = {
     trackRowBg: "#00000033",
     rowSelectedBg: "#ffffff0d",
     logBg: "#0d1016",
-    logMeta: "#4c5668",
+    logMeta: "#838c9c",
     logText: "#ccd3e0",
     zebraBg: "#ffffff05",
     modalScrimBg: "#000000cc",
@@ -754,7 +754,7 @@ const dawn = {
     trackRowBg: "#00000008",
     rowSelectedBg: "#0000000f",
     logBg: "#f4f5f8",
-    logMeta: "#7b8394",
+    logMeta: "#585f6e",
     logText: "#1f2430",
     zebraBg: "#00000005",
     modalScrimBg: "#0f172a80",
@@ -900,7 +900,7 @@ const paper = {
     trackRowBg: "#00000022",
     rowSelectedBg: "#00000008",
     logBg: "#eef0f6",
-    logMeta: "#aaafcc",
+    logMeta: "#555b81",
     logText: "#232955",
     zebraBg: "#00000004",
     modalScrimBg: "#000000bb",
@@ -1046,7 +1046,7 @@ const linen = {
     trackRowBg: "#00000033",
     rowSelectedBg: "#0000000d",
     logBg: "#e6e9f1",
-    logMeta: "#888fac",
+    logMeta: "#525870",
     logText: "#202538",
     zebraBg: "#00000007",
     modalScrimBg: "#000000cc",

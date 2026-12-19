@@ -13,8 +13,8 @@
    | Repository | `thetvliam/remuxarr:latest` |
    | Network Type | `Bridge` |
 
-4. Add five path mappings (**Add another Path, Port, Variable, or
-   Device**):
+4. Add these path mappings (**Add another Path, Port, Variable, or
+   Device**). The last two are optional:
 
    | Container Path | Host Path |
    |---|---|
@@ -23,8 +23,9 @@
    | `/media/tv` | your TV share, e.g. `/mnt/user/Media/TV` |
    | `/tmp/remuxarr` | `/tmp/remuxarr-temp` (RAM-backed on Unraid — avoids writing FFmpeg's intermediate output to your array) |
    | `/recycle` | `/mnt/user/appdata/remuxarr/recycle` — optional, see below |
+   | `/downloads` | your finished downloads, e.g. `/mnt/user/Media/Downloads` — optional, **Access Mode** `Read Only`, see below |
 
-   The last one is the recycle bin, which makes **revert to original**
+   `/recycle` is the recycle bin, which makes **revert to original**
    possible: it stores the audio and subtitle tracks a job removed, so a
    file can be put back the way it was. Only the removed tracks are kept,
    never the video, so it is normally a small fraction of each file —
@@ -40,6 +41,19 @@
    track data in every backup. Nothing is lost by excluding it: the recycle
    bin is a short retention window for undoing a rule you got wrong, not a
    backup, and the files it protects are still in your library.
+
+   `/downloads` is only for **Hold Hard-Linked Files**, which keeps a file
+   waiting in the queue while a download it is hard-linked to still seeds.
+   With it mapped, and `/downloads` added to **Downloads Folders** in
+   **Settings → Library & Processing → Library**, the file is released
+   within seconds of the download being deleted. Without it, the next scan
+   releases it. Remuxarr only watches the folder.
+
+   Both this path and the one your download client uses have to start with
+   `/mnt/user`. A download deleted through `/mnt/cache` or `/mnt/disk1` is
+   not reported on the user share, and waits for a scan. Updating Remuxarr
+   does not add the mapping to a container you already have: edit it and
+   add the path by hand.
 
 5. Add one port mapping:
 
@@ -238,6 +252,7 @@ Paths:
   <your TV share>                    →  /media/tv        (rw)
   /tmp/remuxarr-temp                 →  /tmp/remuxarr    (rw)
   /mnt/user/appdata/remuxarr/recycle →  /recycle         (rw, optional)
+  <your finished downloads>          →  /downloads       (ro, optional)
 
 Variables:
   TZ = <your IANA zone>              e.g. Europe/London

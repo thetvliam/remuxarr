@@ -85,7 +85,7 @@ vi.mock("../useWebSocket", () => ({
   useWebSocket: (url, onMessage) => { ws.url = url; ws.onMessage = onMessage; return true; },
 }));
 
-const { useAppData, TOAST_MS, REVERT_FAILURE_TOAST_MS } = await import("../useAppData");
+const { useAppData, TOAST_MS, REASON_TOAST_MS } = await import("../useAppData");
 const { useActions } = await import("../useActions");
 
 /* ── Harness ────────────────────────────────────────────────────────────── */
@@ -1039,7 +1039,7 @@ describe("useAppData — revert_complete", () => {
     act(() => { vi.advanceTimersByTime(TOAST_MS + 100); });
     expect(result.current.toasts.at(-1)?.msg).toContain("timed out");
 
-    act(() => { vi.advanceTimersByTime(REVERT_FAILURE_TOAST_MS - TOAST_MS); });
+    act(() => { vi.advanceTimersByTime(REASON_TOAST_MS - TOAST_MS); });
     expect(result.current.toasts).toHaveLength(0);
   });
 
@@ -1249,5 +1249,30 @@ describe("useAppData — the address it talks to", () => {
     await mount();
 
     expect(ws.url).toBe(`ws://${window.location.host}/ws`);
+  });
+});
+
+/* Jobs waiting on their file's other hard links. Mutants recorded in
+ * tests/test_hard_linked_files.py. */
+describe("useAppData — held jobs", () => {
+  it("reads the queue again when jobs are held or released", async () => {
+    await mount();
+    fetch.mockClear();
+
+    await act(async () => { ws.onMessage({ event: "queue_changed" }); });
+
+    expect(fetch.mock.calls.map(([url]) => String(url)))
+      .toContain(`${window.location.origin}/api/queue/`);
+  });
+
+  it("does not report a job that went back to waiting as a failure", async () => {
+    const { result } = await mount();
+
+    await act(async () => {
+      ws.onMessage({ event: "job_completed", status: "pending", filename: "Movie.mkv" });
+    });
+
+    expect(result.current.toasts.map(t => [t.msg, t.tone]))
+      .toEqual([["Movie.mkv — BACK IN THE QUEUE", "info"]]);
   });
 });

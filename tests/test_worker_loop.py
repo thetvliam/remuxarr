@@ -119,6 +119,13 @@ def rig(monkeypatch):
         # auto_start_at takes over from that iteration on.
         auto_start=True,
         auto_start_at={},
+        # hold_hard_linked_files, the same way.
+        hold=False,
+        hold_at={},
+        # The passes in which the waiting jobs' links were read, and those
+        # in which reading them fails.
+        link_reads=[],
+        failing_link_reads=set(),
         # Queue items that arrive at a given iteration, as an import does
         # while the worker runs.
         arrivals={},
@@ -146,8 +153,15 @@ def rig(monkeypatch):
         if rig.read_settings is not None:
             return rig.read_settings(db)
         rig.auto_start = rig.auto_start_at.get(rig.iteration, rig.auto_start)
+        rig.hold = rig.hold_at.get(rig.iteration, rig.hold)
         return {"max_concurrent_jobs": rig.max_jobs,
-                "auto_start_jobs": rig.auto_start}
+                "auto_start_jobs": rig.auto_start,
+                "hold_hard_linked_files": rig.hold}
+
+    def fake_refresh_holds():
+        rig.link_reads.append((rig.iteration, list(rig.started)))
+        if rig.iteration in rig.failing_link_reads:
+            raise RuntimeError("database is locked")
 
     def fake_claim():
         return rig.claims.pop(0) if rig.claims else None
@@ -188,6 +202,11 @@ def rig(monkeypatch):
     # What start_worker() would have seeded: the worker started with
     # auto-start on, as every test here did before the setting was read.
     monkeypatch.setattr(worker, "_auto_start_seen", True)
+    # Not what start_worker() seeds, which is None so that the first pass
+    # reads the links whatever the setting: the tests here start from a
+    # worker that has already done that, with the setting off.
+    monkeypatch.setattr(worker, "_hold_seen", False)
+    monkeypatch.setattr(worker, "_refresh_holds", fake_refresh_holds)
     monkeypatch.setattr(ws_module, "ws_manager", rig.ws)
 
     # Module-level and shared between tests, so both are emptied on the
@@ -567,3 +586,63 @@ def test_auto_start_switched_off_through_the_api_pauses_the_worker(
 
     assert rig.started == []
     assert worker.is_worker_paused()
+
+
+# ── Hold Hard-Linked Files ───────────────────────────────────────────────────
+#
+# The setting reaches jobs already waiting through the loop, which reads it on
+# every pass as it reads auto-start. What holding a job means is tested in
+# test_hard_linked_files.py, where these tests' mutants are recorded; here
+# the reading of the links is a recorder.
+
+def queue_changed_events(rig):
+    return [m for m in rig.ws.sent if m.get("event") == "queue_changed"]
+
+
+def test_each_change_of_the_hold_setting_is_acted_on_once(rig):
+    """On in pass 2 and off in pass 4, each read once and announced, so an
+    open page shows it. A pass with nothing changed reads no links: that is
+    a stat of every waiting file."""
+    rig.iterations = 6
+    rig.hold_at = {2: True, 4: False}
+
+    run(rig)
+
+    assert [iteration for iteration, _ in rig.link_reads] == [2, 4]
+    assert len(queue_changed_events(rig)) == 2
+
+
+def test_the_links_are_read_before_the_next_job_is_claimed(rig):
+    rig.iterations = 2
+    rig.hold_at = {2: True}
+    rig.arrivals = {2: [5]}
+
+    run(rig)
+
+    assert rig.link_reads == [(2, [])]
+    assert rig.started == [5]
+
+
+def test_a_paused_worker_still_acts_on_the_hold_setting(rig, monkeypatch):
+    """The queue is on screen while nothing runs, which is when someone
+    with auto-start off looks at it."""
+    monkeypatch.setattr(worker, "_paused", True)
+    rig.hold = True
+
+    run(rig)
+
+    assert len(rig.link_reads) == 1
+    assert len(queue_changed_events(rig)) == 1
+
+
+def test_a_failed_read_of_the_links_is_tried_again(rig):
+    """Noted as done first, a locked database would leave the queue as it
+    was until the setting changed again."""
+    rig.iterations = 3
+    rig.hold = True
+    rig.failing_link_reads = {1}
+
+    run(rig)
+
+    assert [iteration for iteration, _ in rig.link_reads] == [1, 2]
+    assert len(queue_changed_events(rig)) == 1

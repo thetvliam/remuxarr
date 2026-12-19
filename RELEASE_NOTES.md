@@ -60,11 +60,16 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Added
+
+- **Hold Hard-Linked Files**, in Settings, Library. Processing a file that is hard-linked to a download still seeding breaks the link, and the two copies then take their space twice. With this on, such a file stays in the queue, marked HELD, and is processed once the other link is gone. A scan finds that out; to have it noticed within seconds, map your downloads folder into the container and add it to **Downloads Folders**. On Unraid a container you already have does not gain that path by itself: edit it and add the path by hand. AC3 Forge will not add a track to it until then either. It is off unless you turn it on.
+
 ## Changed
 
-- The symbols on buttons and labels (pause, play, scan, warnings and the rest) now come with Remuxarr instead of from each device's own fonts, so they should look the same on every device. Most look a little bolder than before.
-- Cover images embedded in video files are now removed, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to). The new Remove Cover Art setting is on by default, for existing installs too: newly scanned files lose their covers from now on, and files scanned before do at the next Force Full Rescan or re-check, which can mean a job for a file that needs nothing else. That includes a cover another tool turned into a second video track. A removed cover can only be put back by a revert, with Keep Removed Tracks on. If you use embedded covers, turn the setting off first.
+- The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.
+- The log viewer is easier to read. On a phone, the time, level and source are above the message instead of squeezing it into a narrow column. Each day has a heading, anything after a message's first line (an FFmpeg command, the details of an error) folds away behind a button, a file's name stands out from its folder, and the time and source are no longer faint.
+- The log viewer can be searched, and clicking a job's name in it shows that job's lines. COPY and DOWNLOAD take the lines listed, dated, ready for a bug report. The level buttons show how many lines each has, LIVE says whether the log is following and up to date, and CLEAR asks for a second click. FULL SCREEN gives the log the whole window, with a filter by source, the text size and line wrapping; Esc or Back leaves it, where you were reading. The INFO button is gone, as it showed the same lines as ALL.
 
 ## Fixed
 
-- With no writable temp folder outside TEMP_DIR, as in a container started read-only with only TEMP_DIR mounted, every file with tags of its own failed its scan, so it was never processed, and a job already queued failed with "Job did not complete cleanly". Remuxarr now writes the small test file it uses to see which tags an MP4 would keep in TEMP_DIR, and where it cannot write one at all it goes on without knowing, as it already did when FFmpeg could not run.
+- The log viewer no longer slides the text up under you while you are scrolled up reading: the line you are on stays where it is as new ones arrive, and text you have selected stays selected. It also shows all 500 lines Remuxarr keeps, where it showed the last 200.

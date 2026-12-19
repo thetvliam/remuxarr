@@ -53,6 +53,29 @@ killed, each surviving the suite as it stood first:
   • PUID missing from .env.example         → killed by test_env_example_
                                              documents_puid_pgid_and_umask
 
+The optional /downloads path, verified by mutation, 11 applied, 11 killed,
+all 11 together surviving the suite as it stood first:
+
+  • its target renamed in the template       → killed by all four
+  • a default host path in the template      → killed by test_the_unraid_
+                                               downloads_path_maps_nothing_
+                                               until_it_is_filled_in
+  • the template's path marked required      → killed by the same
+  • the template's path made writable        → killed by test_the_downloads_
+                                               folder_is_only_ever_mapped_
+                                               read_only
+  • the compose file's line uncommented, or
+    made writable                            → killed by the same
+  • :ro dropped from the README's line       → killed by the same
+  • Read Only dropped from the guide's table → killed by the same
+  • the /mnt/user advice dropped from the
+    template, or /mnt/cache from the guide   → killed by test_unraid_users_
+                                               are_told_the_downloads_path_
+                                               has_to_be_the_user_share
+  • the setting suggesting another path      → killed by test_the_downloads_
+                                               mapping_is_the_path_the_
+                                               setting_suggests
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
@@ -175,6 +198,61 @@ def test_unraid_config_and_recycle_defaults_are_siblings():
             f"in UNRAID_DEPLOYMENT.md. Both describe the same install to the "
             f"same person, so they have to agree."
         )
+
+
+def _downloads_entry():
+    root = ET.fromstring(_read("templates/remuxarr.xml"))
+    entry = next((c for c in root.findall("Config")
+                  if c.get("Target") == "/downloads"), None)
+    assert entry is not None, "the Unraid template has no /downloads path mapping"
+    return entry
+
+
+def test_the_unraid_downloads_path_maps_nothing_until_it_is_filled_in():
+    """
+    It is for the few who hold hard-linked files. Unraid uses a path's
+    default when it is left empty, and creates that folder, so a default
+    here would map one on every install. Read in xmlToCommand in Unraid's
+    webgui (9c1f69f), not tried on a server.
+    """
+    entry = _downloads_entry()
+
+    assert entry.get("Required") == "false"
+    assert entry.get("Default") == ""
+    assert not (entry.text or "").strip()
+
+
+def test_the_downloads_folder_is_only_ever_mapped_read_only():
+    """Somebody's seeding files, which Remuxarr has no business changing."""
+    assert _downloads_entry().get("Mode") == "ro"
+    for name in ("docker-compose.yml", "README.md"):
+        lines = [line for line in _read(name).splitlines() if ":/downloads" in line]
+        assert lines, f"{name} does not show the downloads mapping"
+        for line in lines:
+            assert re.search(r":/downloads:ro(?![\w/-])", line), f"{name}: {line.strip()}"
+            assert line.strip().startswith("#"), (
+                f"{name} maps a downloads folder for everyone who copies it: {line.strip()}")
+    row = next(line for line in _read("UNRAID_DEPLOYMENT.md").splitlines()
+               if line.lstrip().startswith("| `/downloads` |"))
+    assert "`Read Only`" in row
+
+
+def test_the_downloads_mapping_is_the_path_the_setting_suggests():
+    """The same folder has to be named twice, in the container's settings and
+    in Remuxarr's. The placeholder is what a user copies into the second."""
+    from app.api.routes.settings import SETTINGS_SCHEMA
+
+    field = next(f for f in SETTINGS_SCHEMA if f["key"] == "downloads_folders")
+
+    assert field["placeholder"] == _downloads_entry().get("Target")
+
+
+def test_unraid_users_are_told_the_downloads_path_has_to_be_the_user_share():
+    """Measured: a deletion on the disk behind a user share is reported to
+    nobody, so a mapping through /mnt/cache looks right and never works."""
+    for place, text in (("the template", _downloads_entry().get("Description")),
+                        ("the guide", _read("UNRAID_DEPLOYMENT.md"))):
+        assert re.search(r"/mnt/user(?![\w-])", text) and "/mnt/cache" in text, place
 
 
 def test_the_image_starts_through_the_entrypoint():

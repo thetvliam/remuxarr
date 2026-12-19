@@ -12,6 +12,9 @@ job_started          { job_id }
 job_progress         { job_id, progress, current_action }
 job_completed        { job_id, status, filename, error }
 worker_paused        { }
+queue_changed        { }
+                       — waiting jobs were held or released for their hard
+                         links, so the queue has to be read again
 forge_job_started    { job_id }
 forge_job_progress   { job_id, progress, current_action }
 forge_job_completed  { job_id, status, filename, error }

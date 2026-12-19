@@ -66,6 +66,25 @@ export const fmtClock = (iso) => {
   });
 };
 
+// "Wed 16 Dec", in the reader's timezone, for the log viewer's day headings.
+export const fmtDay = (iso) => {
+  const d = toUtcDate(iso);
+  if (!d) return "—";
+  return d.toLocaleDateString("en-GB", {
+    weekday: "short", day: "numeric", month: "short",
+  });
+};
+
+// "2026-12-16 18:40:15", in the reader's timezone: for a log that leaves the
+// page, where the day is not in a heading above it.
+export const fmtStamp = (iso) => {
+  const d = toUtcDate(iso);
+  if (!d) return "—";
+  const two = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} `
+    + `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+};
+
 export const fmtRel = (iso) => {
   const d = toUtcDate(iso);
   if (!d) return "—";

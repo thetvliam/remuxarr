@@ -276,12 +276,15 @@ export default function App() {
 
           {page === "dashboard" && (
             <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            {/* Top strip — active worker */}
+            {/* Top strip — active worker. Items held for their hard links
+              do not count as a next one: the worker passes them over, and
+              the strip would say it was picking one up for as long as
+              they wait. */}
             {activeJobs.length === 0 ? (
               <ActivePanel
               job={null}
               isMobile={isMobile}
-              transitioning={!workerPaused && pendingQueue.length > 0}
+              transitioning={!workerPaused && pendingQueue.some(i => !i.held_for_links)}
               />
             ) : (
               activeJobs.map(job => <ActivePanel key={job.id} job={job} isMobile={isMobile} onAbort={abortJob} />)

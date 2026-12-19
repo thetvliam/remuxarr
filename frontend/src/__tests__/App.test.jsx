@@ -457,3 +457,82 @@ describe("App — the address its requests go to", () => {
     expect(urls().filter((u) => !u.startsWith(`${window.location.origin}/api/`))).toEqual([]);
   });
 });
+
+/* The log's full screen makes a history entry of its own, so that a phone's
+ * Back leaves it. useRouting hears that Back as well, and asks about unsaved
+ * settings before a Back that would leave the page with them. This one does
+ * not leave it, so it must neither move nor ask, and the next one must ask.
+ *
+ * With the browser's real history rather than events made up by the test:
+ * which entry Back arrives at is the whole question. */
+describe("App — Back from the log's full screen, with unsaved settings", () => {
+  const SCHEMA = [{ key: "skip_extras", type: "boolean", label: "Skip Extras", group: "Library", default: true }];
+  const back = () => act(async () => {
+    window.history.back();
+    await new Promise(r => setTimeout(r, 30));
+  });
+
+  it("closes it, asks nothing and keeps the edit; the next Back asks", async () => {
+    stubViewport(1280);
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true, status: 200,
+      json: async () => {
+        const u = String(url);
+        if (u.includes("/api/settings/schema")) return SCHEMA;
+        if (/\/api\/settings\/?$/.test(u)) return { skip_extras: true };
+        if (u.includes("/api/logs")) return { records: [] };
+        return emptyAnswer(url);
+      },
+    })));
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "SETTINGS" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Skip Extras" }));
+    fireEvent.click(screen.getByRole("button", { name: "Maintenance & Logs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "FULL SCREEN" }));
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Application log, full screen");
+
+    await back();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "FULL SCREEN" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Library & Processing" }));
+    expect(screen.getByRole("switch", { name: "Skip Extras" })).toHaveAttribute("aria-checked", "false");
+
+    await back();
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/unsaved/i);
+  });
+});
+
+/* The strip at the top says the worker is picking up the next item while one
+ * waits and none runs. A job held for its file's hard links is not next, and
+ * may wait for weeks. Mutant recorded in tests/test_hard_linked_files.py. */
+describe("App — the active strip and held jobs", () => {
+  const waiting = (id, held_for_links) => ({
+    id, status: "pending", reason: "remux", held_for_links,
+    file: { id, filename: `ep${id}.mkv` },
+  });
+  const serveQueue = (items) => vi.stubGlobal("fetch", vi.fn(async (url) => ({
+    ok: true, status: 200,
+    json: async () => String(url).endsWith("/api/queue/")
+      ? structuredClone(items) : emptyAnswer(url),
+  })));
+
+  // Tests above end on other pages, and the address keeps the last one.
+  beforeEach(() => window.history.replaceState(null, "", "/"));
+
+  it("is idle when every waiting job is held", async () => {
+    serveQueue([waiting(1, true), waiting(2, true)]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("ep1.mkv");
+
+    expect(screen.getByText(/WORKER IDLE/)).toBeTruthy();
+    expect(screen.queryByText(/PICKING UP NEXT ITEM/)).toBeNull();
+  });
+
+  it("is picking one up when another is ready", async () => {
+    serveQueue([waiting(1, false), waiting(2, true)]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("ep1.mkv");
+
+    expect(screen.getByText(/PICKING UP NEXT ITEM/)).toBeTruthy();
+  });
+});
