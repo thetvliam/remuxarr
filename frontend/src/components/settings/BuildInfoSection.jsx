@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { copyText } from "../../saveText";
 import { useTheme } from "../../theme";
 
 /* ── Build info ──────────────────────────────────────────────────────────────
@@ -15,12 +16,13 @@ import { useTheme } from "../../theme";
  *
  * Copy writes the full SHA, not the seven shown. The short form is for
  * reading; a bug report wants the value that can be checked out without
- * ambiguity. Falls back to selectable text when the clipboard API is absent,
- * which is the case over plain HTTP on a LAN address — exactly how most
- * people reach this app, so the fallback is the common path and not an
- * edge case. ─────────────────────────────────────────────────────────────── */
+ * ambiguity. It goes through copyText, which also works over plain HTTP on a
+ * LAN address, where the clipboard API is absent. That is how most people
+ * reach this app, and the button used to be hidden there. The text beside it
+ * stays selectable, for a browser that refuses both ways of copying.
+ * ─────────────────────────────────────────────────────────────────────────── */
 
-export const BuildInfoSection = ({ api }) => {
+export const BuildInfoSection = ({ api, toast }) => {
   const { palette, type, space } = useTheme();
 
   const [build, setBuild] = useState(null);
@@ -65,18 +67,9 @@ export const BuildInfoSection = ({ api }) => {
   const label = `${build.version} (${build.commit_short})`;
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(`${build.version} ${build.commit}`);
-      setCopied(true);
-    } catch (_) {
-      /* No clipboard: the text beside the button is selectable, which is
-       * why the value is rendered rather than living only in the handler. */
-    }
+    if (await copyText(`${build.version} ${build.commit}`)) setCopied(true);
+    else toast?.("Could not copy the build. Select the text beside COPY instead.", "error");
   };
-
-  const canCopy = typeof navigator !== "undefined"
-    && navigator.clipboard
-    && typeof navigator.clipboard.writeText === "function";
 
   return (
     <div style={{
@@ -95,23 +88,21 @@ export const BuildInfoSection = ({ api }) => {
     >
     {label}
     </code>
-    {canCopy && (
-      <button
-      type="button"
-      onClick={copy}
-      style={{
-        background: "transparent",
-        border: `1px solid ${palette.muted}`,
-        color: palette.muted,
-        fontSize: type.size.xs,
-        fontFamily: type.family,
-        padding: `${space.hair}px ${space.sm}px`,
-        cursor: "pointer",
-      }}
-      >
-      {copied ? "COPIED" : "COPY"}
-      </button>
-    )}
+    <button
+    type="button"
+    onClick={copy}
+    style={{
+      background: "transparent",
+      border: `1px solid ${palette.muted}`,
+      color: palette.muted,
+      fontSize: type.size.xs,
+      fontFamily: type.family,
+      padding: `${space.hair}px ${space.sm}px`,
+      cursor: "pointer",
+    }}
+    >
+    {copied ? "COPIED" : "COPY"}
+    </button>
     </div>
   );
 };

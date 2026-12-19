@@ -63,3 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - When FFmpeg fails, the log line with its error now names the job. Clicking a job's name in the log viewer, or searching for it, shows that line too; before, it was left out.
+
+## Fixed
+
+- The Build line at the bottom of Settings, Maintenance & Logs, has its COPY button when Remuxarr is opened at an address on your network, such as `http://192.168.1.10:9191`. It was only there on `localhost` or over HTTPS.
