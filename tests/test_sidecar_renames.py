@@ -85,6 +85,17 @@ pending rename going back but keeping its record, or not going back at all
 (goes back when the video returns). Equivalent: listing the subtitles
 beside the destination rather than the processed file, as
 restore_destination keeps the processed file's folder and stem.
+
+Then a region leaving the name when its code becomes three letters, as
+Jellyfin reads none there. Verified by mutation, 3 applied, 3 killed, all by
+the names. Baseline: the suite before, with the one pin this changes
+(X.es-419.srt) brought to X.spa.srt. That pin alone catches the region kept
+as it was; the other two survived all of it:
+
+  • the region kept on three letters       → the names (es-419, pt-BR,
+                                             zh-Hant-TW), and the pair
+  • the region dropped on two letters too  → the names (spa-419)
+  • no check that the code has another form → the names (fil-PH)
 """
 import asyncio
 import json
@@ -409,7 +420,11 @@ def test_a_revert_that_could_not_remove_the_processed_file_renames_nothing(lib, 
     ("X.en.forced.sdh.2.srt", "X.eng.forced.sdh.2.srt"),
     ("X.en.hi.srt", "X.eng.hi.srt"),         # the first code: hi is Bazarr's flag
     ("X.1.en.srt", "X.1.eng.srt"),           # Sonarr's copy number comes first
-    ("X.es-419.srt", "X.spa-419.srt"),
+    ("X.es-419.srt", "X.spa.srt"),           # no region on three letters:
+    ("X.pt-BR.sdh.srt", "X.por.sdh.srt"),    # Jellyfin reads none there
+    ("X.zh-Hant-TW.srt", "X.chi.srt"),
+    ("X.spa-419.srt", "X.es-419.srt"),       # and kept on two, where it does
+    ("X.fil-PH.srt", None),                  # no two-letter code, region or not
     ("X.EN.SRT", "X.eng.SRT"),
     ("X.en.idx", "X.eng.idx"),
     ("X.en.utf-8", "X.eng.utf-8"),
@@ -502,6 +517,25 @@ def test_two_names_that_would_swap_are_both_numbered_past(folder):
                                    ("X.eng.srt", "X.en.2.srt")]
     assert folder.text("X.eng.2.srt") == "text of X.en.srt"
     assert folder.text("X.en.2.srt") == "text of X.eng.srt"
+
+
+def test_a_regional_subtitle_and_the_plain_one_both_survive_the_rename(folder):
+    """Both want X.spa.srt, as three letters hold no region: the second is
+    numbered past the first, neither text is lost, and each record keeps the
+    name with the region, which comes back when the video does."""
+    held = folder.put("X.es-419.srt", "X.es.srt")
+
+    pairs = folder.rename(held)
+
+    assert pairs == [("X.es-419.srt", "X.spa.srt"), ("X.es.srt", "X.spa.2.srt")]
+    assert folder.text("X.spa.srt") == "text of X.es-419.srt"
+    assert folder.text("X.spa.2.srt") == "text of X.es.srt"
+
+    folder.rename([str(folder.path / new) for _old, new in pairs], old="X.mp4", new="X.mkv")
+
+    assert folder.text("X.es-419.srt") == "text of X.es-419.srt"
+    assert folder.text("X.es.srt") == "text of X.es.srt"
+    assert folder.records() == []
 
 
 def test_a_name_held_before_but_gone_now_is_skipped(folder):

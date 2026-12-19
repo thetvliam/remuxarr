@@ -67,3 +67,4 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - The Build line at the bottom of Settings, Maintenance & Logs, has its COPY button when Remuxarr is opened at an address on your network, such as `http://192.168.1.10:9191`. It was only there on `localhost` or over HTTPS.
+- A subtitle with a region in its name, such as `Movie.pt-BR.srt`, is now renamed to `Movie.por.srt` when its video is converted from MKV to MP4. It used to become `Movie.por-BR.srt`, which Jellyfin cannot read a language from.
