@@ -64,6 +64,16 @@ first, 5 killed:
   run after the defaults are seeded    equivalent: seeding adds only missing
                                          rows, with text, and the conversion
                                          acts only on a stored true or false
+
+Primary Language held to one language code, 6 applied, each surviving the
+whole 3701-test suite first, 6 killed:
+
+  not checked                          → the bad-value table, the import
+  a region accepted                    → the bad-value table (es-419)
+  empty refused, or blanks alone       → any one code or none
+  the text compared with the form it
+  is saved in, not read as a code      → any one code or none (en, deu, FR)
+  the import not checking it           → the import skips it
 """
 import io
 import json
@@ -152,11 +162,23 @@ def test_every_choice_the_settings_page_offers_passes():
     ("sonarr_url", 8989, "must be text"),
     ("scheduled_scan_times", "03:00", "must be a list of text"),
     ("scheduled_scan_enabled", "yes", "must be true or false"),
+    ("undefined_language_value", "english", "must be one language code"),
+    ("undefined_language_value", "xx", "must be one language code"),
+    ("undefined_language_value", "es-419", "without a region"),
 ])
 def test_a_bad_value_is_named_with_what_it_should_be(key, value, says):
     problem = setting_problem(key, value)
 
     assert problem and problem.startswith(key) and says in problem
+
+
+@pytest.mark.parametrize("value", [
+    "eng", "en", "deu", " FR ",      # any spelling of a code, saved as one form
+    "fil",                           # a code the picker's list has no name for
+    "", " ",                         # read as English, as it always was
+])
+def test_primary_language_takes_any_one_code_or_none(value):
+    assert setting_problem("undefined_language_value", value) is None
 
 
 # The four integer settings that had no minimum. A negative Job Timeout
@@ -240,6 +262,18 @@ def test_an_import_skips_a_bad_value_and_applies_the_rest(client, factory):
     assert list(body["invalid_keys"]) == ["keep_subtitle_languages"]
     assert "must be a list of text" in body["invalid_keys"]["keep_subtitle_languages"]
     assert _stored(factory, "keep_subtitle_languages") is None
+    assert _stored(factory, "job_timeout_minutes") == 30
+
+
+def test_an_import_skips_a_primary_language_that_is_not_a_code(client, factory):
+    """An export from a version that saved it as typed can hold one."""
+    export = {"remuxarr_export": "settings", "settings": {
+        "undefined_language_value": "english", "job_timeout_minutes": 30}}
+    reply = client.post("/api/settings/import", files={
+        "file": ("settings.json", io.BytesIO(json.dumps(export).encode()), "application/json")})
+
+    assert list(reply.json()["invalid_keys"]) == ["undefined_language_value"]
+    assert _stored(factory, "undefined_language_value") is None
     assert _stored(factory, "job_timeout_minutes") == 30
 
 

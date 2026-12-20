@@ -69,3 +69,4 @@ state for a cycle in which nothing user-visible has changed yet.
 
 - The Build line at the bottom of Settings, Maintenance & Logs, has its COPY button when Remuxarr is opened at an address on your network, such as `http://192.168.1.10:9191`. It was only there on `localhost` or over HTTPS.
 - A subtitle with a region in its name, such as `Movie.pt-BR.srt`, is now renamed to `Movie.por.srt` when its video is converted from MKV to MP4. It used to become `Movie.por-BR.srt`, which Jellyfin cannot read a language from.
+- **Primary Language** now refuses anything that is not a language code. It used to save text such as `english` as typed, and with **Fix Undefined Subtitle Language Tags** on Always fix, an untagged subtitle was then removed instead of tagged. If yours holds something other than a code such as `eng`, change it: one already saved stays until you do.

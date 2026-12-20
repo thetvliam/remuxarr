@@ -25,7 +25,7 @@ Values are arbitrary JSON (string, list, bool, int).
 import json
 import urllib.error
 import urllib.request
-from app.core.langcodes import keep_entry, keep_list_choices
+from app.core.langcodes import keep_entry, keep_list_choices, regional
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any
@@ -493,6 +493,17 @@ def setting_problem(key: str, value: Any) -> str | None:
         return None
     if kind in ("string", "select") and not isinstance(value, str):
         return f"{key} must be text, not {_json_kind(value)}"
+    if key == "undefined_language_value" and value.strip():
+        # Primary Language is judged by the keep lists and written into the
+        # file as it stands. Saved as typed, "english" matched no list, so
+        # under Always Fix a job removed the untagged subtitle it was meant
+        # to tag, and tagged the audio "english". es-419 removed the
+        # subtitle too, and left an MP4's audio with no language. Empty
+        # stays allowed: it is read as English (decision._primary_language).
+        code = keep_entry(value)
+        if code is None or regional(code):
+            return (f"{key} must be one language code (eng, fre, jpn) without "
+                    f"a region, not {value!r}")
     if kind == "select":
         allowed = [o["value"] for o in entry.get("options", [])]
         if value not in allowed:
