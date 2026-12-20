@@ -364,7 +364,7 @@ def test_the_manual_rename_uses_the_same_code_as_the_automatic_path(tmp_path):
 
     flag = types.SimpleNamespace(detected_language="und",
                                  extracted_path=extracted, file_id=1)
-    manual = _rename_extracted_subtitle(flag, "eng")
+    manual = _rename_extracted_subtitle(flag, "eng", media)
 
     assert manual == automatic, (
         "the manual and automatic fixes name the same track differently"

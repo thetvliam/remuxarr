@@ -427,7 +427,7 @@ it would write, the entry says so and does not offer to revert.
 content goes back inside the file - but only the ones that job created, and not
 one you have edited since. A `.srt` that was already there (from Bazarr, say),
 or that arrives while the job runs, is not overwritten in the first place: the
-extracted one is saved under the next free number, such as `Movie.en.2.srt`.
+extracted one is saved under the next free number, such as `Movie.2.en.srt`.
 The **Existing Subtitle Files** setting can make extraction replace it instead,
 which a revert cannot undo, or give the extracted subtitle the name and move
 the existing file to the next free number, where a revert leaves it (with the

@@ -166,7 +166,8 @@ class _Flag:
 def _rename(flag, lang, db=None):
     from app.api.routes._language_review import _rename_extracted_subtitle
 
-    return _rename_extracted_subtitle(flag, lang, db)
+    video = os.path.join(os.path.dirname(flag.extracted_path or ""), "Show.mkv")
+    return _rename_extracted_subtitle(flag, lang, video, db)
 
 
 # ── The ordinary case ────────────────────────────────────────────────────────
@@ -699,11 +700,30 @@ def test_an_existing_target_is_never_overwritten(tmp_path):
     theirs = tmp_path / "Show.en.srt"
     theirs.write_text("downloaded by Bazarr")
 
-    numbered = tmp_path / "Show.en.2.srt"
+    numbered = tmp_path / "Show.2.en.srt"
     assert _rename(_Flag(str(srt)), "eng") == str(numbered)
     assert numbered.read_text() == "extracted"
     assert not srt.exists()
     assert theirs.read_text() == "downloaded by Bazarr"
+
+
+def test_a_sidecar_left_behind_by_a_renamed_video_keeps_its_own_name(tmp_path):
+    """
+    The video was renamed and this subtitle was not, so nothing says where
+    its own name ends. Numbered by the video's name, the letters after it
+    were cut off at the wrong place, and the file took the video's name.
+    """
+    from app.api.routes._language_review import _rename_extracted_subtitle
+
+    srt = tmp_path / "Old Title.und.srt"
+    srt.write_text("extracted")
+    (tmp_path / "Old Title.en.srt").write_text("downloaded by Bazarr")
+
+    renamed = _rename_extracted_subtitle(_Flag(str(srt)), "eng",
+                                         str(tmp_path / "New.mkv"))
+
+    assert renamed == str(tmp_path / "Old Title.en.2.srt")
+    assert sorted(os.listdir(tmp_path)) == ["Old Title.en.2.srt", "Old Title.en.srt"]
 
 
 def test_choosing_the_language_it_already_has_is_a_no_op(tmp_path):
@@ -1074,7 +1094,7 @@ def test_keep_both_numbers_past_a_taken_name(tmp_path, monkeypatch):
 
     result = _apply_lang(db, [flag.id], "eng", monkeypatch)
 
-    assert (tmp_path / "Show.en.forced.2.srt").read_text() == "extracted"
+    assert (tmp_path / "Show.2.en.forced.srt").read_text() == "extracted"
     assert theirs.read_text() == "downloaded by Bazarr"
     assert not srt.exists()
     assert _left(db) == [] and result["errors"] == []
@@ -1083,12 +1103,12 @@ def test_keep_both_numbers_past_a_taken_name(tmp_path, monkeypatch):
 def test_keep_both_takes_the_first_free_number(tmp_path, monkeypatch):
     db, _media, flag, _srt = _flagged_with_sidecar(tmp_path)
     _taken(tmp_path)
-    (tmp_path / "Show.en.forced.2.srt").write_text("an earlier one")
+    (tmp_path / "Show.2.en.forced.srt").write_text("an earlier one")
 
     _apply_lang(db, [flag.id], "eng", monkeypatch, srt_mode="keep_both")
 
-    assert (tmp_path / "Show.en.forced.3.srt").read_text() == "extracted"
-    assert (tmp_path / "Show.en.forced.2.srt").read_text() == "an earlier one"
+    assert (tmp_path / "Show.3.en.forced.srt").read_text() == "extracted"
+    assert (tmp_path / "Show.2.en.forced.srt").read_text() == "an earlier one"
 
 
 def test_replace_numbers_past_too_rather_than_overwrite(tmp_path, monkeypatch):
@@ -1105,7 +1125,7 @@ def test_replace_numbers_past_too_rather_than_overwrite(tmp_path, monkeypatch):
     _apply_lang(db, [flag.id], "eng", monkeypatch, srt_mode="replace")
 
     assert theirs.read_text() == "the video's own English track"
-    assert (tmp_path / "Show.en.forced.2.srt").read_text() == "extracted"
+    assert (tmp_path / "Show.2.en.forced.srt").read_text() == "extracted"
 
 
 def test_embedded_first_takes_the_name_and_moves_the_other_file(tmp_path, monkeypatch):
@@ -1115,7 +1135,7 @@ def test_embedded_first_takes_the_name_and_moves_the_other_file(tmp_path, monkey
     result = _apply_lang(db, [flag.id], "eng", monkeypatch, srt_mode="embedded_first")
 
     assert theirs.read_text() == "extracted"
-    assert (tmp_path / "Show.en.forced.2.srt").read_text() == "downloaded by Bazarr"
+    assert (tmp_path / "Show.2.en.forced.srt").read_text() == "downloaded by Bazarr"
     assert _left(db) == [] and result["errors"] == []
 
 
@@ -1148,7 +1168,7 @@ def test_embedded_first_carries_the_moved_files_revert_entry_with_it(tmp_path,
 
     db.refresh(point)
     entries = {e["size"]: e["path"] for e in json.loads(point.manifest)["created_files"]}
-    assert entries == {1: str(tmp_path / "Show.en.forced.2.srt"),
+    assert entries == {1: str(tmp_path / "Show.2.en.forced.srt"),
                        2: str(theirs)}
 
 
@@ -1174,5 +1194,5 @@ def test_embedded_first_puts_the_other_file_back_if_the_rename_fails(tmp_path,
     assert len(calls) == 3, "the move aside was not put back"
     assert theirs.read_text() == "downloaded by Bazarr"
     assert srt.read_text() == "extracted"
-    assert not (tmp_path / "Show.en.forced.2.srt").exists()
+    assert not (tmp_path / "Show.2.en.forced.srt").exists()
     assert _left(db) == [flag.id] and len(result["errors"]) == 1

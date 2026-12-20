@@ -2542,7 +2542,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
     # other form of their code (check 39). Each is read back here at the
     # name the job recorded for it when that is its other form, so the
     # rules below judge it as the file it is: under embedded_first the file
-    # moved aside to Movie.en.2.srt is at Movie.eng.2.srt now, and still
+    # moved aside to Movie.2.en.srt is at Movie.2.eng.srt now, and still
     # "stays moved".
     from app.core.sidecar_names import other_form
     for e in reverted:

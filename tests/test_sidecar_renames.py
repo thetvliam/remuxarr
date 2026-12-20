@@ -116,6 +116,35 @@ after a script kept, were caught there by X.zh-Hant-TW.srt:
 
 The three mutants of the change above were run again on this code and
 killed.
+
+Then the number that keeps two names apart going before the language
+(X.2.en.srt) in all four places that number a file: extraction, a file moved
+aside for embedded first, Language Review and the rename here. Verified by
+mutation, 12 applied, 12 killed. Baseline: this code with the suite before,
+the names it pins brought to the new order, over the seven modules whose
+tests reach numbered_form (recorded over a full run). Those pins caught the
+number put last again at extraction and in the shared rule, a number already
+in front kept beside the new one, counting from 1 in either loop, and the
+wrong video named by embedded first or by Language Review. Killed only by
+tests added with it:
+
+  • a number ending the video's own name
+    taken for the subtitle's               → the numbers (X.2024), and
+                                             test_existing_subtitle_files.py
+  • the old order's number kept            → the numbers (X.en.5)
+  • no check that the file is named after
+    the video                              → the numbers (X2, Other), and
+                                             test_subtitle_rename.py
+  • that check without its dot             → the numbers (X2)
+  • names planned for other files not
+    avoided when numbering                 → three subtitles of one language
+
+The last one had survived since the rename was written: the second and third
+of three would have been given one name, and the second file lost. Five
+mutants recorded before were run again where their code moved, and killed:
+the disk ignored when numbering, the job's own targets not avoided (at the
+call and in the loop), names compared with their case
+(test_existing_subtitle_files.py) and names held before free to take (here).
 """
 import asyncio
 import json
@@ -365,9 +394,9 @@ def test_an_extracted_regional_subtitle_is_named_by_it_until_a_conversion(lib):
     lib.setting("prefer_mp4_container", True)
     _run(lib, video)
 
-    assert lib.rescans[-1] == ["Show - S01E01.mp4", "Show - S01E01.spa.2.srt",
+    assert lib.rescans[-1] == ["Show - S01E01.2.spa.srt", "Show - S01E01.mp4",
                                "Show - S01E01.spa.srt"]
-    assert "LATINO" in text("spa") and "CASTELLANO" in text("spa.2")
+    assert "LATINO" in text("spa") and "CASTELLANO" in text("2.spa")
 
 
 # ── A revert ─────────────────────────────────────────────────────────────────
@@ -475,6 +504,7 @@ def test_a_revert_that_could_not_remove_the_processed_file_renames_nothing(lib, 
     ("X.eng.srt", "X.en.srt"),               # the user's own three-letter name
     ("X.deu.srt", "X.de.srt"),               # /T read as well
     ("X.en.forced.sdh.2.srt", "X.eng.forced.sdh.2.srt"),
+    ("X.2.en.forced.sdh.srt", "X.2.eng.forced.sdh.srt"),
     ("X.en.hi.srt", "X.eng.hi.srt"),         # the first code: hi is Bazarr's flag
     ("X.1.en.srt", "X.1.eng.srt"),           # Sonarr's copy number comes first
     ("X.es-419.srt", "X.spa.srt"),           # no region on three letters:
@@ -504,6 +534,27 @@ def test_the_other_form_of_a_name(name, expected):
     got = other_form(os.path.join("/lib", name), "/lib/X.mkv")
 
     assert got == (os.path.join("/lib", expected) if expected else None)
+
+
+@pytest.mark.parametrize("name, video, expected", [
+    ("X.en.srt", "X.mkv", "X.2.en.srt"),
+    ("X.en.forced.sdh.srt", "X.mkv", "X.2.en.forced.sdh.srt"),
+    ("X.es-419.srt", "X.mkv", "X.2.es-419.srt"),
+    ("X.en.ass", "X.mkv", "X.2.en.ass"),
+    ("X.5.en.srt", "X.mkv", "X.2.en.srt"),     # one number, not two
+    ("X.en.5.srt", "X.mkv", "X.2.en.srt"),     # the order before this one
+    ("X.2024.en.srt", "X.2024.mkv", "X.2024.2.en.srt"),   # the film's own
+    ("X2.en.srt", "X.mkv", "X2.en.2.srt"),     # another video's subtitle,
+    ("Other.en.srt", "X.mkv", "Other.en.2.srt"),   # never renamed to this one's
+])
+def test_a_number_goes_between_the_videos_name_and_the_language(
+        tmp_path, name, video, expected):
+    """Sonarr and Radarr lose the language of X.en.2.srt: see numbered_form."""
+    from app.core.sidecar_names import next_free_name
+
+    got = next_free_name(str(tmp_path / name), str(tmp_path / video))
+
+    assert got == str(tmp_path / expected)
 
 
 def test_only_files_named_after_the_video_are_its_sidecars(tmp_path):
@@ -567,8 +618,8 @@ def test_a_new_name_that_holds_a_file_is_numbered_past(folder):
     held = folder.put("X.en.srt")
     folder.put("X.eng.srt")      # arrived after the snapshot: not held
 
-    assert folder.rename(held) == [("X.en.srt", "X.eng.2.srt")]
-    assert folder.text("X.eng.2.srt") == "text of X.en.srt"
+    assert folder.rename(held) == [("X.en.srt", "X.2.eng.srt")]
+    assert folder.text("X.2.eng.srt") == "text of X.en.srt"
     assert folder.text("X.eng.srt") == "text of X.eng.srt"
 
 
@@ -577,10 +628,10 @@ def test_two_names_that_would_swap_are_both_numbered_past(folder):
     MKV, so neither may take one."""
     held = folder.put("X.en.srt", "X.eng.srt")
 
-    assert folder.rename(held) == [("X.en.srt", "X.eng.2.srt"),
-                                   ("X.eng.srt", "X.en.2.srt")]
-    assert folder.text("X.eng.2.srt") == "text of X.en.srt"
-    assert folder.text("X.en.2.srt") == "text of X.eng.srt"
+    assert folder.rename(held) == [("X.en.srt", "X.2.eng.srt"),
+                                   ("X.eng.srt", "X.2.en.srt")]
+    assert folder.text("X.2.eng.srt") == "text of X.en.srt"
+    assert folder.text("X.2.en.srt") == "text of X.eng.srt"
 
 
 def test_a_forced_subtitle_does_not_take_the_full_ones_name(folder):
@@ -601,9 +652,9 @@ def test_a_regional_subtitle_and_the_plain_one_both_survive_the_rename(folder):
 
     pairs = folder.rename(held)
 
-    assert pairs == [("X.es-419.srt", "X.spa.srt"), ("X.es.srt", "X.spa.2.srt")]
+    assert pairs == [("X.es-419.srt", "X.spa.srt"), ("X.es.srt", "X.2.spa.srt")]
     assert folder.text("X.spa.srt") == "text of X.es-419.srt"
-    assert folder.text("X.spa.2.srt") == "text of X.es.srt"
+    assert folder.text("X.2.spa.srt") == "text of X.es.srt"
 
     folder.rename([str(folder.path / new) for _old, new in pairs], old="X.mp4", new="X.mkv")
 
@@ -620,6 +671,19 @@ def test_a_name_held_before_but_gone_now_is_skipped(folder):
     assert folder.records() == []
 
 
+def test_three_subtitles_of_one_language_all_survive_the_rename(folder):
+    """The third wants the name the second is about to get, which is not on
+    disk yet: numbered by the disk alone, it would replace the second."""
+    held = folder.put("X.es-419.srt", "X.es-MX.srt", "X.es.srt")
+
+    pairs = folder.rename(held)
+
+    assert pairs == [("X.es-419.srt", "X.spa.srt"), ("X.es-MX.srt", "X.2.spa.srt"),
+                     ("X.es.srt", "X.3.spa.srt")]
+    assert [folder.text(new) for _old, new in pairs] == [
+        f"text of {old}" for old, _new in pairs]
+
+
 def test_a_name_held_before_stays_taken_after_its_file_went(folder):
     """X.en.srt was beside the MKV and is gone now (Bazarr replaced it, say),
     but Sonarr still links the name to the MKV until it scans: X.eng.srt,
@@ -627,7 +691,7 @@ def test_a_name_held_before_stays_taken_after_its_file_went(folder):
     held = folder.put("X.en.srt", "X.eng.srt")
     os.remove(held[0])
 
-    assert folder.rename(held) == [("X.eng.srt", "X.en.2.srt")]
+    assert folder.rename(held) == [("X.eng.srt", "X.2.en.srt")]
 
 
 def test_a_file_that_cannot_be_renamed_leaves_the_rest_renamed(folder, monkeypatch):
@@ -665,8 +729,8 @@ def test_a_pending_rename_keeps_its_original_on_another_change(folder):
     folder.rename(held)
 
     assert folder.rename([str(folder.path / "X.eng.srt")], old="X.mp4",
-                         new="X.m4v") == [("X.eng.srt", "X.en.2.srt")]
-    assert folder.records() == [("X.en.srt", "X.en.2.srt", "X.mkv", "X.m4v")]
+                         new="X.m4v") == [("X.eng.srt", "X.2.en.srt")]
+    assert folder.records() == [("X.en.srt", "X.2.en.srt", "X.mkv", "X.m4v")]
 
 
 def test_a_name_waiting_to_be_put_back_is_not_taken(folder):
@@ -682,7 +746,7 @@ def test_a_name_waiting_to_be_put_back_is_not_taken(folder):
         db.commit()
     held = folder.put("X.eng.srt")
 
-    assert folder.rename(held) == [("X.eng.srt", "X.en.2.srt")]
+    assert folder.rename(held) == [("X.eng.srt", "X.2.en.srt")]
 
 
 def test_a_revert_point_follows_the_rename(folder):
@@ -754,12 +818,13 @@ def test_language_review_does_not_take_a_name_waiting_to_be_put_back(folder):
                            file_id=folder.file_id)
 
     with folder.Session() as db:
-        new_path = _rename_extracted_subtitle(flag, "eng", db, "keep_both")
+        new_path = _rename_extracted_subtitle(flag, "eng", str(folder.path / "X.mp4"),
+                                              db, "keep_both")
         db.commit()
 
-    assert os.path.basename(new_path) == "X.eng.2.srt"
+    assert os.path.basename(new_path) == "X.2.eng.srt"
     assert not (folder.path / "X.en.srt").exists()
-    assert folder.records() == [("X.en.srt", "X.eng.2.srt", "X.mkv", "X.mp4"),
+    assert folder.records() == [("X.en.srt", "X.2.eng.srt", "X.mkv", "X.mp4"),
                                 ("X.en.srt", "X.eng.srt", "X.mkv", "X.mp4")]
 
 
@@ -770,7 +835,8 @@ def test_language_review_names_freely_with_nothing_waiting(folder):
                            file_id=folder.file_id)
 
     with folder.Session() as db:
-        new_path = _rename_extracted_subtitle(flag, "eng", db, "keep_both")
+        new_path = _rename_extracted_subtitle(flag, "eng", str(folder.path / "X.mp4"),
+                                              db, "keep_both")
         db.commit()
 
     assert os.path.basename(new_path) == "X.en.srt"

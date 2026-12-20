@@ -847,7 +847,7 @@ def test_a_renamed_subtitle_is_still_removed_on_revert(lib):
         extracted_path = str(extracted)
 
     flag = _Flag()
-    renamed = _rename_extracted_subtitle(flag, "eng", lib["db"])
+    renamed = _rename_extracted_subtitle(flag, "eng", lib["media"].path, lib["db"])
     lib["db"].commit()
 
     # 2-letter, matching _build_srt_path — the manual rename and

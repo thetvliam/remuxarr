@@ -10,7 +10,7 @@ text was replaced by the embedded track's.
 
 existing_srt_handling now decides. Under "keep_both", the default, the
 decision treats what is already in the folder as taken and numbers past
-it, the way it already numbered a second English track (Movie.en.2.srt).
+it, the way it already numbered a second English track (Movie.2.en.srt).
 Under "replace" the name is used anyway, as before; the setting's
 description says a revert cannot bring the replaced file back.
 
@@ -69,7 +69,7 @@ A cancel puts back whatever was moved, so the order cannot be observed. The
 avoided-targets mutant first survived a scenario whose targets came in
 ascending order, where moving the old file on again when the next target
 finds it repairs the first move; the test now uses the order a relabelled
-undefined track produces, Movie.en.2.srt before Movie.en.srt.
+undefined track produces, Movie.2.en.srt before Movie.en.srt.
 
 A subtitle arriving while the job runs came last. Under keep_both it stops
 the job through the same check as a changed source, and the re-decided job
@@ -157,11 +157,23 @@ def _sidecars(folder_entries, settings=BASE_SETTINGS, tracks=TRACKS):
 # ── The decision ─────────────────────────────────────────────────────────────
 
 def test_an_existing_subtitle_is_numbered_past():
-    assert _sidecars(["/m/Movie.mkv", "/m/Movie.en.srt"]) == ["Movie.en.2.srt"]
+    assert _sidecars(["/m/Movie.mkv", "/m/Movie.en.srt"]) == ["Movie.2.en.srt"]
 
 
 def test_two_existing_subtitles_are_both_numbered_past():
-    assert _sidecars(["/m/Movie.en.srt", "/m/Movie.en.2.srt"]) == ["Movie.en.3.srt"]
+    assert _sidecars(["/m/Movie.en.srt", "/m/Movie.2.en.srt"]) == ["Movie.3.en.srt"]
+
+
+def test_a_video_whose_name_ends_in_a_number_keeps_it():
+    """Movie.2024.mkv: 2024 is the film's, not a subtitle's number, so a
+    second English subtitle is Movie.2024.2.en.srt."""
+    decision = analyze_file(
+        {"path": "/m/Movie.2024.mkv", "container": "mkv", "folder_entries": []},
+        [*TRACKS, _sub(3)], BASE_SETTINGS)
+
+    assert [os.path.basename(a.external_path) for a in decision.actions
+            if a.action_type == "extract_subtitle"] == [
+        "Movie.2024.en.srt", "Movie.2024.2.en.srt"]
 
 
 def test_other_files_in_the_folder_leave_the_name_free():
@@ -172,7 +184,7 @@ def test_other_files_in_the_folder_leave_the_name_free():
 
 def test_a_name_differing_only_by_case_is_taken():
     """On a share that ignores case, writing Movie.en.srt replaces it."""
-    assert _sidecars(["/m/Movie.EN.srt"]) == ["Movie.en.2.srt"]
+    assert _sidecars(["/m/Movie.EN.srt"]) == ["Movie.2.en.srt"]
 
 
 def test_a_language_correction_does_not_rename_onto_an_existing_file():
@@ -185,7 +197,7 @@ def test_a_language_correction_does_not_rename_onto_an_existing_file():
                                 "undefined_language_value": "eng"}
     tracks = TRACKS[:2] + [_sub(2, language="und")]
 
-    assert _sidecars(["/m/Movie.en.srt"], settings, tracks) == ["Movie.en.2.srt"]
+    assert _sidecars(["/m/Movie.en.srt"], settings, tracks) == ["Movie.2.en.srt"]
 
 
 def test_replace_keeps_the_name():
@@ -203,7 +215,7 @@ def test_without_the_key_both_are_kept():
     settings = {k: v for k, v in BASE_SETTINGS.items()
                 if k != "existing_srt_handling"}
 
-    assert _sidecars(["/m/Movie.en.srt"], settings) == ["Movie.en.2.srt"]
+    assert _sidecars(["/m/Movie.en.srt"], settings) == ["Movie.2.en.srt"]
 
 
 # ── Where the listing comes from ─────────────────────────────────────────────
@@ -339,7 +351,7 @@ def test_a_real_job_leaves_the_existing_subtitle_alone(lib):
     assert not lib.bazarr.exists()
     assert hashlib.sha256(renamed.read_bytes()).hexdigest() == lib.bazarr_sha, (
         "the subtitle that was already there was overwritten")
-    extracted = lib.library / "Movie.en.2.srt"
+    extracted = lib.library / "Movie.2.en.srt"
     assert "FROM THE RELEASE 1" in extracted.read_text()
 
     with lib.Session() as db:
@@ -373,32 +385,35 @@ def test_a_file_is_moved_to_the_next_free_number(tmp_path):
 
     (tmp_path / "Movie.en.srt").write_text("old")
 
-    moved = _move_aside([str(tmp_path / "Movie.en.srt")], set())
+    moved = _move_aside([str(tmp_path / "Movie.en.srt")],
+                        str(tmp_path / "Movie.mkv"), set())
 
-    assert moved == [(str(tmp_path / "Movie.en.srt"), str(tmp_path / "Movie.en.2.srt"))]
-    assert (tmp_path / "Movie.en.2.srt").read_text() == "old"
+    assert moved == [(str(tmp_path / "Movie.en.srt"), str(tmp_path / "Movie.2.en.srt"))]
+    assert (tmp_path / "Movie.2.en.srt").read_text() == "old"
 
 
 def test_a_name_the_job_is_writing_is_skipped(tmp_path):
-    """The job writes Movie.en.srt and Movie.en.2.srt, so the old file goes
+    """The job writes Movie.en.srt and Movie.2.en.srt, so the old file goes
     to .3, and a numbered target is numbered from its own base."""
     from app.core.worker import _move_aside
 
     (tmp_path / "Movie.en.srt").write_text("old")
-    (tmp_path / "Movie.en.2.srt").write_text("older")
-    targets = {str(tmp_path / n).casefold() for n in ("Movie.en.srt", "Movie.en.2.srt")}
+    (tmp_path / "Movie.2.en.srt").write_text("older")
+    targets = {str(tmp_path / n).casefold() for n in ("Movie.en.srt", "Movie.2.en.srt")}
 
     moved = _move_aside([str(tmp_path / "Movie.en.srt"),
-                         str(tmp_path / "Movie.en.2.srt")], targets)
+                         str(tmp_path / "Movie.2.en.srt")],
+                        str(tmp_path / "Movie.mkv"), targets)
 
-    assert [new.rsplit("/", 1)[1] for _old, new in moved] == ["Movie.en.3.srt",
-                                                              "Movie.en.4.srt"]
+    assert [new.rsplit("/", 1)[1] for _old, new in moved] == ["Movie.3.en.srt",
+                                                              "Movie.4.en.srt"]
 
 
 def test_a_name_holding_nothing_is_left_alone(tmp_path):
     from app.core.worker import _move_aside
 
-    assert _move_aside([str(tmp_path / "Movie.en.srt")], set()) == []
+    assert _move_aside([str(tmp_path / "Movie.en.srt")],
+                        str(tmp_path / "Movie.mkv"), set()) == []
 
 
 def test_a_failed_move_puts_back_what_it_moved(tmp_path, monkeypatch):
@@ -418,7 +433,8 @@ def test_a_failed_move_puts_back_what_it_moved(tmp_path, monkeypatch):
 
     with pytest.raises(OSError):
         worker._move_aside([str(tmp_path / "Movie.en.srt"),
-                            str(tmp_path / "Movie.fr.srt")], set())
+                            str(tmp_path / "Movie.fr.srt")],
+                           str(tmp_path / "Movie.mkv"), set())
 
     monkeypatch.setattr(worker.os, "rename", real_rename)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Movie.en.srt", "Movie.fr.srt"]
@@ -438,7 +454,7 @@ def test_the_embedded_subtitle_takes_the_name_and_the_old_file_is_kept(lib):
     renamed = lib.library / RENAMED
     assert not lib.bazarr.exists()
     assert "FROM THE RELEASE 1" in renamed.read_text()
-    moved = lib.library / "Movie.en.2.srt"
+    moved = lib.library / "Movie.2.en.srt"
     assert hashlib.sha256(moved.read_bytes()).hexdigest() == lib.bazarr_sha, (
         "the file that held the name was not kept under the next number")
 
@@ -454,14 +470,14 @@ def test_the_embedded_subtitle_takes_the_name_and_the_old_file_is_kept(lib):
     # The moved file keeps its number, but the revert changed the video's
     # path back, and that name is linked to the MP4 by now: renamed too.
     assert not moved.exists()
-    assert hashlib.sha256((lib.library / "Movie.eng.2.srt").read_bytes()).hexdigest() \
+    assert hashlib.sha256((lib.library / "Movie.2.eng.srt").read_bytes()).hexdigest() \
         == lib.bazarr_sha
 
 
 @needs_ffmpeg
 def test_the_old_file_does_not_take_a_name_the_job_writes(lib):
     """
-    The job writes two English subtitles, and Movie.en.2.srt comes first:
+    The job writes two English subtitles, and Movie.2.en.srt comes first:
     the undefined track before the English one is relabelled to English
     after the English one has taken Movie.en.srt. The old Movie.en.srt is
     moved before either is written, so it must skip .2 as well, or the job
@@ -483,14 +499,14 @@ def test_the_old_file_does_not_take_a_name_the_job_writes(lib):
     _run_one(lib)
 
     assert "FROM THE RELEASE 2" in (lib.library / RENAMED).read_text()
-    assert "FROM THE RELEASE 1" in (lib.library / "Movie.en.2.srt").read_text()
-    assert hashlib.sha256((lib.library / "Movie.en.3.srt").read_bytes()).hexdigest() \
+    assert "FROM THE RELEASE 1" in (lib.library / "Movie.2.en.srt").read_text()
+    assert hashlib.sha256((lib.library / "Movie.3.en.srt").read_bytes()).hexdigest() \
         == lib.bazarr_sha, "the file that held the name was overwritten"
 
 
 @needs_ffmpeg
 def test_a_move_that_fails_fails_the_job_and_replaces_nothing(lib, monkeypatch):
-    def refuse(paths, avoid):
+    def refuse(paths, video_path, avoid):
         raise PermissionError("read-only folder")
     monkeypatch.setattr(lib.worker, "_move_aside", refuse)
     _mode(lib, "embedded_first")
@@ -550,7 +566,7 @@ def test_a_subtitle_arriving_mid_job_stops_it_under_keep_both(lib, monkeypatch):
     assert "Movie.en.srt appeared beside it" in jobs[0][1]
     assert hashlib.sha256(lib.bazarr.read_bytes()).hexdigest() == lib.bazarr_sha
     assert jobs[1][0] == "pending", "the file was not decided again"
-    assert any(d.endswith("Movie.en.2.srt") for d in jobs[1][2]), jobs[1][2]
+    assert any(d.endswith("Movie.2.en.srt") for d in jobs[1][2]), jobs[1][2]
 
 
 @needs_ffmpeg
@@ -698,14 +714,14 @@ def test_a_job_that_does_not_succeed_leaves_none_of_its_subtitles(lib, monkeypat
         with lib.Session() as db:
             scanner.queue_single_file(db, str(lib.video))
     planned = _jobs(lib)[-1][2]
-    assert any(d.endswith("Movie.en.2.srt") for d in planned), planned
-    assert not any(d.endswith("Movie.en.4.srt") for d in planned), planned
+    assert any(d.endswith("Movie.2.en.srt") for d in planned), planned
+    assert not any(d.endswith("Movie.4.en.srt") for d in planned), planned
 
 
 @needs_ffmpeg
 def test_under_embedded_first_the_moved_file_gets_its_name_back(lib, monkeypatch):
     """The extracted subtitle took Movie.en.srt and Bazarr's moved to
-    Movie.en.2.srt; the remux then failed, so Bazarr's goes back."""
+    Movie.2.en.srt; the remux then failed, so Bazarr's goes back."""
     _two_pass(lib, subtitles=1)
     _mode(lib, "embedded_first")
     _ending(lib, monkeypatch, "the remux fails")

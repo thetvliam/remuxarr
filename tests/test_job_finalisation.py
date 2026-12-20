@@ -1112,7 +1112,7 @@ def test_a_second_extraction_does_not_clash_with_the_first(worker, Session,
 
     src = media_dir / "movie.mkv"
     src.write_bytes(b"x" * 10)
-    first, second = media_dir / "movie.und.srt", media_dir / "movie.und.2.srt"
+    first, second = media_dir / "movie.und.srt", media_dir / "movie.2.und.srt"
     first.write_text("one")
     second.write_text("two")
     before = [_v(), _track(1, "audio", "aac", "eng"), _sub(2), _sub(3)]

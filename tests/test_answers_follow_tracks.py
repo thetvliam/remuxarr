@@ -435,7 +435,7 @@ def test_an_extracted_question_goes_once_the_revert_removes_its_sidecar(revertin
     whose sidecar the revert left, because the user had changed it, still
     has a filename to correct and keeps its row.
     """
-    kept = tmp_path / "Show.und.2.srt"
+    kept = tmp_path / "Show.2.und.srt"
     kept.write_text("edited since")
     gone = str(tmp_path / "Show.und.srt")
 
