@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTheme, alpha, ALPHA, LAYER } from "../../theme";
-import { languageOf, searchLanguages, typedEntry } from "./languageKeep";
+import { keepEntry, languageOf, searchLanguages, typedEntry } from "./languageKeep";
 
 /* A search of the languages a schema entry's choices name, with the list it
  * controls: a combobox, as the ARIA pattern has it.
@@ -11,10 +12,13 @@ import { languageOf, searchLanguages, typedEntry } from "./languageKeep";
  *     search and leaves it open for the next one, `added` marks what is there
  *     already, and a code with a region (es-AR) can be typed;
  *   - given, it holds one language (LanguageSelect): closed, the box shows
- *     that language's name and code, a pick closes it, and what was typed
- *     and not picked is dropped when focus leaves, so the box never shows
- *     something other than what is set. One plain code only: neither place
- *     that uses it can take a region.
+ *     that language's name and code, and a pick closes it. Focus leaving
+ *     takes what was typed if it can mean one language only. Anything else
+ *     stays in the box with the reason, and onUnclear says so, for a button
+ *     that would act on the language set: the click that presses it is also
+ *     what takes focus from the box, so typing "fre" and pressing SET
+ *     LANGUAGE sent English while typed text was dropped here. One plain
+ *     code only: neither place that uses it can take a region.
  *
  * A code the list has no name for (fil, und) is offered as typed. That is
  * also what is left when the list could not be loaded: any three-letter code
@@ -22,13 +26,16 @@ import { languageOf, searchLanguages, typedEntry } from "./languageKeep";
 
 const LIST_WIDTH = 220;
 
+const severalMatch = (text) =>
+  `"${text}" could be more than one language: pick one from the list`;
+
 const notACode = (text, single) => (single
   ? `"${text}" is not a language code (eng, fre, jpn), and a region cannot be set here`
   : `"${text}" is not a language code (eng, fre, jpn) or one with a region or `
     + "script (es-419, pt-BR, zh-Hans)");
 
 export const LanguageSearch = ({
-  index, onPick, selected, added, inputLabel, listLabel, placeholder, onFocus,
+  index, onPick, onUnclear, selected, added, inputLabel, listLabel, placeholder, onFocus,
 }) => {
   const { palette, type, space, radius, surface } = useTheme();
   const single = selected !== undefined;
@@ -60,6 +67,17 @@ export const LanguageSearch = ({
   const optionId = (i) => `${id}-option-${i}`;
   const current = Math.min(active, options.length - 1);
 
+  // The language the text means, if it can be one only: its code or name, or
+  // the last option left. A code the list has no name for counts only as the
+  // last one: "jap" has the shape of a code, and Japanese is listed above it.
+  const text = query.trim();
+  const meant = !text ? null
+    : options.length === 1 ? options[0]
+    : options.find(o => !o.typed && (o.code === keepEntry(text, index)
+                                     || o.name.toLowerCase() === text.toLowerCase()));
+  const unclear = single && text !== "" && !meant;
+  useEffect(() => { onUnclear?.(unclear); }, [unclear, onUnclear]);
+
   useEffect(() => {
     if (!listOpen || current < 0) return;
     listRef.current?.querySelector(`[id="${optionId(current)}"]`)
@@ -88,6 +106,20 @@ export const LanguageSearch = ({
     if (single) setListOpen(false);
   };
 
+  const onLeave = () => {
+    setListOpen(false);
+    if (!single) return;
+    if (unclear) {
+      // Kept in the box, which keeps the button greyed. Dropped here, the
+      // text enabled it again between a click's press and its release, and
+      // the click went through (measured in Chromium).
+      setError(options.length ? severalMatch(text) : notACode(text, single));
+      return;
+    }
+    if (meant) onPick(meant.code);
+    reset();
+  };
+
   const onKey = (e) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -101,14 +133,14 @@ export const LanguageSearch = ({
       e.preventDefault();
       if (single && !listOpen) setListOpen(true);
       else if (options[current]) pick(options[current]);
-      else if (query.trim()) setError(notACode(query.trim(), single));
+      else if (text) setError(notACode(text, single));
     } else if (e.key === "Escape") {
       if (listOpen) setListOpen(false);
       if (single || !listOpen) reset();
     }
   };
 
-  const showing = single && !listOpen && selected ? selected : null;
+  const showing = single && !listOpen && selected && !unclear ? selected : null;
   const codeShown = showing !== null && nameOf(showing) !== showing;
 
   return (
@@ -128,7 +160,7 @@ export const LanguageSearch = ({
     onFocus={() => { setListOpen(true); onFocus?.(); }}
     // A click in a box that already has focus, closed by a pick or Escape.
     onMouseDown={() => setListOpen(true)}
-    onBlur={() => { setListOpen(false); if (single) reset(); }}
+    onBlur={onLeave}
     onKeyDown={onKey}
     style={{
       width: "100%",
@@ -197,7 +229,10 @@ export const LanguageSearch = ({
         // closed the list.
         onMouseDown={e => {
           e.preventDefault();
-          pick(option);
+          // At once, so that the blur below finds the search empty: it took
+          // the text still there over the option clicked ("nd" is North
+          // Ndebele's code, with South Ndebele clicked).
+          flushSync(() => pick(option));
           // Done with, where one is picked: leaving focus in it would keep a
           // phone's keyboard up. A keep list may be getting more.
           if (single) inputRef.current?.blur();
@@ -235,7 +270,12 @@ export const LanguageSearch = ({
     )}
     </div>
     {error && (
-      <div role="alert" style={{ marginTop: space.xxs, color: palette.red, fontSize: type.size.sm }}>
+      <div
+      role="alert"
+      // It quotes what was typed, and on the Review page has 160px: a long
+      // word ran out of it and under the button beside it.
+      style={{ marginTop: space.xxs, color: palette.red, fontSize: type.size.sm, overflowWrap: "anywhere" }}
+      >
       {error}
       </div>
     )}

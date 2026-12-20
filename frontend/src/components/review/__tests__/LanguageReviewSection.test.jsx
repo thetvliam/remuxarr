@@ -936,7 +936,8 @@ describe("the language to set", () => {
   /* Picked from a list (LanguageSelect, whose own tests cover the picking).
    * It was a text box, checked for the shape of a code because a 400 from
    * the endpoint surfaces here only as "Failed to set subtitle language on
-   * 1 file". These pin that what is picked is what is sent. */
+   * 1 file". These pin that what is picked, or typed so that it can mean one
+   * language only, is what is sent. */
 
   it("starts on English, which a tick is enough to send", async () => {
     setup();
@@ -961,7 +962,7 @@ describe("the language to set", () => {
     await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "wel" }));
   });
 
-  it("sends nothing for a language typed and not picked", async () => {
+  it("sends the language typed and not picked", async () => {
     /* The button names no language, so what goes out has to be what the box
      * shows once focus has left it. */
     setup();
@@ -971,8 +972,32 @@ describe("the language to set", () => {
     await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), "wel");
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(bodyOf("/apply").target_language).toBe("eng"));
-    expect(screen.getByRole("combobox", { name: "Set subtitle language to" })).toHaveValue("English");
+    await waitFor(() => expect(bodyOf("/apply").target_language).toBe("wel"));
+    expect(screen.getByRole("combobox", { name: "Set subtitle language to" })).toHaveValue("Welsh");
+  });
+
+  it("sends nothing while the text names no one language", async () => {
+    /* Pressing the button is what takes focus from the box, so the box can
+     * have nothing to set only once the press has begun. */
+    setup();
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("checkbox"))[1]);
+    const box = screen.getByRole("combobox", { name: "Set subtitle language to" });
+    const button = screen.getByRole("button", { name: /SET LANGUAGE/ });
+
+    await user.type(box, "ndebele");
+    await user.click(button);
+
+    expect(button).toBeDisabled();
+    expect(box).toHaveValue("ndebele");
+    expect(calls.some(c => c.url.includes("/apply"))).toBe(false);
+
+    // Escape gives the language back, and the button with it.
+    await user.click(box);
+    await user.keyboard("{Escape}");
+    await user.click(button);
+
+    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "eng" }));
   });
 });
 

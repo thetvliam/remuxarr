@@ -5,8 +5,8 @@
  *
  * The search's own list, keyboard and messages are pinned in
  * LanguageKeepInput.test.jsx, where it adds to a list. These pin what
- * holding one language changes: what the closed box shows, that nothing but
- * a pick changes it, and that a region is refused. The choices are the
+ * holding one language changes: what the closed box shows, what text typed
+ * and not picked does, and that a region is refused. The choices are the
  * backend's own (fixtures/languageChoices.json), without the regions, as
  * langcodes.language_choices() gives them.
  *
@@ -25,8 +25,8 @@
  *   • a pick not passed on                     → takes the language typed
  *   • a region offered, or the keep lists'
  *     message given for one                    → refuses a region
- *   • what was typed kept when focus leaves    → drops what was typed
- *   • the same on Escape                       → drops what was typed on Escape
+ *   • what was typed kept when focus leaves    → retired: see the end
+ *   • what was typed kept on Escape            → drops what was typed on Escape
  *   • the list not brought into view           → brings the whole list
  *   • the name not selected after a pick       → starts a new search
  *   • the language set not listed first        → lists the language set first
@@ -53,6 +53,32 @@
  * way, and nothing pinned the others. The list coming into view is pinned as
  * a call here; that it is needed was seen in Chromium, where the Review
  * page's list opened below the window's edge.
+ *
+ * Then what was typed being taken when focus leaves, if it can mean one
+ * language only, and kept with the reason if not. It used to be dropped, and
+ * the click on SET LANGUAGE that took the focus then sent English. Verified
+ * by mutation, 15 applied, 15 killed. Baseline: every settings and review
+ * test and App.test.jsx with the new code, the two that pinned the dropping
+ * brought to the new state. Three were caught there already (*); the last was
+ * thought of after these tests and has no baseline run. R and K as above:
+ *
+ *   • clear text not taken (*)                 → takes the language typed, R
+ *   • the last option left not taken           → takes swah, takes fil
+ *   • a name not matched                       → takes norwegian
+ *   • "jap" taken as a code                    → keeps jap
+ *   • unclear text dropped, its message left
+ *     out, or the language set shown over it   → keeps ..., until Escape
+ *   • several languages called not a code      → keeps ndebele, keeps jap
+ *   • the text taken over an option clicked    → gives way to the option
+ *   • the button never told it is clear (*)    → R
+ *   • the box or the section not passing it
+ *     on, or the button ignoring it            → R
+ *   • a keep list taking text as well (*)      → K
+ *   • a long word not breaking in the message  → keeps ..., until Escape
+ *
+ * Thirteen of the earlier mutants, in code this touched, were run again and
+ * killed. That the click went through while the text was dropped on leaving,
+ * with the button greyed until then, was seen in Chromium by mouse.
  */
 import { useState } from "react";
 
@@ -213,18 +239,74 @@ describe("picking", () => {
   });
 });
 
-describe("nothing but a pick changes it", () => {
-  it("drops what was typed when focus leaves", async () => {
+describe("typed and not picked", () => {
+  it("takes the language typed when focus leaves", async () => {
     const { onChange, user } = setup("eng");
 
     await user.type(box(), "fre");
     await user.tab();
 
-    expect(box()).toHaveValue("English");
-    expect(onChange).not.toHaveBeenCalled();
-    // Dropped, not only hidden: the next search starts empty.
+    expect(box()).toHaveValue("French");
+    expect(onChange.mock.calls).toEqual([["fre"]]);
+    // Taken, not only shown: the next search starts empty.
     await user.click(box());
     expect(box()).toHaveValue("");
+  });
+
+  it.each([
+    // [typed, the code taken, what the box shows]
+    ["FRA", "fre", "French"],            // any spelling of a code
+    ["norwegian", "nor", "Norwegian"],   // a name in full, with two longer ones listed
+    ["swah", "swa", "Swahili"],          // the only language left
+    ["fil", "fil", "fil"],               // a code with no name, and nothing else listed
+  ])("takes %s, which can mean one language only", async (typed, code, shown) => {
+    const { onChange, user } = setup("eng");
+
+    await user.type(box(), typed);
+    await user.tab();
+
+    expect(onChange.mock.calls).toEqual([[code]]);
+    expect(box()).toHaveValue(shown);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["ndebele", '"ndebele" could be more than one language: pick one from the list'],
+    // The shape of a code, with Japanese listed above it.
+    ["jap", '"jap" could be more than one language: pick one from the list'],
+    ["klingon", '"klingon" is not a language code (eng, fre, jpn), and a region cannot be set here'],
+    ["es-419", '"es-419" is not a language code (eng, fre, jpn), and a region cannot be set here'],
+  ])("keeps %s in the box and says why, until Escape", async (typed, why) => {
+    const { onChange, user } = setup("eng");
+
+    await user.type(box(), typed);
+    await user.tab();
+
+    expect(box()).toHaveValue(typed);
+    expect(screen.getByRole("alert")).toHaveTextContent(why);
+    // It quotes the text, so a long word has to break (measured in Chromium).
+    expect(screen.getByRole("alert")).toHaveStyle({ overflowWrap: "anywhere" });
+
+    await user.click(box());
+    await user.keyboard("{Escape}");
+
+    expect(box()).toHaveValue("English");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each(["nd", "ndebele"])("gives way to the option clicked: %s", async (typed) => {
+    /* The click takes focus from the box as well. "nd" is North Ndebele's
+     * code, and was taken over the South Ndebele clicked; "ndebele" left its
+     * message under the language picked. */
+    const { onChange, user } = setup("eng");
+    await user.type(box(), typed);
+
+    await user.click(within(screen.getByRole("listbox")).getByText("South Ndebele"));
+
+    expect(onChange.mock.calls).toEqual([["nbl"]]);
+    expect(box()).toHaveValue("South Ndebele");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("drops what was typed on Escape", async () => {

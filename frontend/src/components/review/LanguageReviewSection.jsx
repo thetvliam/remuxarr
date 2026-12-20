@@ -50,6 +50,8 @@ export const LanguageReviewSection = ({
     const [language,        setLanguage]        = useState("");
     const [selected,        setSelected]        = useState(new Set());
     const [targetLang,      setTargetLang]      = useState("eng");
+    // The box holds text that names no one language: nothing to set yet.
+    const [langUnclear,     setLangUnclear]     = useState(false);
     const [refreshKey,      setRefreshKey]      = useState(0);
     const [busy,            setBusy]            = useState(false);
 
@@ -566,6 +568,7 @@ export const LanguageReviewSection = ({
                 label={`Set ${trackNoun} to`}
                 value={targetLang}
                 onChange={setTargetLang}
+                onUnclear={setLangUnclear}
                 choices={languageChoices}
                 width={160}
                 />
@@ -581,7 +584,7 @@ export const LanguageReviewSection = ({
                 color={palette.green}
                 bg={alpha(palette.green, ALPHA.low)}
                 onClick={applyLanguage}
-                disabled={busy || listedIds.length === 0 }
+                disabled={busy || listedIds.length === 0 || langUnclear}
                 />
                 {/* Was IGNORE, which reads as "dismiss" or "not now". It is
                   * neither. It asserts the existing tag is right, deletes
