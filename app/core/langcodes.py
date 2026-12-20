@@ -30,6 +30,8 @@ from_arr_language() reads the language objects Sonarr and Radarr send, such
 as a series' or movie's original language, which carry an English name and
 an id rather than a code.
 
+language_choices() is what picking one language offers: Primary Language, and
+the language boxes on the Review page (LanguageSelect.jsx).
 keep_list_choices() is what the Settings page's language picker for Keep
 Audio and Subtitle Languages offers (LanguageKeepInput.jsx): an English
 name for each of the 184 languages, a dozen it shows before anything is
@@ -342,16 +344,15 @@ COMMON_REGIONS = (
 _TO_TERMINOLOGIC = {b: t for t, b in TERMINOLOGIC.items()}
 
 
-def keep_list_choices() -> dict:
+def language_choices() -> dict:
     """
-    The language choices the two keep lists' schema entries carry.
+    The languages to pick one from: Primary Language's schema entry, and the
+    Review page's language boxes.
 
     Each language has its saved code, its name, and the other spellings a
     search should find it by: the two-letter code (BCP 47's, so nb for
     Norwegian Bokmal, not the "no" .srt names use) and, for the twenty
-    that have one, the terminologic code. Each region names the language
-    it narrows by that language's saved code, so the two can be shown
-    together.
+    that have one, the terminologic code.
     """
     return {
         "languages": [
@@ -361,6 +362,17 @@ def keep_list_choices() -> dict:
             for code, name in LANGUAGE_NAMES.items()
         ],
         "common_languages": list(COMMON_LANGUAGES),
+    }
+
+
+def keep_list_choices() -> dict:
+    """
+    The choices the two keep lists' schema entries carry: language_choices(),
+    and the regions offered under a language. Each region names the language
+    it narrows by that language's saved code, so the two can be shown
+    together.
+    """
+    return language_choices() | {
         "regions": [
             {"code": code, "language": canonical(code.split("-")[0]),
              "label": label}

@@ -215,6 +215,26 @@ export const ReviewPage = ({ api, onRefresh, toast, invalidateHistory,
                              reviewRefreshKey = 0, onReviewResolved }) => {
     const { palette, type, space, radius } = useTheme();
 
+    /* The languages both lists' boxes offer, loaded once for the two. Without
+     * them, a three-letter code can still be typed there (LanguageSearch), so
+     * a failure is logged and not shown. */
+    const [languageChoices, setLanguageChoices] = useState(null);
+    useEffect(() => {
+        let gone = false;
+        (async () => {
+            try {
+                const r = await fetch(`${api}/api/settings/languages`);
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const choices = await r.json();
+                if (!Array.isArray(choices?.languages)) throw new Error("not a list of languages");
+                if (!gone) setLanguageChoices(choices);
+            } catch (err) {
+                console.error("Failed to load the language list", err);
+            }
+        })();
+        return () => { gone = true; };
+    }, [api]);
+
     const [groups, setGroups] = useState([]);
     const [totalGroups, setTotalGroups] = useState(0);
     const [totalFiles, setTotalFiles] = useState(0);
@@ -624,9 +644,11 @@ export const ReviewPage = ({ api, onRefresh, toast, invalidateHistory,
         )}
 
         <AudioLanguageReviewSection api={api} onRefresh={onRefresh}
-        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast} />
+        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast}
+        languageChoices={languageChoices} />
         <SubtitleLanguageReviewSection api={api} onRefresh={onRefresh}
-        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast} />
+        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast}
+        languageChoices={languageChoices} />
         {/* Last, and hidden when empty. It is a record of past decisions
           * rather than work waiting, so it must not push the two language
           * lists down the page on the libraries that have none. */}

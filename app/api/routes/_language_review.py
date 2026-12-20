@@ -508,12 +508,14 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
         lang = body.target_language.strip().lower()
         if not lang:
             raise HTTPException(400, "target_language cannot be empty")
-        # The field behind this is a free-text box with placeholder "eng" and
-        # no pattern, so whatever was typed went straight through: persisted
-        # as the override, interpolated into the extracted subtitle's
-        # filename, and handed to FFmpeg as -metadata:s:a:N language=... .
-        # That filename is what Plex reads, so "english" quietly mislabels
-        # the track it was meant to fix.
+        # The page now picks this from a list (LanguageSelect.jsx), but the
+        # box behind it used to be free text, and whatever was typed went
+        # straight through: persisted as the override, interpolated into the
+        # extracted subtitle's filename, and handed to FFmpeg as
+        # -metadata:s:a:N language=... . That filename is what Plex reads, so
+        # "english" quietly mislabels the track it was meant to fix. Checked
+        # here still, as a code can be typed there and a script can send
+        # anything.
         #
         # A shape check rather than a whitelist: a code the tables in
         # langcodes do not know is still a code someone may mean. Two or

@@ -1,5 +1,6 @@
 /* Keep Audio and Subtitle Languages as their language picker reads them
- * (LanguageKeepInput.jsx).
+ * (LanguageKeepInput.jsx), and the search it shares with the boxes that hold
+ * one language (LanguageSearch.jsx), whose choices carry no regions.
  *
  * Everything here works on the list of codes the setting saves and the
  * choices its schema entry carries (langcodes.keep_list_choices: every

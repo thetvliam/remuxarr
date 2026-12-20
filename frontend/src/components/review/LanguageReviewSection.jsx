@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { Btn } from "../atoms/Btn";
 import { EmptyState } from "../atoms/EmptyState";
+import { LanguageSelect } from "../settings/LanguageSelect";
 import { usePaginatedFetch } from "../../hooks/usePaginatedFetch";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -31,6 +32,7 @@ export const LanguageReviewSection = ({
     invalidateHistory,
     reviewRefreshKey = 0,
     toast,
+    languageChoices = null,   // for the language box; null until they load
     // ── per-flavour configuration ──────────────────────────────────────────
     endpoint,     // "/api/audio-language-review/" — also the base for the
     // apply and ignore actions
@@ -131,21 +133,6 @@ export const LanguageReviewSection = ({
      * No need to ask which filters are active. total_unfiltered is the same
      * query with the filters taken off, so it can only exceed `total` when
      * one of them is doing something. */
-    /* The same shape the endpoint enforces, checked here so the feedback is
-     * specific instead of a 400 arriving as "Failed to set subtitle language
-     * on 1 file", which says nothing about why.
-     *
-     * Deliberately duplicated rather than derived: there is no shared
-     * vocabulary between the Python and the JS, and a check that only exists
-     * on the client is not a check at all. The endpoint is authoritative — if
-     * the rule there changes, this has to change with it. Both spell out two
-     * or three ASCII letters, which covers every ISO 639-1 and 639-2 code
-     * while excluding what has no business in a filename. */
-    const trimmedLang = targetLang.trim().toLowerCase();
-    const langValid   = /^[a-z]{2,3}$/.test(trimmedLang);
-    // Empty is the starting state, not a mistake worth scolding.
-    const langWrong   = trimmedLang.length > 0 && !langValid;
-
     const badgeLabel = total < flaggedTotal ? `${total} of ${flaggedTotal}` : `${total}`;
 
     const [facets, setFacets] = useState([]);
@@ -283,8 +270,7 @@ export const LanguageReviewSection = ({
 
         const applyLanguage = async () => {
             if (listedIds.length === 0) return;
-            const lang = targetLang.trim().toLowerCase();
-            if (!lang) return;
+            const lang = targetLang;
             setBusy(true);
             try {
                 // Both branches matter. Without them a 500, a 422 or a dropped
@@ -573,29 +559,16 @@ export const LanguageReviewSection = ({
                     </option>
                 ))}
                 </select>
-                <input
+                {/* Narrow enough that on a phone it and SET LANGUAGE share a
+                  * row where the theme's type allows it (Midnight and Dawn, at
+                  * 390px). */}
+                <LanguageSelect
+                label={`Set ${trackNoun} to`}
                 value={targetLang}
-                onChange={e => setTargetLang(e.target.value)}
-                placeholder="eng"
-                title="ISO 639-2/B language code to apply to selected files"
-                style={{
-                    width: 70,
-                    padding: `${space.xs}px ${space.sm}px`,
-                    background: palette.bg,
-                    border: `1px solid ${palette.border}`,
-                    borderRadius: radius.sm,
-                    color: palette.text,
-                    fontFamily: type.family,
-                    fontSize: type.size.md,
-                    textTransform: "lowercase",
-                }}
-                aria-invalid={langWrong}
+                onChange={setTargetLang}
+                choices={languageChoices}
+                width={160}
                 />
-                {langWrong && (
-                    <span style={{ color: palette.red, fontSize: type.size.xs }}>
-                    Use a 2- or 3-letter language code
-                    </span>
-                )}
                 {/* The counts name their units. The two buttons deliberately
                   * count different things — see selectedFileIds above, and the
                   * bug it records: IGNORE (3) followed by "Ignoring 1 file".
@@ -608,7 +581,7 @@ export const LanguageReviewSection = ({
                 color={palette.green}
                 bg={alpha(palette.green, ALPHA.low)}
                 onClick={applyLanguage}
-                disabled={busy || listedIds.length === 0 || !langValid}
+                disabled={busy || listedIds.length === 0 }
                 />
                 {/* Was IGNORE, which reads as "dismiss" or "not now". It is
                   * neither. It asserts the existing tag is right, deletes

@@ -56,6 +56,14 @@
  * rules jsdom cannot lay out; each was measured in Chrome (see layout).
  * The stacking rule, LAYER.popover, has no test here: measured in Chrome,
  * the desktop save bar covered the open panel without it, in two themes.
+ *
+ * The search became LanguageSearch.jsx, shared with LanguageSelect. The nine
+ * mutants above that are in it, or in what it is given, were aimed at the
+ * new place and run again with a tenth, the languages already there not
+ * marked: 10 applied, 10 killed, each by the test named for it (the tenth by
+ * "lists the common languages"). Two more tests came then, recorded in
+ * LanguageSelect.test.jsx: staying open after a pick, and keeping what was
+ * typed.
  */
 import { useState } from "react";
 
@@ -340,6 +348,30 @@ describe("the search", () => {
 
     expect(box()).toHaveFocus();
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("stays open and empty after a pick, for the next one", async () => {
+    /* A box that holds one language closes instead (LanguageSelect). */
+    const { onChange, user } = setup([]);
+
+    await user.type(box(), "fre{Enter}");
+
+    expect(box()).toHaveValue("");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await user.keyboard("ger{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith(["fre", "ger"]);
+  });
+
+  it("keeps what was typed when focus leaves it", async () => {
+    /* Nothing is set by it, and it is still on show. A box that holds one
+     * language drops it, as it goes back to showing that language. */
+    const { onChange, user } = setup([]);
+
+    await user.type(box(), "fre");
+    await user.tab();
+
+    expect(box()).toHaveValue("fre");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("closes the list when focus leaves it", async () => {
