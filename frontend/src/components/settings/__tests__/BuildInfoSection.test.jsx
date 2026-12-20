@@ -88,8 +88,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   delete navigator.clipboard;
   delete document.execCommand;
-  // Not clear(): the theme's own entry has to stay. ThemeProvider writing it
-  // afresh makes jsdom arm a timer, which "arms no timer" below would count.
+  // Only the key a test here sets.
   localStorage.removeItem("remuxarr.settingsCategory");
 });
 
@@ -224,11 +223,18 @@ describe("BuildInfoSection", () => {
      * false is a no-op React bails out of — but leaves a timer running for
      * the life of the section. Fake timers are installed before render here,
      * unlike the tests below, so the mount pass is inside the window they
-     * can see. */
+     * can see.
+     *
+     * Without ThemeProvider, which every other test here renders: it saves
+     * the theme to localStorage as it mounts, and jsdom arms a timer for the
+     * storage event whenever a save changes the stored value. Rendered with
+     * it, this test counted that timer, and passed only after an earlier test
+     * had saved the theme. The section reads the default theme from the
+     * context instead. */
     vi.useFakeTimers();
     try {
       navigator.clipboard = { writeText: vi.fn(() => Promise.resolve()) };
-      renderSection();
+      render(<BuildInfoSection api="" />);
       await act(async () => {});   // flush the health fetch, a microtask
 
       expect(screen.getByRole("button", { name: /copy/i })).toBeTruthy();
