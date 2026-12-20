@@ -273,7 +273,7 @@ def test_every_flagged_track_gets_its_own_row():
         {"stream_index": 2, "language": "und",
          "extracted_path": "/m/Show.und.forced.srt"},
         {"stream_index": 3, "language": "und",
-         "extracted_path": "/m/Show.und.dub.srt"},
+         "extracted_path": "/m/Show.dubtitle.und.srt"},
         {"stream_index": 4, "language": "und",
          "extracted_path": "/m/Show.und.sdh.srt"},
     ])
@@ -282,7 +282,7 @@ def test_every_flagged_track_gets_its_own_row():
         SubtitleLanguageFlag.stream_index).all()
     assert [f.stream_index for f in flags] == [2, 3, 4]
     assert [f.extracted_path for f in flags] == [
-        "/m/Show.und.forced.srt", "/m/Show.und.dub.srt", "/m/Show.und.sdh.srt"]
+        "/m/Show.und.forced.srt", "/m/Show.dubtitle.und.srt", "/m/Show.und.sdh.srt"]
 
 
 def test_rows_are_matched_by_track_not_replaced_wholesale():
@@ -298,7 +298,7 @@ def test_rows_are_matched_by_track_not_replaced_wholesale():
         {"stream_index": 2, "language": "und",
          "extracted_path": "/m/Show.und.forced.srt"},
         {"stream_index": 3, "language": "und",
-         "extracted_path": "/m/Show.und.dub.srt"},
+         "extracted_path": "/m/Show.dubtitle.und.srt"},
     ])
     first_ids = {f.stream_index: f.id
                  for f in db.query(SubtitleLanguageFlag).all()}
@@ -311,7 +311,7 @@ def test_rows_are_matched_by_track_not_replaced_wholesale():
     flags = {f.stream_index: f for f in db.query(SubtitleLanguageFlag).all()}
     assert {si: f.id for si, f in flags.items()} == first_ids
     assert flags[2].extracted_path == "/m/Show.und.forced.srt"
-    assert flags[3].extracted_path == "/m/Show.und.dub.srt"
+    assert flags[3].extracted_path == "/m/Show.dubtitle.und.srt"
 
 
 def test_a_track_that_is_no_longer_flagged_loses_its_row():

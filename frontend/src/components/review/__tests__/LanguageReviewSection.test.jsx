@@ -91,7 +91,7 @@ const ITEMS = [
     extracted_path: "/m/Show.und.forced.srt" },
 { id: 12, file_id: 7, filename: "Show.mkv", path: "/m/Show.mkv",
   stream_index: 3, detected_language: "und",
-  extracted_path: "/m/Show.und.dub.srt" },
+  extracted_path: "/m/Show.dubtitle.und.srt" },
 { id: 13, file_id: 7, filename: "Show.mkv", path: "/m/Show.mkv",
   stream_index: 4, detected_language: "und",
   extracted_path: "/m/Show.und.sdh.srt" },
@@ -230,7 +230,7 @@ describe("per-track rows", () => {
     // The sidecar name is what distinguishes them — a stream index does
     // not tell anyone which one is the forced subtitle.
     expect(await screen.findByText("Show.und.forced.srt")).toBeTruthy();
-    expect(screen.getByText("Show.und.dub.srt")).toBeTruthy();
+    expect(screen.getByText("Show.dubtitle.und.srt")).toBeTruthy();
     expect(screen.getByText("Show.und.sdh.srt")).toBeTruthy();
   });
 

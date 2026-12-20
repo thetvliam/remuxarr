@@ -63,3 +63,4 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Changed
 
 - When a subtitle file's name is already taken, the number that tells the two apart now goes before the language: `Movie.2.en.srt`, where it was `Movie.en.2.srt`. Sonarr and Radarr often read no language in the old form, and then left it out when you used their Rename Files. Files already named the old way keep their names.
+- A subtitle extracted from a dubtitle track is now named `Movie.dubtitle.en.srt`, where it was `Movie.en.dub.srt`. Sonarr and Radarr read no language in the old name. Files already named that way keep it.

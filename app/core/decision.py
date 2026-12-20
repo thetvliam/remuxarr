@@ -2332,7 +2332,7 @@ def _build_srt_path(
         Over Your Dead Body (2026).en.srt
         Over Your Dead Body (2026).en.forced.srt
         Over Your Dead Body (2026).en.sdh.srt
-        Over Your Dead Body (2026).en.dub.srt
+        Over Your Dead Body (2026).dubtitle.en.srt
 
     The language is named by its 2-letter ISO 639-1 code where it has one
     ("eng" → "en", langcodes.two_letter), and by its 3-letter code where it
@@ -2341,7 +2341,7 @@ def _build_srt_path(
     language_ietf, the track's own BCP 47 language, says so: see
     langcodes.srt_name_code.
 
-    SDH and Dubtitle tracks each get a distinct suffix so a file with all
+    SDH and Dubtitle tracks each get a word of their own so a file with all
     three subtitle types produces three separate, clearly-named SRT files
     rather than falling back to numeric disambiguation.
 
@@ -2352,17 +2352,27 @@ def _build_srt_path(
     goes before the language: see sidecar_names.numbered_form.
     """
     p = Path(media_path)
-    parts = [p.stem, srt_name_code(language, language_ietf, p.stem)]
+    parts = [p.stem]
+    # Only said when the track isn't already distinguished by .forced or
+    # .sdh.  Forced and SDH tracks serve a specific purpose that's more
+    # important than the dub/sub distinction; combining the two adds noise
+    # without benefit.
+    #
+    # Before the language and in full, where it was Movie.en.dub.srt: of the
+    # words after the code Sonarr and Radarr know only a few flags, forced and
+    # sdh among them. They took "dub" for a three-letter code no language has,
+    # so the subtitle had none, whatever the video was called. In front, "dub"
+    # would still be read as a second code and left out of the name by their
+    # Rename Files; a longer word is a title, which they keep
+    # (LanguageParser.cs at Sonarr bc54afb, and its tests' mytitle.en.ass).
+    # Plex shows the language (the user's server, 2026-12).
+    if is_dub and not is_forced and not is_sdh:
+        parts.append("dubtitle")
+    parts.append(srt_name_code(language, language_ietf, p.stem))
     if is_forced:
         parts.append("forced")
     if is_sdh:
         parts.append("sdh")
-    # Only add .dub when the track isn't already distinguished by .forced
-    # or .sdh.  Forced and SDH tracks serve a specific purpose that's more
-    # important than the dub/sub distinction; combining e.g. "forced.dub"
-    # adds noise without benefit.
-    if is_dub and not is_forced and not is_sdh:
-        parts.append("dub")
     plain = str(p.parent / (".".join(parts) + ".srt"))
 
     # Compared without case: on a share that ignores it, Movie.EN.srt is the
