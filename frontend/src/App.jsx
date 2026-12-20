@@ -279,12 +279,14 @@ export default function App() {
             {/* Top strip — active worker. Items held for their hard links
               do not count as a next one: the worker passes them over, and
               the strip would say it was picking one up for as long as
-              they wait. */}
+              they wait. Nor do files waiting on the Review page, which the
+              worker never takes. */}
             {activeJobs.length === 0 ? (
               <ActivePanel
               job={null}
               isMobile={isMobile}
-              transitioning={!workerPaused && pendingQueue.some(i => !i.held_for_links)}
+              transitioning={!workerPaused
+                && pendingQueue.some(i => i.status === "pending" && !i.held_for_links)}
               />
             ) : (
               activeJobs.map(job => <ActivePanel key={job.id} job={job} isMobile={isMobile} onAbort={abortJob} />)
@@ -461,6 +463,10 @@ export default function App() {
                    refuses that with a 409. */
                 onAskAgain={modal.file?.ask_again_changes && modal.status !== "processing"
                   ? () => askAgainItem(modal) : null}
+                /* A file in review is answered on the Review page; the Queue
+                   lists it, and this is the way there from its row. */
+                onOpenReview={modal.status === "manual_review"
+                  ? () => { setModal(null); requestPage("review"); } : null}
                   />
             )}
             <ReleaseNotesModal api={api} />

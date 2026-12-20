@@ -536,3 +536,57 @@ describe("App — the active strip and held jobs", () => {
     expect(screen.getByText(/PICKING UP NEXT ITEM/)).toBeTruthy();
   });
 });
+
+/* A file waiting for an answer on the Review page is listed in the Queue. The
+ * worker never takes one, so the strip does not say it is picking one up, and
+ * the details window opened from its row leads to the Review page. Mutants
+ * recorded in QueuePanel.test.jsx with the rest of that change's. */
+describe("App — files waiting on the Review page", () => {
+  const ROW = {
+    id: 7, status: "manual_review", reason: "image subtitles", planned_actions: [],
+    held_for_links: false,
+    file: { id: 7, filename: "ep7.mkv", path: "/tv/ep7.mkv", ask_again_changes: false },
+  };
+  const serve = (items) => vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const u = String(url);
+    const body = u.endsWith("/api/queue/") ? structuredClone(items)
+      : u.endsWith("/api/queue/7") ? structuredClone(items.find(i => i.id === 7))
+      : emptyAnswer(u);
+    return { ok: true, status: 200, json: async () => body };
+  }));
+
+  beforeEach(() => window.history.replaceState(null, "", "/"));
+  afterEach(() => { window.location.hash = ""; });
+
+  it("leaves the active strip idle when only they are waiting", async () => {
+    serve([ROW, { ...ROW, id: 8, file: { ...ROW.file, id: 8, filename: "ep8.mkv" } }]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("ep7.mkv");
+
+    expect(screen.getByText(/WORKER IDLE/)).toBeTruthy();
+    expect(screen.queryByText(/PICKING UP NEXT ITEM/)).toBeNull();
+  });
+
+  it("opens the Review page from the details window, and closes the window", async () => {
+    serve([ROW]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTitle("Show details"));
+    await screen.findByRole("dialog");
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "OPEN REVIEW" }));
+
+    await waitFor(() => expect(window.location.hash).toBe("#review"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers no OPEN REVIEW for a job that is not in review", async () => {
+    serve([{ ...ROW, status: "pending" }]);
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTitle("Show details"));
+    await screen.findByRole("dialog");
+    await act(async () => {});
+
+    expect(screen.queryByRole("button", { name: "OPEN REVIEW" })).toBeNull();
+  });
+});

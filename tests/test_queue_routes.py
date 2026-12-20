@@ -97,6 +97,20 @@ killed, run against the full suite, each surviving it first:
 
 Cancelling the jobs before resetting their files was already killed by
 the sentinel tests, here and in test_queue_lifecycle.
+
+The queue list takes the files waiting in review too, between what runs next
+and the held files. Before that, one test reached list_queue at all
+(test_the_queue_lists_held_jobs_last, in test_hard_linked_files). Verified by
+mutation, 4 applied, 4 killed, each surviving that file and this one first:
+
+  • manual_review left out of the list    → both queue-list tests
+  • cancelled let into it                  → ..._every_waiting_item_and_
+                                             nothing_finished
+  • reviews not sorted apart, by priority  → ..._reviews_after_what_runs_
+    with the jobs that run next              next_and_before_held_files
+  • reviews sorted after the held files    → the same
+
+The frontend's side of that change is recorded in QueuePanel.test.jsx.
 """
 import json
 
@@ -666,6 +680,51 @@ def test_one_bad_file_does_not_abandon_the_rest_of_the_batch(db, retry):
     assert result["retried"] == 2
     assert len(result["errors"]) == 1
     assert result["errors"][0]["path"] == "/media/f2.mkv"
+
+
+# ── The queue list ───────────────────────────────────────────────────────────
+
+def test_the_queue_lists_every_waiting_item_and_nothing_finished(db):
+    """
+    What waits for the worker, what it is running, and what waits for a
+    person on the Review page. A finished item is History's, and a cancelled
+    one is how Skip, Clear Queue and Abort leave a job: none is waiting.
+    """
+    from app.api.routes.queue import list_queue
+
+    statuses = ("pending", "processing", "manual_review",
+                "success", "failed", "skipped", "cancelled", "dry_run")
+    for n, status in enumerate(statuses, start=1):
+        _file(db, file_id=n)
+        _item(db, item_id=n, file_id=n, status=status)
+
+    listed = sorted(i["status"] for i in list_queue(db=db))
+
+    assert listed == ["manual_review", "pending", "processing"]
+
+
+def test_the_queue_lists_reviews_after_what_runs_next_and_before_held_files(db):
+    """
+    Whatever their priority. Neither a review nor a held file is what runs
+    next, and a review waits on whoever is looking at the screen, where a
+    held file waits on a download. The priorities here would interleave all
+    three if the list went by priority alone.
+    """
+    from app.api.routes.queue import list_queue
+
+    rows = (("held",      "pending",       0, True),
+            ("review A",  "manual_review", 1, False),
+            ("next A",    "pending",       2, False),
+            ("review B",  "manual_review", 3, False),
+            ("next B",    "pending",       4, False))
+    for n, (name, status, priority, held) in enumerate(rows, start=1):
+        _file(db, file_id=n)
+        _item(db, item_id=n, file_id=n, status=status, priority=priority,
+              held_for_links=held, reason=name)
+
+    listed = [i["reason"] for i in list_queue(db=db)]
+
+    assert listed == ["next A", "next B", "review A", "review B", "held"]
 
 
 # ── _serialize ───────────────────────────────────────────────────────────────

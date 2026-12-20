@@ -7,7 +7,7 @@ from app.core.timeutil import utcnow
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
@@ -298,13 +298,25 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
 @router.get("/")
 def list_queue(db: Session = Depends(get_db)):
     """
-    All pending + processing items (the queue panel). Those held for their
-    hard links come last, as they are not what runs next.
+    Everything waiting (the queue panel): what runs next, then the files
+    waiting for a person on the Review page, then those held for their hard
+    links. The last two are not what runs next. A review comes before a held
+    file because it waits on whoever is looking at the screen, where a held
+    file waits on a download.
+
+    Language Review questions are not here: they hold nothing back, as the
+    file goes through its job whether or not they are answered
+    (AudioLanguageFlag's docstring).
     """
+    waits_for = case(
+        (QueueItem.status == "manual_review", 1),
+        (QueueItem.held_for_links.is_(True), 2),
+        else_=0,
+    )
     items = (
         db.query(QueueItem)
-        .filter(QueueItem.status.in_(["pending", "processing"]))
-        .order_by(QueueItem.held_for_links.is_(True),
+        .filter(QueueItem.status.in_(["pending", "processing", "manual_review"]))
+        .order_by(waits_for,
                   QueueItem.priority.asc(), QueueItem.created_at.asc())
         .all()
     )

@@ -504,6 +504,8 @@ export function useAppData() {
       const wsConnected = useWebSocket(wsUrl, onWsMsg, fetchAll);
       const { isMobile, isCompact } = useBreakpoint();
 
+      // Everything waiting: pending, held and in review. The name predates
+      // the review rows; a pending one is status "pending".
       const pendingQueue = queue.filter(i => i.status !== "processing");
 
       /* What the Review tab badge shows. Derived here rather than in App.jsx
