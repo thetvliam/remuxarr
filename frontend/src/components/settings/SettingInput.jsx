@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTheme } from "../../theme";
 import { TagInput } from "./TagInput";
 import { LanguageKeepInput } from "./LanguageKeepInput";
+import { LanguageSelect } from "./LanguageSelect";
 import { OnOffSwitch } from "../atoms/OnOffSwitch";
 
 /* Kept separate so its draft state exists only for the control that needs it.
@@ -100,6 +101,19 @@ export const SettingInput = ({ field, value, onChange }) => {
 
   if (field.type === "integer") {
     return <IntegerInput field={field} value={value} onChange={onChange} />;
+  }
+
+  // One language, for text whose schema entry carries language choices
+  // (Primary Language).
+  if (field.type === "string" && field.choices) {
+    return (
+      <LanguageSelect
+      label={field.label || field.key}
+      value={value}
+      onChange={onChange}
+      choices={field.choices}
+      />
+    );
   }
 
   if (field.type === "string") {

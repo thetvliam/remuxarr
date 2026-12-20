@@ -84,6 +84,25 @@ the fixtures before them. Two mutants, each run against this file:
 languageKeep.test.js fails on both as well: on the case itself, and on the
 renamed language its search no longer finds. Its own record covers the
 mirror.
+
+The two srt_name_code() tests came with the region in an extracted
+subtitle's name. Mutation, 13 applied, 13 killed, 12 of them by tests of
+that commit. Baseline: its code with the suite before it, over the 28 files
+whose tests reach the changed lines (recorded in a full run); twelve
+survived. Already killed there, and claimed by no new test: an answered
+track keeping its region, in test_subtitle_language_path.py. Killed here
+unless another file is named (S: test_subtitle_language_path.py's "named by
+its region"; R: test_sidecar_renames.py's real job):
+
+  • the region not passed from the plan          → S, R
+  • the tag's language not compared              → contradicts the track's
+  • a narrower tag not matched, or written whole → zh-Hant-TW, and S
+  • the tag compared as the file spells it       → SPA-419
+  • the video's name not checked, or by case     → a region the video's name
+                                                   contains
+  • the video's name not passed                  → S (Enchanted)
+  • each of the three regions not listed         → the regions, and S
+  • every region named                           → the regions, S and R
 """
 import json
 from pathlib import Path
@@ -93,7 +112,7 @@ import pytest
 import app.core.plex as plex_mod
 from app.core.decision import analyze_file
 from app.core.langcodes import (TERMINOLOGIC, TWO_LETTER, canonical,
-                                two_letter)
+                                srt_name_code, two_letter)
 from app.database.models import AppSetting
 from app.database.session import update_app_setting
 from conftest import make_file_info, make_track
@@ -153,6 +172,35 @@ def test_every_spelling_becomes_the_bibliographic_code(code, expected):
 ])
 def test_srt_names_keep_the_two_letter_code(code, expected):
     assert two_letter(code) == expected
+
+
+@pytest.mark.parametrize("code, bcp47, expected", [
+    ("spa", "es-419", "es-419"),
+    ("chi", "zh-Hans", "zh-Hans"),
+    ("chi", "zh-Hant", "zh-Hant"),
+    ("zho", "zh-Hant-TW", "zh-Hant"),       # a narrower tag, by the one listed
+    ("spa", "SPA-419", "es-419"),           # however the file spells it
+    # Every other region is left out: Jellyfin would read no language.
+    ("spa", "es-ES", "es"), ("eng", "en-US", "en"), ("por", "pt-BR", "pt"),
+    ("fre", "fr-CA", "fr"),
+    ("spa", "es", "es"), ("spa", "und", "es"), ("spa", "", "es"), ("spa", None, "es"),
+    # A tag that contradicts the track's language is not believed.
+    ("chi", "es-419", "zh"),
+])
+def test_srt_names_carry_the_regions_every_program_reads(code, bcp47, expected):
+    assert srt_name_code(code, bcp47, "Movie (2024) WEBRip-1080p") == expected
+
+
+@pytest.mark.parametrize("stem, code, bcp47, expected", [
+    ("Enchanted (2007)", "chi", "zh-Hant", "zh"),
+    ("THE PHANTOM", "chi", "zh-Hant", "zh"),
+    ("Enchanted (2007)", "chi", "zh-Hans", "zh-Hans"),   # only the one it holds
+    ("Area 419", "spa", "es-419", "es"),
+])
+def test_srt_names_leave_out_a_region_the_videos_name_contains(stem, code, bcp47, expected):
+    """Sonarr and Radarr drop the region from such a name and take what is
+    left as no language, whatever the case (SRT_NAME_REGIONS)."""
+    assert srt_name_code(code, bcp47, stem) == expected
 
 
 # ── The decision engine ────────────────────────────────────────────────────

@@ -71,6 +71,7 @@ first for startup recovery (worker._write_swap_record), and the rig takes
 that record as written, having no database to write it to.
 """
 import asyncio
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -233,7 +234,7 @@ def test_each_subtitle_is_extracted_from_its_own_stream(rig):
     ]
 
 
-def test_each_extraction_reports_its_place_in_the_run(rig, monkeypatch):
+def test_each_extraction_reports_its_place_in_the_run(rig, monkeypatch, caplog):
     """
     Counting from zero would show "0/2" as the first of two.
 
@@ -242,6 +243,9 @@ def test_each_extraction_reports_its_place_in_the_run(rig, monkeypatch):
     after the second. They used to be written that way, and this passed on
     Python 3.12 only because 3.12 happened to run the two writes in order;
     on 3.13 they landed the other way round almost every time.
+
+    The log has each label too, after the job it belongs to, which is how the
+    log viewer finds it from the job (mutant in test_timeout_logging).
     """
     first = threading.Event()
 
@@ -254,13 +258,18 @@ def test_each_extraction_reports_its_place_in_the_run(rig, monkeypatch):
     monkeypatch.setattr(worker, "_update_progress", slow_first)
     rig.actions = [extraction(2, "/a.srt"), extraction(5, "/b.srt")]
 
-    run(rig)
+    with caplog.at_level(logging.INFO, logger="app.core.worker"):
+        run(rig, job_id=62)
 
     assert labels(rig)[:2] == [
         "Extracting subtitle to SRT (1/2)",
         "Extracting subtitle to SRT (2/2)",
     ]
     assert [args[2] for args in rig.progress_calls] == labels(rig)[:2]
+    assert [m for m in caplog.messages if "Extracting" in m] == [
+        "Job 62: Extracting subtitle to SRT (1/2) — stream 2 → /a.srt",
+        "Job 62: Extracting subtitle to SRT (2/2) — stream 5 → /b.srt",
+    ]
 
 
 def test_a_clean_run_goes_on_to_the_remux(rig):

@@ -408,6 +408,7 @@ async def run_forge_command(
     output_path:       str,
     temp_path:         str,
     action_label:      str,
+    job_id:            int,
     progress_callback: Callable[[ForgeProgress], Awaitable[None]] | None = None,
     timeout_seconds:   float | None = None,
     before_staging:    Callable[[str], Awaitable[str | None]] | None = None,
@@ -493,17 +494,19 @@ async def run_forge_command(
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
         if result.returncode is None:
-            logger.error("Forge FFmpeg failed: %s", result.error)
+            logger.error("Forge job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(
-                "Forge FFmpeg failed (rc=%d):\n%s", result.returncode, result.error
+                "Forge job %d: FFmpeg failed (rc=%d):\n%s",
+                job_id, result.returncode, result.error,
             )
         return ForgeResult(
             success=False, output_path=None, output_size=None, error=result.error
         )
 
     size = os.path.getsize(output_path)
-    logger.info("Forge success → %s (%.1f MB)", output_path, size / 1024 / 1024)
+    logger.info("Forge job %d: FFmpeg success → %s (%.1f MB)",
+                job_id, output_path, size / 1024 / 1024)
     return ForgeResult(
         success=True, output_path=output_path, output_size=size, error=None
     )

@@ -12,28 +12,39 @@
  *   • Copy writes the FULL sha, not the seven displayed. A report carrying
  *     seven characters is usually enough and occasionally ambiguous, and the
  *     failure is silent at the point it matters.
- *   • The copy button is hidden when the clipboard API is missing, which is
- *     the norm over plain HTTP on a LAN address — how most people reach this
- *     app. A button that silently does nothing is worse than no button, so
- *     the value stays rendered as selectable text either way.
+ *   • The copy works where the clipboard API is missing, which is the norm
+ *     over plain HTTP on a LAN address — how most people reach this app. The
+ *     button used to be hidden there. A button that silently does nothing is
+ *     worse than no button, so a copy that fails says so, and the value stays
+ *     rendered as selectable text either way. How copyText copies is
+ *     saveText.test.js's; that this button really copies at a LAN address was
+ *     checked in Chromium, as jsdom copies nothing.
  *
  * Renders null on failure rather than showing an error. A version line is
  * not worth an error state on a settings page: if health is unreachable the
  * user has a larger problem and the rest of the page will already say so.
  *
- * Verified by mutation, 5 applied, 5 killed:
+ * Verified by mutation, 9 applied, 9 killed. A tenth, the button rendered
+ * when the clipboard is absent, is now what it should do.
  *
  *   • Copy writing commit_short instead of the full sha   → killed
- *   • Button rendered when clipboard is absent            → killed
  *   • Short commit rendered as the full sha               → killed
  *   • Failure rendering an error instead of null          → killed
  *   • version omitted from the displayed label            → killed
+ *   • Button hidden when the clipboard is absent          → killed
+ *   • The clipboard API called directly, not copyText     → killed
+ *   • COPIED shown after a copy that failed               → killed
+ *   • A copy that failed saying nothing                   → killed
+ *   • SettingsPage not passing toast down                 → killed
+ *
+ * The last four survived the suite before their tests were written.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BuildInfoSection } from "../BuildInfoSection";
+import { SettingsPage } from "../SettingsPage";
 import { ThemeProvider } from "../../../theme";
 
 const FULL = "94307cc1f2a3b4c5d6e7f8091a2b3c4d5e6f7081";
@@ -46,12 +57,26 @@ const HEALTH = {
   commit_short: "94307cc",
 };
 
-const renderSection = () =>
+const renderSection = (toast) =>
   render(
     <ThemeProvider>
-    <BuildInfoSection api="" />
+    <BuildInfoSection api="" toast={toast} />
     </ThemeProvider>
   );
+
+const NOT_COPIED = "Could not copy the build. Select the text beside COPY instead.";
+
+/** A browser whose older way of copying works, or does not. Returns what it
+ *  copied. jsdom has neither this nor navigator.clipboard, which is how a
+ *  page at a LAN address finds things but for execCommand. */
+const stubExecCommand = (works) => {
+  const copied = [];
+  document.execCommand = vi.fn(() => {
+    if (works) copied.push(document.activeElement.value);
+    return works;
+  });
+  return copied;
+};
 
 beforeEach(() => {
   global.fetch = vi.fn(() =>
@@ -62,6 +87,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   delete navigator.clipboard;
+  delete document.execCommand;
+  // Not clear(): the theme's own entry has to stay. ThemeProvider writing it
+  // afresh makes jsdom arm a timer, which "arms no timer" below would count.
+  localStorage.removeItem("remuxarr.settingsCategory");
 });
 
 describe("BuildInfoSection", () => {
@@ -93,11 +122,52 @@ describe("BuildInfoSection", () => {
     expect(written).toBe(`v1.4.0 ${FULL}`);
   });
 
-  it("hides the copy button when the clipboard API is unavailable", async () => {
-    renderSection();
+  it("copies where the browser has no clipboard API", async () => {
+    const copied = stubExecCommand(true);
+    const toast = vi.fn();
+    renderSection(toast);
 
-    await screen.findByText(/v1\.4\.0/);
-    expect(screen.queryByRole("button", { name: /copy/i })).toBeNull();
+    const btn = await screen.findByRole("button", { name: "COPY" });
+    await userEvent.click(btn);
+
+    await waitFor(() => expect(btn).toHaveTextContent("COPIED"));
+    expect(copied).toEqual([`v1.4.0 ${FULL}`]);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says when it could not copy", async () => {
+    stubExecCommand(false);
+    const toast = vi.fn();
+    renderSection(toast);
+
+    const btn = await screen.findByRole("button", { name: "COPY" });
+    await userEvent.click(btn);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(NOT_COPIED, "error"));
+    expect(btn).toHaveTextContent("COPY");
+    expect(btn).not.toHaveTextContent("COPIED");
+  });
+
+  it("says so through the Settings page's own toast", async () => {
+    // The section alone cannot see the page failing to hand it one.
+    stubExecCommand(false);
+    localStorage.setItem("remuxarr.settingsCategory", "maintenance");
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      const body = u.includes("/api/health") ? HEALTH
+        : u.includes("/api/settings/schema") ? []
+        : u.includes("/api/logs/") ? { records: [], total: 0 }
+        : { value: null, count: 0 };
+      return { ok: true, json: async () => body };
+    });
+    const toast = vi.fn();
+    render(<ThemeProvider><SettingsPage api="" toast={toast} /></ThemeProvider>);
+
+    // The log viewer above it has a COPY of its own.
+    const row = (await screen.findByText(/v1\.4\.0/)).parentElement;
+    await userEvent.click(within(row).getByRole("button", { name: "COPY" }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(NOT_COPIED, "error"));
   });
 
   it("renders nothing when health cannot be reached", async () => {

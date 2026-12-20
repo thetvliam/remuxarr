@@ -859,7 +859,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
             <MaintenanceSection first api={api} toast={toast} reloadKey={reloadKey}
                                 onRecordsRemoved={onRecordsRemoved} />
             <LogViewer api={api} toast={toast} />
-            <BuildInfoSection api={api} />
+            <BuildInfoSection api={api} toast={toast} />
             </>
           );
         }

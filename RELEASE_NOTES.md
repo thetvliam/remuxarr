@@ -60,16 +60,14 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Added
-
-- **Hold Hard-Linked Files**, in Settings, Library. Processing a file that is hard-linked to a download still seeding breaks the link, and the two copies then take their space twice. With this on, such a file stays in the queue, marked HELD, and is processed once the other link is gone. A scan finds that out; to have it noticed within seconds, map your downloads folder into the container and add it to **Downloads Folders**. On Unraid a container you already have does not gain that path by itself: edit it and add the path by hand. AC3 Forge will not add a track to it until then either. It is off unless you turn it on.
-
 ## Changed
 
-- The log, in Settings and in `docker logs`, no longer has the two debugging lines Remuxarr wrote for every file it looked at and every FFmpeg command it built. The log viewer shows a set number of lines, so it now goes back further. `REMUXARR_DEBUG=true` still writes them to `docker logs`.
-- The log viewer is easier to read. On a phone, the time, level and source are above the message instead of squeezing it into a narrow column. Each day has a heading, anything after a message's first line (an FFmpeg command, the details of an error) folds away behind a button, a file's name stands out from its folder, and the time and source are no longer faint.
-- The log viewer can be searched, and clicking a job's name in it shows that job's lines. COPY and DOWNLOAD take the lines listed, dated, ready for a bug report. The level buttons show how many lines each has, LIVE says whether the log is following and up to date, and CLEAR asks for a second click. FULL SCREEN gives the log the whole window, with a filter by source, the text size and line wrapping; Esc or Back leaves it, where you were reading. The INFO button is gone, as it showed the same lines as ALL.
+- The lines a job writes to the log now name it, FFmpeg's own error among them. Clicking a job's name in the log viewer, or searching for it, shows what it did from start to finish, dry runs included; before, many of its lines were left out. A line about an AC3 Forge job no longer turns up under the queue job with the same number.
+- Subtitles extracted from Latin American Spanish and Simplified or Traditional Chinese tracks now say so in their file name: `Movie.es-419.srt`, `Movie.zh-Hans.srt` and `Movie.zh-Hant.srt`, where they were `Movie.es.srt` and `Movie.zh.srt`. Files already extracted keep their names. An existing `Movie.es.srt` is left beside the new file, even with **Existing Subtitle Files** set to replace.
+- **Primary Language**, and the language you set in Audio and Subtitle Language Review, are now picked from a list by name or code, like the two Keep lists, instead of typed as a code.
 
 ## Fixed
 
-- The log viewer no longer slides the text up under you while you are scrolled up reading: the line you are on stays where it is as new ones arrive, and text you have selected stays selected. It also shows all 500 lines Remuxarr keeps, where it showed the last 200.
+- The Build line at the bottom of Settings, Maintenance & Logs, has its COPY button when Remuxarr is opened at an address on your network, such as `http://192.168.1.10:9191`. It was only there on `localhost` or over HTTPS.
+- A subtitle with a region in its name, such as `Movie.pt-BR.srt`, is now renamed to `Movie.por.srt` when its video is converted from MKV to MP4. It used to become `Movie.por-BR.srt`, which Jellyfin cannot read a language from.
+- **Primary Language** now refuses anything that is not a language code. It used to save text such as `english` as typed, and with **Fix Undefined Subtitle Language Tags** on Always fix, an untagged subtitle was then removed instead of tagged. If yours holds something other than a code such as `eng`, change it: one already saved stays until you do.

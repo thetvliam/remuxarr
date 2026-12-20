@@ -55,7 +55,16 @@ The keep lists' language choices came with langcodes.keep_list_choices():
 the choices moved from Keep Subtitle Languages to Primary Language, and
 Keep Subtitle Languages left without them, both survived the whole
 3513-test suite and are killed by
+test_the_language_settings_carry_their_choices, then named
 test_only_the_keep_lists_carry_language_choices. 12 applied, 12 killed.
+
+Primary Language was given the same languages without the regions, with a
+route of its own for the Review page. 5 applied, 5 killed, the baseline
+being the suite before it with that test brought to the new state: Primary
+Language without choices, or with the regions, by that test as changed; the
+route with the regions, or not declared, which survived, by
+test_the_languages_route_gives_the_choices_without_regions; and the common
+languages left out, already killed by test_language_codes.py.
 """
 import re
 from pathlib import Path
@@ -347,15 +356,32 @@ def test_the_settings_page_is_told_which_saves_to_offer_a_recheck_for():
     assert {entry["key"] for entry in SETTINGS_SCHEMA if entry.get("rescan")} == APPLIES_ON_RESCAN
 
 
-def test_only_the_keep_lists_carry_language_choices():
+def test_the_language_settings_carry_their_choices():
     """
-    The choices are for picking keep-list entries, the codes keep_entry()
-    saves, regions included. Primary Language is one code written into a
-    track's tag and saved through canonical(), not keep_entry().
+    The keep lists' choices have regions, as keep_entry() saves a code with
+    one. Primary Language is one code written into a track's tag, so it is
+    offered the same languages and no region (setting_problem refuses one).
     """
-    from app.core.langcodes import keep_list_choices
+    from app.core.langcodes import keep_list_choices, language_choices
 
     carried = {entry["key"]: entry["choices"] for entry in SETTINGS_SCHEMA
                if "choices" in entry}
     assert carried == {"keep_audio_languages": keep_list_choices(),
-                       "keep_subtitle_languages": keep_list_choices()}
+                       "keep_subtitle_languages": keep_list_choices(),
+                       "undefined_language_value": language_choices()}
+
+
+def test_the_languages_route_gives_the_choices_without_regions():
+    """Declared before /{key}, which would otherwise look for a setting
+    called languages. The Review page loads it for its language boxes."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.routes.settings import router
+    from app.core.langcodes import language_choices
+
+    app = FastAPI()
+    app.include_router(router)
+    reply = TestClient(app).get("/api/settings/languages")
+
+    assert (reply.status_code, reply.json()) == (200, language_choices())

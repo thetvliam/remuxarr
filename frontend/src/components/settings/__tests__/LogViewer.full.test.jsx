@@ -56,6 +56,8 @@ vi.mock("../../../saveText", () => ({ copyText: vi.fn(async () => true), downloa
 const line = (id, message, { level = "INFO", module = "app.core.worker" } = {}) => ({
   id, ts: `2026-12-16T18:00:${String(id).padStart(2, "0")}.000100+00:00`, level, module, message,
 });
+/* Line 4 stands for one that names no job, which several tests here need. The
+ * app's own line for a failed run does name it: "Job 3: FFmpeg failed (rc=1)". */
 const LOG = [
   line(1, "Queued [3] Film.mkv", { module: "app.core.scanner" }),
   line(2, "Worker picked up job 3"),

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace as dc_replace
 from pathlib import Path
 from typing import Literal
 
-from app.core.langcodes import canonical, regional, two_letter
+from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
 from app.core.setting_refs import mark
 
@@ -1424,7 +1424,10 @@ def analyze_file(
             # keep rules keep as its answer.
             srt_lang = (subtitle_language_overrides.get(si) or "").strip().lower() or lang
             srt_path = _build_srt_path(
-                file_info.get("path", ""), srt_lang, is_forced, is_sdh, is_dub, used_srt_paths
+                file_info.get("path", ""), srt_lang, is_forced, is_sdh, is_dub, used_srt_paths,
+                # Its region only while the track has its own language: an
+                # answer replaces both, as in _sub_is_kept.
+                None if si in subtitle_language_overrides else track.get("language_ietf"),
             )
             used_srt_paths.add(srt_path)
             tags = []
@@ -2320,6 +2323,7 @@ def _build_srt_path(
     is_sdh:     bool,
     is_dub:     bool,
     used_paths: set[str],
+    language_ietf: str | None = None,
 ) -> str:
     """
     Build the external SRT sidecar path following Plex's naming convention:
@@ -2331,7 +2335,10 @@ def _build_srt_path(
 
     The language is named by its 2-letter ISO 639-1 code where it has one
     ("eng" → "en", langcodes.two_letter), and by its 3-letter code where it
-    does not ("und", "fil"). Plex reads both.
+    does not ("und", "fil"). Plex reads both. Latin American Spanish and the
+    two Chinese scripts are named as such (es-419, zh-Hans, zh-Hant) when
+    language_ietf, the track's own BCP 47 language, says so: see
+    langcodes.srt_name_code.
 
     SDH and Dubtitle tracks each get a distinct suffix so a file with all
     three subtitle types produces three separate, clearly-named SRT files
@@ -2343,7 +2350,7 @@ def _build_srt_path(
     folder), a numeric suffix is appended: Movie.en.2.srt, Movie.en.3.srt, ...
     """
     p = Path(media_path)
-    lang_tag = two_letter(language)
+    lang_tag = srt_name_code(language, language_ietf, p.stem)
 
     def _candidate(suffix: str | None) -> str:
         parts = [p.stem, lang_tag]

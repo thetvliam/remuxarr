@@ -85,6 +85,37 @@ pending rename going back but keeping its record, or not going back at all
 (goes back when the video returns). Equivalent: listing the subtitles
 beside the destination rather than the processed file, as
 restore_destination keeps the processed file's folder and stem.
+
+Then a region leaving the name when its code becomes three letters, as
+Jellyfin reads none there. Verified by mutation, 3 applied, 3 killed, all by
+the names. Baseline: the suite before, with the one pin this changes
+(X.es-419.srt) brought to X.spa.srt. That pin alone catches the region kept
+as it was; the other two survived all of it:
+
+  • the region kept on three letters       → the names (es-419, pt-BR,
+                                             zh-Hant-TW), and the pair
+  • the region dropped on two letters too  → the names (spa-419)
+  • no check that the code has another form → the names (fil-PH)
+
+Then nothing but a region or a script leaving it, as the change above took
+whatever followed the hyphen: "en-forced" lost "forced". Verified by
+mutation, 7 applied, 7 killed, all by the names. Baseline: this module
+before, the only one of the suite's whose tests reach the changed lines
+(recorded over a full run). Five survived it; a script kept, and a region
+after a script kept, were caught there by X.zh-Hant-TW.srt:
+
+  • whatever follows the code dropped        → the names (en-forced and the
+                                               rest), and the forced one
+                                               beside the full one
+  • cc and hi taken as regions               → the names (en-hi, en-cc)
+  • any word of four letters dropped         → the names (en-full)
+  • a region kept before another word        → the names (pt-BR-forced)
+  • a script known in one case only          → the names (zh-hans)
+  • a script kept                            → the names (zh-Hant-TW)
+  • a region after a script kept             → the names (zh-Hant-TW)
+
+The three mutants of the change above were run again on this code and
+killed.
 """
 import asyncio
 import json
@@ -98,6 +129,11 @@ import pytest
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="needs real ffmpeg and ffprobe",
+)
+
+needs_mkvtoolnix = pytest.mark.skipif(
+    shutil.which("mkvmerge") is None or shutil.which("mkvpropedit") is None,
+    reason="needs real mkvmerge and mkvpropedit",
 )
 
 SRT = "1\n00:00:00,000 --> 00:00:00,900\n{}\n"
@@ -302,6 +338,38 @@ def test_a_revert_still_removes_an_extraction_a_later_job_renamed(lib):
     assert sorted(os.listdir(lib.library)) == ["Show - S01E01.mkv"]
 
 
+@needs_ffmpeg
+@needs_mkvtoolnix
+def test_an_extracted_regional_subtitle_is_named_by_it_until_a_conversion(lib):
+    """
+    Latin American and European Spanish, from the file's own tags: the
+    region is in the name the job writes, beside the right text. Converting
+    the file later renames both to three letters, where there is no region
+    to read, with neither text lost.
+    """
+    video = _video(lib.library / "Show - S01E01.mkv", subtitles=["LATINO", "CASTELLANO"])
+    subprocess.run(["mkvpropedit", "-q", str(video),
+                    "--edit", "track:s1", "--set", "language=spa", "--set", "language-ietf=es-419",
+                    "--edit", "track:s2", "--set", "language=spa", "--set", "language-ietf=es-ES"],
+                   check=True)
+    lib.setting("keep_subtitle_languages", ["spa"])
+    lib.setting("prefer_mp4_container", False)
+    _run(lib, video)
+
+    def text(name):
+        return (lib.library / f"Show - S01E01.{name}.srt").read_text()
+    assert lib.rescans[-1] == ["Show - S01E01.es-419.srt", "Show - S01E01.es.srt",
+                               "Show - S01E01.mkv"]
+    assert "LATINO" in text("es-419") and "CASTELLANO" in text("es")
+
+    lib.setting("prefer_mp4_container", True)
+    _run(lib, video)
+
+    assert lib.rescans[-1] == ["Show - S01E01.mp4", "Show - S01E01.spa.2.srt",
+                               "Show - S01E01.spa.srt"]
+    assert "LATINO" in text("spa") and "CASTELLANO" in text("spa.2")
+
+
 # ── A revert ─────────────────────────────────────────────────────────────────
 
 def _revert(lib):
@@ -409,7 +477,18 @@ def test_a_revert_that_could_not_remove_the_processed_file_renames_nothing(lib, 
     ("X.en.forced.sdh.2.srt", "X.eng.forced.sdh.2.srt"),
     ("X.en.hi.srt", "X.eng.hi.srt"),         # the first code: hi is Bazarr's flag
     ("X.1.en.srt", "X.1.eng.srt"),           # Sonarr's copy number comes first
-    ("X.es-419.srt", "X.spa-419.srt"),
+    ("X.es-419.srt", "X.spa.srt"),           # no region on three letters:
+    ("X.pt-BR.sdh.srt", "X.por.sdh.srt"),    # Jellyfin reads none there
+    ("X.zh-Hant-TW.srt", "X.chi.srt"),
+    ("X.spa-419.srt", "X.es-419.srt"),       # and kept on two, where it does
+    ("X.fil-PH.srt", None),                  # no two-letter code, region or not
+    ("X.zh-hans.srt", "X.chi.srt"),          # a script, in either case
+    ("X.en-forced.srt", "X.eng-forced.srt"),   # not a region: it says what
+    ("X.en-commentary.srt", "X.eng-commentary.srt"),   # the file is
+    ("X.en-full.srt", "X.eng-full.srt"),     # four letters, and no script
+    ("X.en-hi.srt", "X.eng-hi.srt"),         # two, as a region has, but flags
+    ("X.en-cc.srt", "X.eng-cc.srt"),
+    ("X.pt-BR-forced.srt", "X.por-forced.srt"),   # the region alone goes
     ("X.EN.SRT", "X.eng.SRT"),
     ("X.en.idx", "X.eng.idx"),
     ("X.en.utf-8", "X.eng.utf-8"),
@@ -502,6 +581,35 @@ def test_two_names_that_would_swap_are_both_numbered_past(folder):
                                    ("X.eng.srt", "X.en.2.srt")]
     assert folder.text("X.eng.2.srt") == "text of X.en.srt"
     assert folder.text("X.en.2.srt") == "text of X.eng.srt"
+
+
+def test_a_forced_subtitle_does_not_take_the_full_ones_name(folder):
+    """"en-forced" comes first by name. With the word after the hyphen taken
+    for a region it became X.eng.srt, and the full subtitle X.eng.2.srt."""
+    held = folder.put("X.en-forced.srt", "X.en.srt")
+
+    assert folder.rename(held) == [("X.en-forced.srt", "X.eng-forced.srt"),
+                                   ("X.en.srt", "X.eng.srt")]
+    assert folder.text("X.eng.srt") == "text of X.en.srt"
+
+
+def test_a_regional_subtitle_and_the_plain_one_both_survive_the_rename(folder):
+    """Both want X.spa.srt, as three letters hold no region: the second is
+    numbered past the first, neither text is lost, and each record keeps the
+    name with the region, which comes back when the video does."""
+    held = folder.put("X.es-419.srt", "X.es.srt")
+
+    pairs = folder.rename(held)
+
+    assert pairs == [("X.es-419.srt", "X.spa.srt"), ("X.es.srt", "X.spa.2.srt")]
+    assert folder.text("X.spa.srt") == "text of X.es-419.srt"
+    assert folder.text("X.spa.2.srt") == "text of X.es.srt"
+
+    folder.rename([str(folder.path / new) for _old, new in pairs], old="X.mp4", new="X.mkv")
+
+    assert folder.text("X.es-419.srt") == "text of X.es-419.srt"
+    assert folder.text("X.es.srt") == "text of X.es.srt"
+    assert folder.records() == []
 
 
 def test_a_name_held_before_but_gone_now_is_skipped(folder):

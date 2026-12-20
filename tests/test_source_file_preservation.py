@@ -43,6 +43,8 @@ and is killed by it. That test has the fake call the swap hook, which
 records the names, as the real runner does.
 """
 import asyncio
+import logging
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -147,21 +149,51 @@ def test_in_place_success_does_not_delete_the_source(scenario):
     assert finished["ok"] is True
 
 
-def test_container_change_success_deletes_the_original(scenario, tmp_path):
+def test_container_change_success_deletes_the_original(scenario, tmp_path, caplog):
     """
     The guard's actual purpose. When the container changes the new file is a
     DIFFERENT path, so the superseded original must go — otherwise every
     conversion leaves both copies and doubles library size.
+
+    The log says which job removed it, which is how the log viewer finds the
+    line from the job, here and in the next test (mutants in
+    test_timeout_logging).
     """
     new_path = tmp_path / "Movie.mp4"
     source, finished = scenario(output_path=str(new_path), success=True)
 
-    _run()
+    with caplog.at_level(logging.INFO, logger="app.core.worker"):
+        _run(job_id=63)
 
     assert not source.exists(), "original was not removed after a container change"
     assert new_path.exists()
     assert new_path.read_bytes() == b"REMUXED-MEDIA-BYTES"
     assert finished["ok"] is True
+    assert f"Job 63: removed original after container change: {source}" in caplog.messages
+
+
+def test_an_original_that_cannot_be_removed_does_not_fail_the_job(
+        scenario, tmp_path, monkeypatch, caplog):
+    """The new file is in place by then. Both are left, and the log says so."""
+    new_path = tmp_path / "Movie.mp4"
+    source, finished = scenario(output_path=str(new_path), success=True)
+    real = os.remove
+
+    def remove(path, *args, **kwargs):
+        if path == str(source):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", remove)
+
+    with caplog.at_level(logging.INFO, logger="app.core.worker"):
+        _run(job_id=64)
+
+    assert source.read_bytes() == b"ORIGINAL-MEDIA-BYTES"
+    assert new_path.read_bytes() == b"REMUXED-MEDIA-BYTES"
+    assert finished["ok"] is True
+    assert (f"Job 64: could not remove original {source}: "
+            "[Errno 13] Permission denied") in caplog.messages
 
 
 # ── Failure paths must never delete ──────────────────────────────────────────

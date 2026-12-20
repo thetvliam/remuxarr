@@ -52,6 +52,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ReviewPage } from "../ReviewPage";
+import CHOICES from "../../settings/__tests__/fixtures/languageChoices.json";
 
 const API = "http://x";
 
@@ -83,7 +84,7 @@ function mockApi({ groups = [GROUP], applyBody = null, applyOk = true,
                    previewContainer = "mp4", currentContainer = "mkv",
                    blockedBeyondSubtitles = false,
                    // Per file, for cards whose files do not all end the same way.
-                   previewPerFile = null } = {}) {
+                   previewPerFile = null, languagesOk = true } = {}) {
   posted = [];
   toast = vi.fn();
   global.fetch = vi.fn(async (url, opts = {}) => {
@@ -121,7 +122,10 @@ function mockApi({ groups = [GROUP], applyBody = null, applyOk = true,
         total_files: groups.reduce((n, g) => n + g.file_count, 0),
       }) };
     }
-    return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+    if (u.endsWith("/api/settings/languages")) {
+      return { ok: languagesOk, status: languagesOk ? 200 : 500, json: async () => CHOICES };
+    }
+    return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
   });
 }
 
@@ -614,7 +618,7 @@ describe("paging while the list moves", () => {
           errors: [],
         }) };
       }
-      return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+      return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
     });
     return offsets;
   }
@@ -697,7 +701,7 @@ describe("a refresh while choices are staged", () => {
           errors: [],
         } };
       }
-      return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+      return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
     });
     return () => n;
   }
@@ -867,7 +871,7 @@ describe("which cards are previewed", () => {
           errors: [],
         }) };
       }
-      return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+      return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
     });
     return state;
   }
@@ -1241,7 +1245,7 @@ describe("page loads a refresh has overtaken", () => {
           }) }),
         }));
       }
-      return Promise.resolve({ ok: true, json: async () => ({ items: [], total: 0, files: [] }) });
+      return Promise.resolve({ ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) });
     });
     return requests;
   }
@@ -1524,7 +1528,7 @@ describe("files the preview refused", () => {
             .map(f => ({ file_id: f.file_id, error: refusals[f.file_id] })),
         }) };
       }
-      return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+      return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
     });
     return state;
   }
@@ -1679,7 +1683,7 @@ describe("a refresh with more than one page loaded", () => {
         return { ok: true, json: async () => ({
           groups: structuredClone(groups), total_groups: total, total_files: total }) };
       }
-      return { ok: true, json: async () => ({ items: [], total: 0, files: [] }) };
+      return { ok: true, json: async () => ({ items: [], total: 0, files: [], languages: [] }) };
     });
     return asked;
   }
@@ -1732,5 +1736,32 @@ describe("a refresh with more than one page loaded", () => {
     rerender(page(1));
     await waitFor(() => expect(asked).toHaveLength(10));
     expect(asked[9]).toEqual({ limit: 200, offset: 0 });
+  });
+});
+
+describe("the languages to set", () => {
+  const boxes = () => ["audio", "subtitle"].map(
+    kind => screen.getByRole("combobox", { name: `Set ${kind} language to` }));
+
+  it("are loaded once, for both language lists", async () => {
+    mockApi();
+    show();
+
+    await waitFor(() => expect(boxes().map(b => b.value)).toEqual(["English", "English"]));
+    expect(global.fetch.mock.calls.filter(([u]) => String(u).endsWith("/api/settings/languages")))
+      .toHaveLength(1);
+  });
+
+  it("can still be typed as codes when they do not load", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApi({ languagesOk: false });
+    show();
+    await waitFor(() => expect(logged).toHaveBeenCalledWith(
+      "Failed to load the language list", expect.any(Error)));
+    const user = userEvent.setup();
+
+    await user.type(boxes()[0], "fre{Enter}");
+
+    expect(boxes().map(b => b.value)).toEqual(["fre", "eng"]);
   });
 });

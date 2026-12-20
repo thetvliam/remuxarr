@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3665 tests across 164 test files, plus 1119 frontend tests under
+3721 tests across 164 test files, plus 1150 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -325,9 +325,11 @@ moment the rescan is asked for.
 puts those names back after a scheduled scan once Sonarr or Radarr reports
 the file at its new path: before their scan, the old name is still on
 record for the old file and would be recycled.
-`test_timeout_logging.py` covers what the container log says when a run hits
-the job time limit: the remux's log line raised instead and left a
-traceback, and the other three left the reason out.
+`test_timeout_logging.py` covers what the container log says when a run
+ends. At the job time limit, the remux's log line raised instead and left a
+traceback, and the other three left the reason out. Each line also names its
+job, whether the run failed or finished, which is how the log viewer finds it
+from the job.
 `test_application_log.py` covers what reaches the log viewer: the two lines
 tracing a file's container are debug lines, which it does not take, each line
 has a number of its own, the viewer asks for every line kept, and it knows

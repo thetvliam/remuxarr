@@ -2,8 +2,9 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTheme, alpha, ALPHA, LAYER } from "../../theme";
 import {
   addLanguage, anyRegion, families, indexChoices, keepEntry, languageOf,
-  regionsFor, removeLanguage, searchLanguages, toggleRegion, typedEntry,
+  regionsFor, removeLanguage, toggleRegion,
 } from "./languageKeep";
+import { LanguageSearch } from "./LanguageSearch";
 
 /* Keep Audio and Subtitle Languages: one chip per language, picked from a
  * search of the languages the schema entry's choices name.
@@ -22,7 +23,7 @@ import {
  * The region choices are native checkboxes in a panel rather than an ARIA
  * menu: Tab, Space and a screen reader work on them as they do everywhere
  * else, where a menu would need its own arrow-key handling. The search is
- * a combobox with the list it controls, as the ARIA pattern has it. */
+ * LanguageSearch.jsx, which Primary Language and the Review page use too. */
 
 const WIDTH = 220;
 
@@ -39,10 +40,6 @@ const CodeList = ({ codes, last = null }) => codes.map((code, i) => (
   </Fragment>
 ));
 
-const notACode = (text) =>
-  `"${text}" is not a language code (eng, fre, jpn) or one with a region or `
-  + "script (es-419, pt-BR, zh-Hans)";
-
 export const LanguageKeepInput = ({ label, values, onChange, choices }) => {
   const { palette, type, space, radius, surface } = useTheme();
   const index = useMemo(() => indexChoices(choices), [choices]);
@@ -53,13 +50,8 @@ export const LanguageKeepInput = ({ label, values, onChange, choices }) => {
   const [menuFor, setMenuFor] = useState(null);
   const [other, setOther] = useState("");
   const [otherError, setOtherError] = useState("");
-  const [query, setQuery] = useState("");
-  const [listOpen, setListOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const [error, setError] = useState("");
   const panelRef = useRef(null);
   const toggles = useRef(new Map());
-  const listRef = useRef(null);
 
   const closeMenu = (refocus) => {
     const language = menuFor;
@@ -85,47 +77,6 @@ export const LanguageKeepInput = ({ label, values, onChange, choices }) => {
   }, [menuFor]);
 
   const added = new Set(fams.map(f => f.language));
-  const found = searchLanguages(query, index);
-  const typed = typedEntry(query, index);
-  const options = [
-    ...found.map(l => ({ code: l.code, name: l.name, added: added.has(l.code) })),
-    ...(typed ? [{ code: typed, name: nameOf(languageOf(typed, index)), typed: true }] : []),
-  ];
-  const optionId = (i) => `${id}-option-${i}`;
-  const current = Math.min(active, options.length - 1);
-
-  useEffect(() => {
-    if (!listOpen || current < 0) return;
-    listRef.current?.querySelector(`[id="${optionId(current)}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
-  });
-
-  const pick = (option) => {
-    const next = addLanguage(values, option.code, index);
-    if (next !== values) onChange(next);
-    setQuery("");
-    setActive(0);
-    setError("");
-  };
-
-  const onKey = (e) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setListOpen(true);
-      setActive(Math.min(current + 1, options.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive(Math.max(current - 1, 0));
-    } else if (e.key === "Enter") {
-      // Enter must not submit an enclosing form, as in TagInput.
-      e.preventDefault();
-      if (options[current]) pick(options[current]);
-      else if (query.trim()) setError(notACode(query.trim()));
-    } else if (e.key === "Escape") {
-      if (listOpen) setListOpen(false);
-      else { setQuery(""); setError(""); }
-    }
-  };
 
   const addOther = () => {
     const text = other.trim();
@@ -330,78 +281,18 @@ export const LanguageKeepInput = ({ label, values, onChange, choices }) => {
     Saved as {values.length ? <CodeList codes={values} /> : "nothing"}
     </div>
 
-    <div style={{ position: "relative" }}>
-    <input
-    role="combobox"
-    aria-label={label ? `Add a language to ${label}` : "Add a language"}
-    aria-expanded={listOpen}
-    aria-controls={`${id}-list`}
-    aria-autocomplete="list"
-    aria-activedescendant={listOpen && current >= 0 ? optionId(current) : undefined}
-    value={query}
+    <LanguageSearch
+    index={index}
+    added={added}
+    onPick={(code) => {
+      const next = addLanguage(values, code, index);
+      if (next !== values) onChange(next);
+    }}
+    onFocus={() => { if (menuFor !== null) closeMenu(false); }}
+    inputLabel={label ? `Add a language to ${label}` : "Add a language"}
+    listLabel={label ? `Languages for ${label}` : "Languages"}
     placeholder="Add a language…"
-    onChange={e => { setQuery(e.target.value); setActive(0); setListOpen(true); setError(""); }}
-    onFocus={() => { setListOpen(true); if (menuFor !== null) closeMenu(false); }}
-    onBlur={() => setListOpen(false)}
-    onKeyDown={onKey}
-    style={{ ...field, width: "100%", boxSizing: "border-box" }}
     />
-    {listOpen && (
-      <div
-      ref={listRef}
-      id={`${id}-list`}
-      role="listbox"
-      aria-label={label ? `Languages for ${label}` : "Languages"}
-      style={{ ...popup, top: "100%", maxHeight: 220, overflowY: "auto", padding: `${space.hair}px 0` }}
-      >
-      {options.map((option, i) => (
-        <div
-        key={`${option.code}${option.typed ? "-typed" : ""}`}
-        id={optionId(i)}
-        role="option"
-        aria-selected={i === current}
-        // mousedown, not click: a click lands after the input's blur has
-        // closed the list.
-        onMouseDown={e => { e.preventDefault(); pick(option); }}
-        onMouseEnter={() => setActive(i)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: space.xs,
-          padding: `${space.xxs}px ${space.sm}px`,
-          background: i === current ? alpha(palette.text, ALPHA.trace) : "transparent",
-          color: option.added ? palette.muted : palette.text,
-          fontSize: type.size.md,
-          cursor: "pointer",
-        }}
-        >
-        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{option.name}</span>
-        {(option.added || option.typed) && (
-          <span style={{ color: palette.muted, fontSize: type.size.sm }}>
-          {option.typed ? "as typed" : "added"}
-          </span>
-        )}
-        {/* A code the list has no name for (fil) is its own name. */}
-        {option.name !== option.code && (
-          <span style={{ color: option.code.includes("-") ? palette.violet : palette.blue, fontSize: type.size.sm }}>
-          {option.code}
-          </span>
-        )}
-        </div>
-      ))}
-      {options.length === 0 && (
-        <div style={{ padding: `${space.xs}px ${space.sm}px`, color: palette.muted, fontSize: type.size.md }}>
-        No language matches "{query.trim()}"
-        </div>
-      )}
-      </div>
-    )}
-    </div>
-    {error && (
-      <div role="alert" style={{ marginTop: space.xxs, color: palette.red, fontSize: type.size.sm }}>
-      {error}
-      </div>
-    )}
     </div>
   );
 };

@@ -22,12 +22,16 @@ a shape check is all anything here can do with it.
 
 two_letter() is the other direction, for the .srt names Plex reads
 (Movie.en.srt): the ISO 639-1 code where the language has one, the
-three-letter code where it does not.
+three-letter code where it does not. srt_name_code() adds the region or
+script to the few such names that every program reading them can use
+(Movie.es-419.srt).
 
 from_arr_language() reads the language objects Sonarr and Radarr send, such
 as a series' or movie's original language, which carry an English name and
 an id rather than a code.
 
+language_choices() is what picking one language offers: Primary Language, and
+the language boxes on the Review page (LanguageSelect.jsx).
 keep_list_choices() is what the Settings page's language picker for Keep
 Audio and Subtitle Languages offers (LanguageKeepInput.jsx): an English
 name for each of the 184 languages, a dozen it shows before anything is
@@ -197,6 +201,45 @@ def keep_entry(code: str) -> str | None:
     return "-".join(subtags)
 
 
+# The regions and scripts an extracted subtitle's name carries. A name is read
+# by other programs, and one a program does not know costs the subtitle its
+# language there, so this is a short list, not every region a track can have:
+#   - Jellyfin knows only the tags in a list of its own (12.4, iso6392.txt):
+#     these three, pt-BR, pt-PT, fr-CA and a few more for Chinese.
+#     Movie.en-US.srt or Movie.es-ES.srt has no language there.
+#   - Sonarr and Radarr read what follows the hyphen as a title or a number,
+#     and read the name again without one when the video's own name contains
+#     it, whatever the case. They then take pt-BR for "br", no language, and
+#     fr-CA for "ca", Catalan. "br" is in every WEBRip. Their Rename Files
+#     goes on to write the name without the language. (LanguageParser.cs and
+#     AggregateSubtitleInfo.cs, Sonarr bc54afb, Radarr af772b0; their patterns
+#     were run in a port, not in the services.)
+#   - Plex shows es-419 as Spanish (Latin America) and zh-Hant as Chinese
+#     (Taiwan), but pt-BR as plain Portuguese (the user's server, 2026-12).
+SRT_NAME_REGIONS = ("es-419", "zh-Hans", "zh-Hant")
+
+
+def srt_name_code(code: str, language_ietf: str | None = None,
+                  video_stem: str = "") -> str:
+    """
+    The code an extracted subtitle's name carries: two_letter()'s, or the
+    track's own BCP 47 language (Track.language_ietf) where that is one of
+    SRT_NAME_REGIONS or a narrower tag under one (zh-Hant-TW gives zh-Hant).
+
+    two_letter()'s as well when the tag is of another language than `code`,
+    and when the video's name contains the region ("hant" is in Enchanted),
+    which Sonarr and Radarr misread: see SRT_NAME_REGIONS.
+    """
+    plain = two_letter(code)
+    entry = keep_entry(language_ietf or "") or ""
+    for region in SRT_NAME_REGIONS:
+        language, subtag = region.split("-")
+        if (entry.startswith(region) and language == plain
+                and subtag.lower() not in video_stem.lower()):
+            return region
+    return plain
+
+
 def regional(entry: str) -> bool:
     """Whether a saved keep-list entry names a script or a region."""
     return "-" in entry
@@ -301,16 +344,15 @@ COMMON_REGIONS = (
 _TO_TERMINOLOGIC = {b: t for t, b in TERMINOLOGIC.items()}
 
 
-def keep_list_choices() -> dict:
+def language_choices() -> dict:
     """
-    The language choices the two keep lists' schema entries carry.
+    The languages to pick one from: Primary Language's schema entry, and the
+    Review page's language boxes.
 
     Each language has its saved code, its name, and the other spellings a
     search should find it by: the two-letter code (BCP 47's, so nb for
     Norwegian Bokmal, not the "no" .srt names use) and, for the twenty
-    that have one, the terminologic code. Each region names the language
-    it narrows by that language's saved code, so the two can be shown
-    together.
+    that have one, the terminologic code.
     """
     return {
         "languages": [
@@ -320,6 +362,17 @@ def keep_list_choices() -> dict:
             for code, name in LANGUAGE_NAMES.items()
         ],
         "common_languages": list(COMMON_LANGUAGES),
+    }
+
+
+def keep_list_choices() -> dict:
+    """
+    The choices the two keep lists' schema entries carry: language_choices(),
+    and the regions offered under a language. Each region names the language
+    it narrows by that language's saved code, so the two can be shown
+    together.
+    """
+    return language_choices() | {
         "regions": [
             {"code": code, "language": canonical(code.split("-")[0]),
              "label": label}

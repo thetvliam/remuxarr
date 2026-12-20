@@ -1453,16 +1453,18 @@ async def execute_ffmpeg(
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
         if result.returncode is None:
-            logger.error("FFmpeg failed: %s", result.error)
+            logger.error("Job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
-            logger.error("FFmpeg failed (rc=%d):\n%s", result.returncode, result.error)
+            logger.error("Job %d: FFmpeg failed (rc=%d):\n%s",
+                         job_id, result.returncode, result.error)
         return FFmpegResult(
             success=False, output_path=None, error=result.error, output_size=None
         )
 
     output_size = os.path.getsize(output_path)
     logger.info(
-        "FFmpeg success → %s (%.1f MB)", output_path, output_size / 1024 / 1024
+        "Job %d: FFmpeg success → %s (%.1f MB)",
+        job_id, output_path, output_size / 1024 / 1024,
     )
     return FFmpegResult(
         success=True, output_path=output_path, error=None, output_size=output_size
@@ -1546,16 +1548,16 @@ async def execute_subtitle_extraction(
             # with its reason; it used to be either skipped or formatted with
             # %d, which raised inside logging and left a traceback instead.
             if result.returncode is None:
-                logger.error("Subtitle extraction failed (stream %d): %s",
-                             stream_index, result.error)
+                logger.error("Job %d: subtitle extraction failed (stream %d): %s",
+                             job_id, stream_index, result.error)
             elif result.returncode != 0:
                 logger.error(
-                    "Subtitle extraction failed (stream %d, rc=%d): %s",
-                    stream_index, result.returncode, result.error,
+                    "Job %d: subtitle extraction failed (stream %d, rc=%d): %s",
+                    job_id, stream_index, result.returncode, result.error,
                 )
             return ExtractionResult(success=False, output_path=None, error=result.error)
 
-        logger.info("Subtitle extracted → %s", output_srt_path)
+        logger.info("Job %d: subtitle extracted → %s", job_id, output_srt_path)
         return ExtractionResult(success=True, output_path=output_srt_path, error=None)
 
     except Exception as exc:
@@ -1873,10 +1875,11 @@ async def execute_ffmpeg_combined(
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
         if result.returncode is None:
-            logger.error("FFmpeg (combined) failed: %s", result.error)
+            logger.error("Job %d: FFmpeg (combined) failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(
-                "FFmpeg (combined) failed (rc=%d):\n%s", result.returncode, result.error
+                "Job %d: FFmpeg (combined) failed (rc=%d):\n%s",
+                job_id, result.returncode, result.error,
             )
         fail = FFmpegResult(
             success=False, output_path=None, error=result.error, output_size=None
@@ -1888,7 +1891,8 @@ async def execute_ffmpeg_combined(
         return fail, srt_fails
 
     output_size = os.path.getsize(output_path)
-    logger.info("FFmpeg success → %s (%.1f MB)", output_path, output_size / 1024 / 1024)
+    logger.info("Job %d: FFmpeg success → %s (%.1f MB)",
+                job_id, output_path, output_size / 1024 / 1024)
     main_result = FFmpegResult(
         success=True, output_path=output_path, error=None, output_size=output_size
     )
@@ -1897,7 +1901,7 @@ async def execute_ffmpeg_combined(
     # the main file — report and log them all as extracted.
     srt_results: list[ExtractionResult] = []
     for _, srt_dest in subtitle_extractions:
-        logger.info("Subtitle extracted → %s", srt_dest)
+        logger.info("Job %d: subtitle extracted → %s", job_id, srt_dest)
         srt_results.append(ExtractionResult(success=True, output_path=srt_dest, error=None))
 
     return main_result, srt_results
@@ -2124,7 +2128,8 @@ async def _run_mkvmerge(
 
     if result.success:
         output_size = os.path.getsize(output_path)
-        logger.info("mkvmerge success → %s (%.1f MB)", output_path, output_size / 1024 / 1024)
+        logger.info("Job %d: mkvmerge success → %s (%.1f MB)",
+                    job_id, output_path, output_size / 1024 / 1024)
         return FFmpegResult(success=True, output_path=output_path, error=None,
                             output_size=output_size)
     if refused or result.returncode is None:
@@ -2202,7 +2207,8 @@ async def _combined_through_mkvmerge(
         raise
     if not sidecar_run.success:
         discard()
-        logger.error("FFmpeg (subtitles for mkvmerge) failed: %s", sidecar_run.error)
+        logger.error("Job %d: FFmpeg (subtitles for mkvmerge) failed: %s",
+                     job_id, sidecar_run.error)
         return failed(sidecar_run.error)
     missing = [temp for _, temp in temps if not os.path.exists(temp)]
     if missing:
@@ -2223,7 +2229,7 @@ async def _combined_through_mkvmerge(
         return result, [ExtractionResult(success=False, output_path=None, error=result.error)
                         for _ in subtitle_extractions]
     for _, dest in subtitle_extractions:
-        logger.info("Subtitle extracted → %s", dest)
+        logger.info("Job %d: subtitle extracted → %s", job_id, dest)
     return result, [ExtractionResult(success=True, output_path=dest, error=None)
                     for _, dest in subtitle_extractions]
 

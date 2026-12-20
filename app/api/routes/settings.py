@@ -25,7 +25,8 @@ Values are arbitrary JSON (string, list, bool, int).
 import json
 import urllib.error
 import urllib.request
-from app.core.langcodes import keep_entry, keep_list_choices
+from app.core.langcodes import (keep_entry, keep_list_choices, language_choices,
+                                regional)
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any
@@ -91,6 +92,13 @@ def get_schema():
     without hard-coding field types.
     """
     return SETTINGS_SCHEMA
+
+
+@router.get("/languages")
+def get_languages():
+    """The languages the Review page's language boxes offer: what Primary
+    Language's schema entry carries, without the rest of the schema."""
+    return _LANGUAGE_CHOICES
 
 
 # PUT / must be declared before PUT /{key} so FastAPI doesn't swallow the
@@ -493,6 +501,17 @@ def setting_problem(key: str, value: Any) -> str | None:
         return None
     if kind in ("string", "select") and not isinstance(value, str):
         return f"{key} must be text, not {_json_kind(value)}"
+    if key == "undefined_language_value" and value.strip():
+        # Primary Language is judged by the keep lists and written into the
+        # file as it stands. Saved as typed, "english" matched no list, so
+        # under Always Fix a job removed the untagged subtitle it was meant
+        # to tag, and tagged the audio "english". es-419 removed the
+        # subtitle too, and left an MP4's audio with no language. Empty
+        # stays allowed: it is read as English (decision._primary_language).
+        code = keep_entry(value)
+        if code is None or regional(code):
+            return (f"{key} must be one language code (eng, fre, jpn) without "
+                    f"a region, not {value!r}")
     if kind == "select":
         allowed = [o["value"] for o in entry.get("options", [])]
         if value not in allowed:
@@ -542,6 +561,9 @@ def _json_kind(value: Any) -> str:
 # two keep lists' language picker (LanguageKeepInput.jsx). Built once; both
 # entries carry the same lists.
 _KEEP_LIST_CHOICES = keep_list_choices()
+
+# The same languages without the regions, for picking one (LanguageSelect.jsx).
+_LANGUAGE_CHOICES = language_choices()
 
 SETTINGS_SCHEMA = [
     # ── Library ────────────────────────────────────────────────────────────
@@ -834,11 +856,10 @@ SETTINGS_SCHEMA = [
         "group":       "Metadata",
         "label":       "Primary Language",
         "type":        "string",
-        "placeholder": "eng",
-        "description": "Language code to apply to undefined tracks "
-                       "(e.g. eng, fre, jpn). A two-letter code (en) is saved "
-                       "as its three-letter form (eng), which is what gets "
-                       "written into the file.",
+        "choices":     _LANGUAGE_CHOICES,
+        "description": "The language to give undefined tracks, picked by "
+                       "name or code. Its three-letter code (eng, fre, jpn) "
+                       "is what gets written into the file.",
     },
     # ── Audio ──────────────────────────────────────────────────────────────
     {

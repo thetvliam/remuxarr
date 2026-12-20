@@ -80,6 +80,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SubtitleLanguageReviewSection } from "../SubtitleLanguageReviewSection";
 import { AudioLanguageReviewSection } from "../AudioLanguageReviewSection";
 import { ThemeProvider } from "../../../theme";
+import CHOICES from "../../settings/__tests__/fixtures/languageChoices.json";
 
 const API = "http://backend";
 
@@ -121,10 +122,15 @@ const setup = (items = ITEMS, reviewRefreshKey = 0,
     <ThemeProvider>
     <SubtitleLanguageReviewSection api={API}
                                    toast={(msg, tone) => toasts.push([msg, tone])}
-                                   reviewRefreshKey={reviewRefreshKey} />
+                                   reviewRefreshKey={reviewRefreshKey}
+                                   languageChoices={CHOICES} />
     </ThemeProvider>,
   );
 };
+
+/** The dropdown that filters the list by its current tag, not the box that
+ *  says what to set. */
+const filterBox = () => screen.getByRole("combobox", { name: /^Filter by/ });
 
 /** GET requests issued so far — one per list fetch. */
 const listFetches = () => calls.filter(c => c.method === "GET").length;
@@ -255,10 +261,6 @@ describe("applying", () => {
 
     const boxes = await screen.findAllByRole("checkbox");
     await user.click(boxes[2]);            // the dub track, flag 12
-    // Cleared first: the field is pre-filled, so typing appends and the
-    // request goes out with "engeng".
-    await user.clear(screen.getByPlaceholderText(/eng/i));
-    await user.type(screen.getByPlaceholderText(/eng/i), "eng");
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
     await waitFor(() => expect(calls.some(c => c.url.includes("/apply"))).toBe(true));
@@ -272,10 +274,6 @@ describe("applying", () => {
     const boxes = await screen.findAllByRole("checkbox");
     await user.click(boxes[1]);
     await user.click(boxes[3]);
-    // Cleared first: the field is pre-filled, so typing appends and the
-    // request goes out with "engeng".
-    await user.clear(screen.getByPlaceholderText(/eng/i));
-    await user.type(screen.getByPlaceholderText(/eng/i), "eng");
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
     await waitFor(() => expect(calls.some(c => c.url.includes("/apply"))).toBe(true));
@@ -911,7 +909,7 @@ describe("the ticks across refreshes", () => {
     await screen.findAllByRole("checkbox");
     await user.click(trackBoxes()[0]);
 
-    await user.selectOptions(screen.getByRole("combobox"), "und");
+    await user.selectOptions(filterBox(), "und");
     await waitFor(() => expect(listFetches()).toBe(2));
 
     await waitFor(() => expect(ticked()).toEqual([false, false, false]));
@@ -934,83 +932,72 @@ describe("the ticks across refreshes", () => {
 });
 
 
-describe("the language code box", () => {
-  /* A free-text box with placeholder "eng" and no pattern. Whatever was typed
-   * was sent, saved as the override, written into the extracted subtitle's
-   * filename and set as the track's language in the file — which is what Plex
-   * reads. The backend refuses a bad code now, but a 400 surfaces here as
-   * "Failed to set subtitle language on 1 file", which says nothing about
-   * why, so the box has to say it before the request goes out.
-   *
-   * Mutation, 4 applied 4 killed: the validity check dropped from the
-   * button's disabled condition, the pattern loosened to search, the hint
-   * shown whenever the code is invalid including empty, and the hint removed. */
+describe("the language to set", () => {
+  /* Picked from a list (LanguageSelect, whose own tests cover the picking).
+   * It was a text box, checked for the shape of a code because a 400 from
+   * the endpoint surfaces here only as "Failed to set subtitle language on
+   * 1 file". These pin that what is picked, or typed so that it can mean one
+   * language only, is what is sent. */
 
-  const selectOne = async (user) => {
-    const boxes = await screen.findAllByRole("checkbox");
-    await user.click(boxes[1]);
-  };
-
-  /* The box is pre-filled with "eng", so typing appends. Without the clear,
-   * "english" becomes "engenglish" — still invalid, so the refusal tests
-   * passed while exercising a different string than the one they name, and
-   * the acceptance tests produced "engeng" and failed. */
-  const enterCode = async (user, code) => {
-    const box = await screen.findByPlaceholderText("eng");
-    await user.clear(box);
-    if (code) await user.type(box, code);
-  };
-
-  it("will not send a code that is not one", async () => {
+  it("starts on English, which a tick is enough to send", async () => {
     setup();
     const user = userEvent.setup();
-    await selectOne(user);
+    expect(await screen.findByRole("combobox", { name: "Set subtitle language to" }))
+      .toHaveValue("English");
 
-    await enterCode(user, "english");
+    await user.click((await screen.findAllByRole("checkbox"))[1]);
+    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    expect(screen.getByRole("button", { name: /SET LANGUAGE/ })).toBeDisabled();
+    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "eng" }));
   });
 
-  it.each([["eng"], ["en"], ["cym"]])("allows %s", async (code) => {
-    /* The check is on shape, not membership: a code no table knows is still
-     * a code. The server stores each as ISO 639-2/B (app/core/langcodes.py),
-     * so en is saved as eng and cym, Welsh's other three-letter code, as wel. */
+  it("sends the language picked", async () => {
     setup();
     const user = userEvent.setup();
-    await selectOne(user);
+    await user.click((await screen.findAllByRole("checkbox"))[1]);
 
-    await enterCode(user, code);
+    await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), "wel{Enter}");
+    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    expect(screen.getByRole("button", { name: /SET LANGUAGE/ })).toBeEnabled();
+    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "wel" }));
   });
 
-  it("says why the button is dead", async () => {
-    /* A disabled control with no explanation is the thing this is meant to
-     * avoid — the user would be left retyping a code that is already right
-     * as far as they can tell. */
+  it("sends the language typed and not picked", async () => {
+    /* The button names no language, so what goes out has to be what the box
+     * shows once focus has left it. */
     setup();
     const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("checkbox"))[1]);
 
-    await enterCode(user, "en-GB");
+    await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), "wel");
+    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    expect(screen.getByText(/2- or 3-letter/i)).toBeTruthy();
+    await waitFor(() => expect(bodyOf("/apply").target_language).toBe("wel"));
+    expect(screen.getByRole("combobox", { name: "Set subtitle language to" })).toHaveValue("Welsh");
   });
 
-  it("stays quiet for the default value and for an emptied box", async () => {
-    /* The box ships holding "eng", which is valid, and clearing it is how a
-     * user starts typing another code — neither is a mistake. Scolding
-     * someone mid-keystroke is worse than saying nothing. */
+  it("sends nothing while the text names no one language", async () => {
+    /* Pressing the button is what takes focus from the box, so the box can
+     * have nothing to set only once the press has begun. */
     setup();
     const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("checkbox"))[1]);
+    const box = screen.getByRole("combobox", { name: "Set subtitle language to" });
+    const button = screen.getByRole("button", { name: /SET LANGUAGE/ });
 
-    await screen.findByPlaceholderText("eng");
-    expect(screen.queryByText(/2- or 3-letter/i)).toBeNull();
+    await user.type(box, "ndebele");
+    await user.click(button);
 
-    await enterCode(user, "");
+    expect(button).toBeDisabled();
+    expect(box).toHaveValue("ndebele");
+    expect(calls.some(c => c.url.includes("/apply"))).toBe(false);
 
-    expect(screen.queryByText(/2- or 3-letter/i)).toBeNull();
-    // Empty is not valid either, so the button is still dead — just quietly.
-    expect(screen.getByRole("button", { name: /SET LANGUAGE/ })).toBeDisabled();
+    // Escape gives the language back, and the button with it.
+    await user.click(box);
+    await user.keyboard("{Escape}");
+    await user.click(button);
+
+    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "eng" }));
   });
 });
 
@@ -1081,7 +1068,7 @@ describe("the heading badge", () => {
 
     // The options are built from the facets, which arrive with the response.
     await screen.findByRole("option", { name: /und/ });
-    await user.selectOptions(screen.getByRole("combobox"), "und");
+    await user.selectOptions(filterBox(), "und");
 
     expect(await screen.findByText("2 of 57", { selector: "span" })).toBeTruthy();
   });
@@ -1102,7 +1089,7 @@ describe("the heading badge", () => {
 
     // Now a fetch that does not complete.
     await screen.findByRole("option", { name: /und/ });
-    await user.selectOptions(screen.getByRole("combobox"), "und");
+    await user.selectOptions(filterBox(), "und");
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
 
     /* Mid-flight the hook has reset `total` to 0, so the badge reads

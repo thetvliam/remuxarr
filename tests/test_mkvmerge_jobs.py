@@ -15,7 +15,7 @@ own checks is not retried.
 Every file here is built with FFmpeg and MKVToolNix; the tests skip without
 them. CI installs both, the releases the image ships.
 
-Verified by mutation, 19 applied, 17 killed, 2 retired. Run first against
+Verified by mutation, 20 applied, 18 killed, 2 retired. Run first against
 the suite as it stood before this file, two (the job never planning
 mkvmerge, and a refusal by the job's checks retried) survived all 3063
 tests: no earlier fixture can reach this path, as FFmpeg writes none of
@@ -34,6 +34,8 @@ what mkvmerge is used for. Killed now, each by the test for its behaviour:
   • the subtitle pass's temps left behind when it fails
   • mkvmerge's progress lines not read
   • the second run's progress not starting where the first ended
+  • the job left out of the line that logs a failed subtitle pass (added
+    later, and surviving the suite of its own day first)
 
 Retired: removing the temps after mkvmerge's attempt failed or was thrown
 away in an extracting job changed nothing, as the runner removes every
@@ -222,22 +224,29 @@ def test_a_language_code_mkvmerge_would_rewrite_keeps_the_file_with_ffmpeg(tmp_p
 
 # ── A job that extracts subtitles ────────────────────────────────────────────
 
-def test_an_extracting_job_writes_its_sidecars_with_ffmpeg_and_its_file_with_mkvmerge(tmp_path):
+def test_an_extracting_job_writes_its_sidecars_with_ffmpeg_and_its_file_with_mkvmerge(tmp_path, caplog):
     source = _source(tmp_path)
     srt = tmp_path / "film.en.srt"
     extract = Action(action_type="extract_subtitle", description="extract", track_type="subtitle",
                      stream_index=5, external_path=str(srt))
     seen = []
 
-    result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
-        str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7302,
-        progress_callback=_run_progress(seen), before_staging=Hook()))
+    with caplog.at_level(logging.INFO, logger="app.core.ffmpeg"):
+        result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
+            str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7302,
+            progress_callback=_run_progress(seen), before_staging=Hook()))
 
     assert result.success, result.error
     assert extracted[0].success and srt.read_text().strip().endswith("Cafe")
     assert _writer(source).startswith("mkvmerge")
     assert _languages(source) == ["und", "en-GB", "es-419", "es-ES"]
     assert _temps(7302) == []
+    # Each line for what was written names the job, for the log viewer. The
+    # mutants are recorded in test_timeout_logging.
+    size = os.path.getsize(source) / 1024 / 1024
+    assert [r.getMessage() for r in caplog.records if " → " in r.getMessage()] == [
+        f"Job 7302: mkvmerge success → {source} ({size:.1f} MB)",
+        f"Job 7302: subtitle extracted → {srt}"]
     assert seen and max(seen) == ff.subprocess_percent(100.0)
     assert seen == sorted(seen)
 
@@ -374,13 +383,14 @@ def test_an_extracting_job_that_falls_back_runs_the_combined_pass(tmp_path, capl
     assert _temps(7308) == []
 
 
-def test_a_subtitle_pass_that_fails_ends_the_job_as_a_combined_run_would(tmp_path):
+def test_a_subtitle_pass_that_fails_ends_the_job_as_a_combined_run_would(tmp_path, caplog):
     """
     The Latin-1 English subtitle is the one extracted here: FFmpeg cannot
     decode it to SRT, so the subtitle pass fails with FFmpeg's own error,
     which the worker turns into a review (_is_subtitle_encoding_failure),
     as it does for a combined run. Nothing is left behind, and the source
-    is untouched.
+    is untouched. The log has that error under the job's number, which is how
+    the log viewer finds it from the job.
     """
     from app.core.worker import _is_subtitle_encoding_failure
 
@@ -390,12 +400,15 @@ def test_a_subtitle_pass_that_fails_ends_the_job_as_a_combined_run_would(tmp_pat
     extract = Action(action_type="extract_subtitle", description="extract", track_type="subtitle",
                      stream_index=5, external_path=str(srt))
 
-    result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
-        str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7310,
-        before_staging=Hook()))
+    with caplog.at_level(logging.ERROR, logger="app.core.ffmpeg"):
+        result, extracted = asyncio.run(ff.execute_ffmpeg_combined(
+            str(source), str(source), _decision(extract), TRACKS, [(5, str(srt))], 7310,
+            before_staging=Hook()))
 
     assert not result.success and not extracted[0].success
     assert _is_subtitle_encoding_failure(result.error), result.error
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        f"Job 7310: FFmpeg (subtitles for mkvmerge) failed: {result.error}"]
     assert not srt.exists()
     assert source.read_bytes() == before
     assert _temps(7310) == []
