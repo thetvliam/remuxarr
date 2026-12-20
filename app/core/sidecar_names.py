@@ -43,6 +43,12 @@ original name still has the region, for when that name is put back. A
 three-letter code that has one already (Movie.spa-419.srt) keeps it on the
 way to two letters.
 
+Only a region or a script goes. Anything else joined to the code stays, as
+it says what the file is: Sonarr reads Movie.en-forced.srt as English,
+forced (LanguageParser.cs, at 5c6c271). While everything after the hyphen
+went, that file became Movie.eng.srt and the full Movie.en.srt beside it,
+second to the name, Movie.eng.2.srt.
+
 Each rename is recorded (RenamedSidecar), so a later step can put the
 original name back once Sonarr or Radarr has scanned since: before that
 scan, the original name is still the path on record for the old video, and
@@ -76,6 +82,16 @@ SUBTITLE_EXTENSIONS = frozenset({
 _TAGGED = re.compile(r"^([A-Za-z]{2,3})(-[A-Za-z0-9-]+)$")
 _NUMBERED = re.compile(r"\.\d+$")
 
+# What a region looks like, and the scripts, which no shape tells from a word
+# of four letters ("en-full"): the ones the keep lists offer. A rarer one
+# (az-Arab) stays in the name.
+_REGION = re.compile(r"^(?:[A-Za-z]{2}|[0-9]{3})$")
+_SCRIPTS = frozenset(subtag for code, _label in langcodes.COMMON_REGIONS
+                     for subtag in code.split("-")[1:] if len(subtag) == 4)
+# Hearing-impaired flags with a region's shape (Jellyfin reads both,
+# NamingOptions.cs at 6d6fd2e; Sonarr reads cc).
+_FLAGS_LIKE_REGIONS = frozenset({"cc", "hi"})
+
 
 def _extension(name: str) -> str | None:
     lower = name.lower()
@@ -104,14 +120,28 @@ def sidecars_beside(video_path: str) -> list[str]:
     )
 
 
+def _without_region(rest: str) -> str:
+    """What follows a language code ("-Hant-TW-forced") without the script
+    and the region it starts with ("-forced")."""
+    parts = rest.split("-")[1:]
+    if parts and parts[0].title() in _SCRIPTS:
+        parts.pop(0)
+    if (parts and _REGION.match(parts[0])
+            and parts[0].lower() not in _FLAGS_LIKE_REGIONS):
+        parts.pop(0)
+    return "".join(f"-{part}" for part in parts)
+
+
 def other_code(token: str) -> str | None:
     """The other form of one language code, or None if it has none."""
     tagged = _TAGGED.match(token)
     if tagged:
-        language, region = tagged.groups()
+        language, rest = tagged.groups()
         swapped = other_code(language)
-        # Kept on a two-letter code only: see the module docstring.
-        return swapped + region if swapped and len(swapped) == 2 else swapped
+        if swapped is None:
+            return None
+        # A region is kept on a two-letter code only: see the module docstring.
+        return swapped + (rest if len(swapped) == 2 else _without_region(rest))
     code = token.lower()
     if len(code) == 2:
         return langcodes.TWO_LETTER.get(code)

@@ -96,6 +96,26 @@ as it was; the other two survived all of it:
                                              zh-Hant-TW), and the pair
   • the region dropped on two letters too  → the names (spa-419)
   • no check that the code has another form → the names (fil-PH)
+
+Then nothing but a region or a script leaving it, as the change above took
+whatever followed the hyphen: "en-forced" lost "forced". Verified by
+mutation, 7 applied, 7 killed, all by the names. Baseline: this module
+before, the only one of the suite's whose tests reach the changed lines
+(recorded over a full run). Five survived it; a script kept, and a region
+after a script kept, were caught there by X.zh-Hant-TW.srt:
+
+  • whatever follows the code dropped        → the names (en-forced and the
+                                               rest), and the forced one
+                                               beside the full one
+  • cc and hi taken as regions               → the names (en-hi, en-cc)
+  • any word of four letters dropped         → the names (en-full)
+  • a region kept before another word        → the names (pt-BR-forced)
+  • a script known in one case only          → the names (zh-hans)
+  • a script kept                            → the names (zh-Hant-TW)
+  • a region after a script kept             → the names (zh-Hant-TW)
+
+The three mutants of the change above were run again on this code and
+killed.
 """
 import asyncio
 import json
@@ -462,6 +482,13 @@ def test_a_revert_that_could_not_remove_the_processed_file_renames_nothing(lib, 
     ("X.zh-Hant-TW.srt", "X.chi.srt"),
     ("X.spa-419.srt", "X.es-419.srt"),       # and kept on two, where it does
     ("X.fil-PH.srt", None),                  # no two-letter code, region or not
+    ("X.zh-hans.srt", "X.chi.srt"),          # a script, in either case
+    ("X.en-forced.srt", "X.eng-forced.srt"),   # not a region: it says what
+    ("X.en-commentary.srt", "X.eng-commentary.srt"),   # the file is
+    ("X.en-full.srt", "X.eng-full.srt"),     # four letters, and no script
+    ("X.en-hi.srt", "X.eng-hi.srt"),         # two, as a region has, but flags
+    ("X.en-cc.srt", "X.eng-cc.srt"),
+    ("X.pt-BR-forced.srt", "X.por-forced.srt"),   # the region alone goes
     ("X.EN.SRT", "X.eng.SRT"),
     ("X.en.idx", "X.eng.idx"),
     ("X.en.utf-8", "X.eng.utf-8"),
@@ -554,6 +581,16 @@ def test_two_names_that_would_swap_are_both_numbered_past(folder):
                                    ("X.eng.srt", "X.en.2.srt")]
     assert folder.text("X.eng.2.srt") == "text of X.en.srt"
     assert folder.text("X.en.2.srt") == "text of X.eng.srt"
+
+
+def test_a_forced_subtitle_does_not_take_the_full_ones_name(folder):
+    """"en-forced" comes first by name. With the word after the hyphen taken
+    for a region it became X.eng.srt, and the full subtitle X.eng.2.srt."""
+    held = folder.put("X.en-forced.srt", "X.en.srt")
+
+    assert folder.rename(held) == [("X.en-forced.srt", "X.eng-forced.srt"),
+                                   ("X.en.srt", "X.eng.srt")]
+    assert folder.text("X.eng.srt") == "text of X.en.srt"
 
 
 def test_a_regional_subtitle_and_the_plain_one_both_survive_the_rename(folder):
