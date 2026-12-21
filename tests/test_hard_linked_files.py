@@ -19,7 +19,7 @@ in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
 test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
 App, useAppData and useActions' own tests.
 
-Verified by mutation, 60 applied, 60 killed, here and in the files above.
+Verified by mutation, 63 applied, 63 killed, here and in the files above.
 Forty are the hold's, six AC3 Forge's, eight a file that cannot be read's and
 two the setting changing part-way through. Of the forty, thirty-eight ran
 against the whole suite before these tests existed, with five test rigs that
@@ -79,6 +79,13 @@ writes again, read for an answer that queues nothing, and a dry run held all the
 same. The fourth, the dry-run flag from the file's scan used in place of the
 setting now, was killed there already (test_plex_after_review.py's dry-run
 job), so it is not claimed.
+
+That change read the settings before the count as well, outside the lock, and
+one changed while the disk answered was missed. Of three mutants, run first
+against the files that reach a hold, two survived and are each killed by a test
+written for it: Hold Hard-Linked Files, and Dry Run, read before the count. The
+third, the count passed in and not used, was killed already by the test that
+the count is read before the writes. The four above were run again: all killed.
 """
 import asyncio
 import errno
@@ -661,6 +668,30 @@ def test_a_review_answer_that_skips_the_file_does_not_read_its_links(lib, monkey
 
     assert asked == []
     assert lib.item("Linked.mkv").status == "skipped"
+
+
+@pytest.mark.parametrize("changed, now", [
+    ({"hold_hard_linked_files": False}, (False, False)),
+    ({"dry_run_mode": True}, (False, True)),
+], ids=["Hold turned off", "Dry Run turned on"])
+def test_a_setting_changed_while_the_links_are_read_counts(lib, monkeypatch, changed, now):
+    """A disk that is asleep takes seconds to give the link count. Decided
+    from the settings as they were before it, a job stayed held with Hold
+    Hard-Linked Files off until the next scan."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+
+    def count(_path):
+        lib.settings(**changed)
+        return 2
+
+    monkeypatch.setattr(hard_links, "link_count", count)
+    _answered_in_review(lib, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
+
+    with lib.Session() as db:
+        row = db.query(QueueItem).one()
+        assert (row.held_for_links, row.is_dry_run) == now
 
 
 def test_a_review_answer_does_not_hold_a_dry_run(lib):

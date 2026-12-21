@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core import hard_links
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
 from app.core.hard_links import must_hold
 from app.core.langcodes import regional
@@ -257,11 +258,9 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
     # Read before the writes below. The first of them takes SQLite's write
     # lock, held until /review/apply commits this file, and the link count is
     # a stat of the file: with it slowed to 2 s, another save waited 2.04 s.
-    # Only for an answer that goes on to a job, as no other outcome asks.
-    # Honor dry_run_mode as it stands NOW, not as it was when the file was
-    # originally scanned.
-    dry_run = _current_dry_run_mode(db)
-    held = decision.should_process and must_hold(get_app_settings(db), media.path, dry_run)
+    # Only for an answer that goes on to a job, as no other outcome asks. The
+    # settings that decide with it are read after the writes: see must_hold.
+    links = hard_links.link_count(media.path) if decision.should_process else None
 
     _upsert_language_flags(db, media, decision)
     _clear_stale_status_records(db, media.id, ("skipped", "manual_review"),
@@ -282,8 +281,11 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
     item.reason = decision.reason
     item.review_subtitles = None
     item.review_reason = None
-    item.is_dry_run = dry_run
-    item.held_for_links = held
+    # Honor dry_run_mode as it stands NOW, not as it was when the file
+    # was originally scanned.
+    item.is_dry_run = _current_dry_run_mode(db)
+    item.held_for_links = must_hold(get_app_settings(db), media.path,
+                                    item.is_dry_run, links)
     if item.held_for_links:
         item.is_new_file = False
     media.status = "queued"
