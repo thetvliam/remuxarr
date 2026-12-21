@@ -79,6 +79,20 @@
  * Thirteen of the earlier mutants, in code this touched, were run again and
  * killed. That the click went through while the text was dropped on leaving,
  * with the button greyed until then, was seen in Chromium by mouse.
+ *
+ * Then Tab closing the list before focus moves, which LanguageSearch does for
+ * the keep lists as well (K: "closes the list before Tab moves focus on").
+ * Verified by mutation, 4 applied, 3 killed, 1 equivalent. Baseline: every
+ * settings and review test and App.test.jsx with the new code, where all
+ * four survived:
+ *
+ *   • the Tab branch removed                   → leaving by Tab, K
+ *   • a box that holds one language left out   → leaving by Tab
+ *   • a keep list left out                     → K
+ *   • a state change without flushSync         → equivalent: jsdom's events
+ *     run in act(), which draws before focus moves, and in Chromium 158 the
+ *     list was gone in time as well (measured with a build of it). Kept for
+ *     the order it makes explicit.
  */
 import { useState } from "react";
 
@@ -328,6 +342,27 @@ describe("typed and not picked", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       '"es-419" is not a language code (eng, fre, jpn), and a region cannot be set here');
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("leaving by Tab", () => {
+  it("closes the list before focus moves, and goes on to what comes next", async () => {
+    /* With a list long enough to scroll open, Chromium's Tab left focus on
+     * nothing (LanguageSearch's onKey has the measurements). jsdom's Tab
+     * never goes to the list, so what is pinned is the list being gone by
+     * the time the box loses focus: it was still there. */
+    const { onChange, user } = setup("ger");
+    await user.click(box());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    let listOnLeaving = "not left";
+    box().addEventListener("blur", () => { listOnLeaving = screen.queryByRole("listbox"); });
+
+    await user.tab();
+
+    expect(listOnLeaving).toBeNull();
+    expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+    expect(box()).toHaveValue("German");
+    expect(onChange.mock.calls.filter(([code]) => code !== "ger")).toEqual([]);
   });
 });
 

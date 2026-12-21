@@ -382,6 +382,22 @@ describe("the search", () => {
 
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
+
+  it("closes the list before Tab moves focus on", async () => {
+    /* As a box that holds one language does: see LanguageSelect.test.jsx,
+     * "leaving by Tab". */
+    const { onChange, user } = setup(["eng"]);
+    await user.click(box());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    let listOnLeaving = "not left";
+    box().addEventListener("blur", () => { listOnLeaving = screen.queryByRole("listbox"); });
+
+    await user.tab();
+
+    expect(listOnLeaving).toBeNull();
+    expect(box()).not.toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });
 
 describe("layout", () => {
