@@ -193,6 +193,7 @@ def scan_library(
     progress_callback=None,   # optional: callable(scanned: int, total: int)
     cancel_check=None,        # optional: callable() -> bool, checked per-file; True = stop
     recheck:     bool = False,
+    stats:       ScanStats | None = None,
 ) -> ScanStats:
     """
     Walk every path and process each media file.
@@ -217,8 +218,12 @@ def scan_library(
         cancelling mid-scan can leave a partial or corrupt state. Sets
         ScanStats.cancelled so the caller can distinguish an early stop
         from a normal, complete finish.
+    stats : ScanStats | None
+        Counted into as the walk goes, and returned. The scan route passes
+        its own so progress_callback can read the counts so far; otherwise a
+        new one.
     """
-    stats    = ScanStats()
+    stats    = stats if stats is not None else ScanStats()
     app_cfg  = get_app_settings(db)
     dry_run  = app_cfg.get("dry_run_mode", False)
     scan_label = "full" if force_probe else ("re-check" if recheck else "delta")

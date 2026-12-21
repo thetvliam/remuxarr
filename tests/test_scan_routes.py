@@ -47,6 +47,25 @@ hand-ons, added with the re-check scan, before theirs:
 
 Each test names the one it closes.
 
+The progress broadcast carries queue_changes, which tells the dashboard to
+read the Queue again. Verified by mutation, 7 applied, 7 killed, each run
+first against the two test files that reach the broadcast and
+test_ws_manager, with only the two tests that pin the broadcast's keys
+brought up to date:
+
+  the key left out of the broadcast                  killed by those two
+  files queued not counted                           killed
+  files sent to review not counted                   killed
+  files skipped not counted                          killed
+  errors counted                                     killed
+  files held back counted                            killed
+  the route's ScanStats not handed to scan_library   killed
+
+The first was already killed by the two updated tests and is theirs; the
+other six survived them and are killed by test_the_progress_broadcast_
+counts_what_the_scan_did_to_the_queue. scan_library's side, filling the
+ScanStats it is given, is in test_scan_library.py.
+
 The thread is never started here. trigger_scan is asserted on what it hands
 to Thread(), and _run_scan is called directly, because starting a real
 thread and waiting for it turns every assertion into a race and the two
@@ -413,7 +432,36 @@ def test_the_last_file_always_gets_a_progress_broadcast(thread_rig):
     progress = [b for b in thread_rig["broadcasts"]
                 if b["event"] == "scan_progress"]
     assert progress[-1] == {"event": "scan_progress", "scanned": 34,
-                            "total": 34}
+                            "total": 34, "queue_changes": 0}
+
+
+def test_the_progress_broadcast_counts_what_the_scan_did_to_the_queue(thread_rig):
+    """
+    queue_changes is what tells the dashboard to read the Queue again: files
+    queued, sent to review or skipped, the outcomes that can add, replace or
+    remove a row of its list. Every counter gets a value of its own, so a
+    part left out or one added changes the sum, including those that must
+    not count: an error, a file held back, an unchanged file.
+
+    The counts go into the ScanStats scan_library was handed, as the real
+    walk puts them. One the route did not hand over is one its broadcast
+    never reads, and the sum stays 0.
+    """
+    from app.core.scanner import ScanStats
+
+    scan_routes._run_scan(["/media"], False, object())
+    kwargs = thread_rig["scan_kwargs"]
+    walked = kwargs.get("stats") or ScanStats()
+    walked.queued, walked.manual_review, walked.skipped = 1, 2, 4
+    walked.errors, walked.held, walked.unchanged = 8, 16, 32
+    walked.new, walked.changed, walked.excluded = 64, 128, 256
+    walked.removed, walked.total = 512, 1024
+
+    kwargs["progress_callback"](10, 100)
+
+    progress = [b for b in thread_rig["broadcasts"]
+                if b["event"] == "scan_progress"]
+    assert progress[-1]["queue_changes"] == 1 + 2 + 4
 
 
 def test_the_worker_is_paused_only_when_auto_start_is_off(thread_rig,

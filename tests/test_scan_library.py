@@ -116,12 +116,18 @@ place, which resets the objects and leaves the failed transaction. The
 first and third are killed by both tests. The second is killed only by the
 half-written record, as a ValueError is not a database error, which is why
 that test exists.
+
+One more came with the scan route handing scan_library a ScanStats of its
+own, which it reads while the walk goes to tell the dashboard when the
+Queue has changed. Verified by mutation, 1 applied, 1 killed, surviving
+first the 39 test files that reach that line: a new ScanStats made whatever
+was given, killed by test_the_counts_go_into_a_scanstats_it_is_given.
 """
 import os
 
 import pytest
 
-from app.core.scanner import scan_library
+from app.core.scanner import ScanStats, scan_library
 
 
 @pytest.fixture
@@ -388,6 +394,27 @@ def test_progress_is_reported_against_the_real_total(db, tmp_path,
     scan_library(db, [lib], progress_callback=lambda s, t: seen.append((s, t)))
 
     assert seen == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_the_counts_go_into_a_scanstats_it_is_given(db, tmp_path, monkeypatch):
+    """
+    Closes: a new ScanStats made whatever was given.
+
+    The scan route hands scan_library a ScanStats of its own and reads it
+    from progress_callback, to tell the dashboard when the Queue has
+    changed, so the counts have to be in it while the walk goes, not only in
+    what is returned at the end.
+    """
+    _record_processed(monkeypatch)
+    lib = _library(tmp_path, "tv", "A.mkv", "B.mkv", "C.mkv")
+    given = ScanStats()
+    seen: list[int] = []
+
+    returned = scan_library(db, [lib], stats=given,
+                            progress_callback=lambda s, t: seen.append(given.total))
+
+    assert seen == [1, 2, 3]
+    assert returned is given
 
 
 @pytest.mark.parametrize("inner_first", [False, True], ids=["outer-first", "inner-first"])

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { DEFAULT_API } from "../constants";
 import { basename } from "../utils";
 import { useWebSocket } from "./useWebSocket";
@@ -297,6 +297,14 @@ export function useAppData() {
         return () => clearInterval(id);
       }, [scanning, api]);
 
+      /* What the scan in progress had done to the Queue at its last
+       * progress message: scan_progress's queue_changes, which scan.py
+       * explains. The list is read again only when that moves. Reading it on
+       * every message sent the whole list every ten files: with 2,000 files
+       * in review, 61 requests of 1.5 MB in a scan of 660 unchanged files,
+       * the last answered over a minute after the scan ended. */
+      const scanQueueChanges = useRef(0);
+
       /* ── WebSocket event handler ──────────────────────────────────────────── */
       const onWsMsg = useCallback((msg) => {
         switch (msg.event) {
@@ -413,12 +421,15 @@ export function useAppData() {
             break;
 
           case "scan_started":
+            scanQueueChanges.current = 0;
             setScanning(true);
             setScanProgress(null);
             break;
 
           case "scan_progress":
             setScanProgress({ scanned: msg.scanned, total: msg.total });
+            if (msg.queue_changes === scanQueueChanges.current) break;
+            scanQueueChanges.current = msg.queue_changes;
             fetch(`${api}/api/queue/`).then(r => r.json())
             .then(d => { if (Array.isArray(d)) setQueue(d); })
             .catch(() => {});

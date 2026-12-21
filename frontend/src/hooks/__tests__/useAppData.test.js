@@ -1188,6 +1188,65 @@ describe("useAppData — scan_completed toast", () => {
 });
 
 /**
+ * During a scan the Queue is read again only when the scan has changed it:
+ * scan_progress carries queue_changes, the files queued, sent to review or
+ * skipped so far (scan.py says why those). Reading it on every message sent
+ * the whole list every ten files, and files in review stay listed until
+ * someone answers them: with 2,000 of them, 61 requests of 1.5 MB in a scan
+ * of 660 unchanged files.
+ *
+ * Verified by mutation, 3 applied, 3 killed, each surviving this file and
+ * App.test.jsx first, the two that can reach the handler:
+ *
+ *   • the comparison removed, reading on every message   → the first test
+ *   • the count not recorded, reading on every message
+ *     once the scan has changed anything                 → the first test
+ *   • the count not reset when a scan starts             → the second test
+ */
+describe("useAppData — the Queue during a scan", () => {
+  const queueRequests = () =>
+    fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/queue/")).length;
+  const progress = (scanned, queueChanges) =>
+    ({ event: "scan_progress", scanned, total: 100, queue_changes: queueChanges });
+
+  it("is read again when the scan has changed it, and not otherwise", async () => {
+    await mount();
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    const before = queueRequests();
+
+    await act(async () => { ws.onMessage(progress(10, 0)); });
+    expect(queueRequests()).toBe(before);
+
+    await act(async () => { ws.onMessage(progress(20, 2)); });
+    expect(queueRequests()).toBe(before + 1);
+
+    await act(async () => { ws.onMessage(progress(30, 2)); });
+    expect(queueRequests()).toBe(before + 1);
+
+    await act(async () => { ws.onMessage(progress(40, 3)); });
+    expect(queueRequests()).toBe(before + 2);
+  });
+
+  it("counts each scan from nothing", async () => {
+    /* The second scan has done as much by its first message as the first
+     * had by its last, and that is still a change for the second. */
+    await mount();
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    await act(async () => { ws.onMessage(progress(10, 3)); });
+    await act(async () => {
+      ws.onMessage({ event: "scan_completed", queued: 3, manual_review: 0,
+        errors: 0, total: 10, removed: 0, cancelled: false });
+    });
+    const afterFirst = queueRequests();
+
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    await act(async () => { ws.onMessage(progress(10, 3)); });
+
+    expect(queueRequests()).toBe(afterFirst + 1);
+  });
+});
+
+/**
  * The worker pauses itself in two cases the header did not cause: auto-start
  * turned off from somewhere else, and a run started with Resume while
  * auto-start is off reaching the end of the queue. It says so with
