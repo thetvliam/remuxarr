@@ -204,12 +204,14 @@ def test_applying_consumes_only_the_flag_it_answered(db, monkeypatch, tmp_path):
     db.add(media)
     db.commit()
 
-    for stream_index, suffix in ((2, "forced"), (3, "dub"), (4, "sdh")):
-        srt = tmp_path / f"Show.und.{suffix}.srt"
+    for stream_index, name, title in ((2, "Show.und.forced.srt", "forced"),
+                                      (3, "Show.dubtitle.und.srt", "dub"),
+                                      (4, "Show.und.sdh.srt", "sdh")):
+        srt = tmp_path / name
         srt.write_text("subtitle")
         db.add(Track(file_id=media.id, stream_index=stream_index,
                      track_type="subtitle", codec="subrip", language="und",
-                     title=suffix))
+                     title=title))
         db.add(SubtitleLanguageFlag(
             file_id=media.id, stream_index=stream_index,
             detected_language="und", extracted_path=str(srt)))
@@ -225,7 +227,7 @@ def test_applying_consumes_only_the_flag_it_answered(db, monkeypatch, tmp_path):
         "answering one track either took the others' questions with it or "
         "left its own behind"
     )
-    assert (tmp_path / "Show.en.dub.srt").exists()
+    assert (tmp_path / "Show.dubtitle.en.srt").exists()
     assert (tmp_path / "Show.und.forced.srt").exists()
 
 
@@ -364,7 +366,7 @@ def test_the_manual_rename_uses_the_same_code_as_the_automatic_path(tmp_path):
 
     flag = types.SimpleNamespace(detected_language="und",
                                  extracted_path=extracted, file_id=1)
-    manual = _rename_extracted_subtitle(flag, "eng")
+    manual = _rename_extracted_subtitle(flag, "eng", media)
 
     assert manual == automatic, (
         "the manual and automatic fixes name the same track differently"

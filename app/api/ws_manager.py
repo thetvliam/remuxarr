@@ -23,7 +23,10 @@ Emitted by the routes:
 file_queued          { file_path, queue_item_id, reason }
                        — scan.py and webhooks.py, same shape from both
 scan_started         { }
-scan_progress        { scanned, total }
+scan_progress        { scanned, total, queue_changes }
+                       — queue_changes: files queued, sent to review or
+                         skipped so far; the Queue is read again when it
+                         moves
 scan_completed       { queued, manual_review, errors, total, removed,
                        cancelled, excluded }
                        — removed, cancelled and excluded are absent on the

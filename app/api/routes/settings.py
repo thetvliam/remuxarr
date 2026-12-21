@@ -964,7 +964,7 @@ SETTINGS_SCHEMA = [
         "options": [
             {
                 "value": "keep_both",
-                "label": "Keep both (save the extracted one as Movie.en.2.srt)",
+                "label": "Keep both (save the extracted one as Movie.2.en.srt)",
             },
             {
                 "value": "replace",
@@ -972,7 +972,7 @@ SETTINGS_SCHEMA = [
             },
             {
                 "value": "embedded_first",
-                "label": "Embedded first (the extracted one takes the name, the existing file moves to Movie.en.2.srt)",
+                "label": "Embedded first (the extracted one takes the name, the existing file moves to Movie.2.en.srt)",
             },
         ],
         "description": "What to do when extracting a subtitle would use a "

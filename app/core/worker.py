@@ -35,10 +35,10 @@ from app.core.recycle import delete_sidecar
 from app.core import revert_capture
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
-from app.core.sidecar_names import rename_after_path_change, sidecars_beside
+from app.core.sidecar_names import next_free_name, rename_after_path_change, sidecars_beside
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
 from app.core.radarr import notify_radarr, restore_movie_quality
-from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, next_free_srt_name, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
+from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, NotificationState, PlannedAction, PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import SessionLocal, get_app_settings
@@ -1357,7 +1357,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         if srt_mode != "embedded_first" or not paths:
             return None
         try:
-            moves = _move_aside(paths, {t.casefold() for t in extraction_targets})
+            moves = _move_aside(paths, input_path, {t.casefold() for t in extraction_targets})
         except OSError as exc:
             message = (f"Could not move an existing subtitle file aside to make "
                        f"room for the extracted one: {exc}. Nothing was replaced.")
@@ -2347,17 +2347,19 @@ def _files_the_job_will_create(extract_actions) -> list[str]:
     ]
 
 
-def _move_aside(paths: list[str], avoid: set[str]) -> list[tuple[str, str]]:
+def _move_aside(paths: list[str], video_path: str,
+                avoid: set[str]) -> list[tuple[str, str]]:
     """
     Move each file at `paths` to the next free numbered name beside it, for
     existing_srt_handling="embedded_first": the extracted subtitle takes the
     name and the file that held it is kept rather than overwritten.
 
-    Movie.en.srt goes to Movie.en.2.srt, or the first number after that
+    Movie.en.srt goes to Movie.2.en.srt, or the first number after that
     which is neither on disk nor in `avoid` (casefolded), which holds every
     name this job is about to write: a job extracting two English tracks
-    writes Movie.en.srt and Movie.en.2.srt, so the old file goes to .3. The
-    name is scanner.next_free_srt_name's.
+    writes Movie.en.srt and Movie.2.en.srt, so the old file goes to
+    Movie.3.en.srt. The name is sidecar_names.next_free_name's, and
+    `video_path` the video they are named after.
 
     Returns (old, new) for each file moved. A path holding nothing is
     skipped. If a move fails, the ones already made are put back before the
@@ -2368,7 +2370,7 @@ def _move_aside(paths: list[str], avoid: set[str]) -> list[tuple[str, str]]:
         for path in paths:
             if not os.path.exists(path):
                 continue
-            candidate = next_free_srt_name(path, avoid)
+            candidate = next_free_name(path, video_path, avoid)
             os.rename(path, candidate)
             moved.append((path, candidate))
     except OSError:

@@ -97,6 +97,28 @@ killed, run against the full suite, each surviving it first:
 
 Cancelling the jobs before resetting their files was already killed by
 the sentinel tests, here and in test_queue_lifecycle.
+
+The queue list takes the files waiting in review too, between what runs next
+and the held files. Before that, one test reached list_queue at all
+(test_the_queue_lists_held_jobs_last, in test_hard_linked_files). Verified by
+mutation, 4 applied, 4 killed, each surviving that file and this one first:
+
+  • manual_review left out of the list    → both queue-list tests
+  • cancelled let into it                  → ..._every_waiting_item_and_
+                                             nothing_finished
+  • reviews not sorted apart, by priority  → ..._reviews_after_what_runs_
+    with the jobs that run next              next_and_before_held_files
+  • reviews sorted after the held files    → the same
+
+The frontend's side of that change is recorded in QueuePanel.test.jsx.
+
+The list loads each row's file in the same query. Loaded one row at a time,
+2,000 files in review took a query each, every time the dashboard asked.
+Verified by mutation, 1 applied, 1 killed, surviving this file and
+test_hard_linked_files first:
+
+  • the joined load removed → test_the_queue_list_costs_the_same_queries_
+                               however_long_it_is
 """
 import json
 
@@ -666,6 +688,98 @@ def test_one_bad_file_does_not_abandon_the_rest_of_the_batch(db, retry):
     assert result["retried"] == 2
     assert len(result["errors"]) == 1
     assert result["errors"][0]["path"] == "/media/f2.mkv"
+
+
+# ── The queue list ───────────────────────────────────────────────────────────
+
+def test_the_queue_lists_every_waiting_item_and_nothing_finished(db):
+    """
+    What waits for the worker, what it is running, and what waits for a
+    person on the Review page. A finished item is History's, and a cancelled
+    one is how Skip, Clear Queue and Abort leave a job: none is waiting.
+    """
+    from app.api.routes.queue import list_queue
+
+    statuses = ("pending", "processing", "manual_review",
+                "success", "failed", "skipped", "cancelled", "dry_run")
+    for n, status in enumerate(statuses, start=1):
+        _file(db, file_id=n)
+        _item(db, item_id=n, file_id=n, status=status)
+
+    listed = sorted(i["status"] for i in list_queue(db=db))
+
+    assert listed == ["manual_review", "pending", "processing"]
+
+
+def test_the_queue_lists_reviews_after_what_runs_next_and_before_held_files(db):
+    """
+    Whatever their priority. Neither a review nor a held file is what runs
+    next, and a review waits on whoever is looking at the screen, where a
+    held file waits on a download. The priorities here would interleave all
+    three if the list went by priority alone.
+    """
+    from app.api.routes.queue import list_queue
+
+    rows = (("held",      "pending",       0, True),
+            ("review A",  "manual_review", 1, False),
+            ("next A",    "pending",       2, False),
+            ("review B",  "manual_review", 3, False),
+            ("next B",    "pending",       4, False))
+    for n, (name, status, priority, held) in enumerate(rows, start=1):
+        _file(db, file_id=n)
+        _item(db, item_id=n, file_id=n, status=status, priority=priority,
+              held_for_links=held, reason=name)
+
+    listed = [i["reason"] for i in list_queue(db=db)]
+
+    assert listed == ["next A", "next B", "review A", "review B", "held"]
+
+
+def _statements_to_list(db):
+    """
+    How many SQL statements list_queue sends for what is waiting now. Listed
+    through a session of its own: the one that wrote the rows holds every
+    file already, and a lazy load finds a file there without asking the
+    database.
+    """
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from app.api.routes.queue import list_queue
+
+    engine = db.get_bind()
+    sent = []
+
+    def count(*_args):
+        sent.append(1)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        with Session(bind=engine) as fresh:
+            paths = [i["file"]["path"] for i in list_queue(db=fresh)]
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    return len(sent), paths
+
+
+def test_the_queue_list_costs_the_same_queries_however_long_it_is(db):
+    """
+    Files in review stay in the list until someone answers them, so it can be
+    thousands of rows long for good, and the dashboard asks for it again
+    during every scan. Loading each row's file on its own made that a query
+    per row.
+    """
+    _file(db, file_id=1)
+    _item(db, item_id=1, file_id=1, status="manual_review")
+    one, _ = _statements_to_list(db)
+
+    for n in range(2, 21):
+        _file(db, file_id=n)
+        _item(db, item_id=n, file_id=n, status="manual_review")
+    twenty, paths = _statements_to_list(db)
+
+    assert paths == [f"/media/f{n}.mkv" for n in range(1, 21)]
+    assert twenty == one
 
 
 # ── _serialize ───────────────────────────────────────────────────────────────

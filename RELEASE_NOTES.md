@@ -62,12 +62,6 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- The lines a job writes to the log now name it, FFmpeg's own error among them. Clicking a job's name in the log viewer, or searching for it, shows what it did from start to finish, dry runs included; before, many of its lines were left out. A line about an AC3 Forge job no longer turns up under the queue job with the same number.
-- Subtitles extracted from Latin American Spanish and Simplified or Traditional Chinese tracks now say so in their file name: `Movie.es-419.srt`, `Movie.zh-Hans.srt` and `Movie.zh-Hant.srt`, where they were `Movie.es.srt` and `Movie.zh.srt`. Files already extracted keep their names. An existing `Movie.es.srt` is left beside the new file, even with **Existing Subtitle Files** set to replace.
-- **Primary Language**, and the language you set in Audio and Subtitle Language Review, are now picked from a list by name or code, like the two Keep lists, instead of typed as a code.
-
-## Fixed
-
-- The Build line at the bottom of Settings, Maintenance & Logs, has its COPY button when Remuxarr is opened at an address on your network, such as `http://192.168.1.10:9191`. It was only there on `localhost` or over HTTPS.
-- A subtitle with a region in its name, such as `Movie.pt-BR.srt`, is now renamed to `Movie.por.srt` when its video is converted from MKV to MP4. It used to become `Movie.por-BR.srt`, which Jellyfin cannot read a language from.
-- **Primary Language** now refuses anything that is not a language code. It used to save text such as `english` as typed, and with **Fix Undefined Subtitle Language Tags** on Always fix, an untagged subtitle was then removed instead of tagged. If yours holds something other than a code such as `eng`, change it: one already saved stays until you do.
+- When a subtitle file's name is already taken, the number that tells the two apart now goes before the language: `Movie.2.en.srt`, where it was `Movie.en.2.srt`. Sonarr and Radarr often read no language in the old form, and then left it out when you used their Rename Files. Files already named the old way keep their names.
+- A subtitle extracted from a dubtitle track is now named `Movie.dubtitle.en.srt`, where it was `Movie.en.dub.srt`. Sonarr and Radarr read no language in the old name. Files already named that way keep it.
+- Files waiting for your answer on the Review page now show in the queue too, marked REVIEW, after the files that will run next and before any held for a hard link. Their details have an OPEN REVIEW button; they are answered or skipped on the Review page, as before.

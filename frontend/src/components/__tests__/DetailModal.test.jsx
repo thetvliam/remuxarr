@@ -120,3 +120,38 @@ describe("DetailModal — a job held for its file's hard links", () => {
     expect(screen.queryByText(/hard link/)).toBeNull();
   });
 });
+
+/* A file in review is answered on the Review page, and the Queue lists it, so
+ * the window opened from its row says so and leads there. App decides whether
+ * to offer OPEN REVIEW (see App.test.jsx). Mutants recorded in
+ * QueuePanel.test.jsx with the rest of that change's. */
+describe("DetailModal — a file waiting for an answer on the Review page", () => {
+  const REVIEW = { ...ITEM, status: "manual_review",
+                   file: { ...ITEM.file, ask_again_changes: false } };
+
+  it("says what it waits for", () => {
+    show({ item: REVIEW });
+
+    expect(screen.getByText(/Waiting for your answer on the Review page/)).toBeTruthy();
+  });
+
+  it("says nothing of the sort about any other", () => {
+    show({ item: { ...ITEM, status: "pending" } });
+
+    expect(screen.queryByText(/Review page/)).toBeNull();
+  });
+
+  it("offers OPEN REVIEW on its own, without Retry, Dismiss or Ask again", () => {
+    const onOpenReview = vi.fn();
+    show({ item: REVIEW, onOpenReview });
+
+    fireEvent.click(screen.getByRole("button", { name: "OPEN REVIEW" }));
+    expect(onOpenReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not shown without a handler", () => {
+    show({ item: REVIEW, onDismiss: () => {} });
+
+    expect(screen.queryByRole("button", { name: "OPEN REVIEW" })).toBeNull();
+  });
+});

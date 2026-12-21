@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
+from app.core.sidecar_names import numbered_form
 from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
 from app.core.setting_refs import mark
 
@@ -2281,7 +2282,7 @@ def _relabel_extract_action(
 
     The old path is discharged from `used_paths` before the new one is built,
     so the rename cannot collide with the name it is replacing and pick up a
-    spurious ".2" suffix.
+    spurious number.
 
     is_sdh and is_dub are read off the action, not recovered from the path.
     They were re-derived by testing for ".sdh."/".dub." in external_path,
@@ -2331,7 +2332,7 @@ def _build_srt_path(
         Over Your Dead Body (2026).en.srt
         Over Your Dead Body (2026).en.forced.srt
         Over Your Dead Body (2026).en.sdh.srt
-        Over Your Dead Body (2026).en.dub.srt
+        Over Your Dead Body (2026).dubtitle.en.srt
 
     The language is named by its 2-letter ISO 639-1 code where it has one
     ("eng" → "en", langcodes.two_letter), and by its 3-letter code where it
@@ -2340,46 +2341,47 @@ def _build_srt_path(
     language_ietf, the track's own BCP 47 language, says so: see
     langcodes.srt_name_code.
 
-    SDH and Dubtitle tracks each get a distinct suffix so a file with all
+    SDH and Dubtitle tracks each get a word of their own so a file with all
     three subtitle types produces three separate, clearly-named SRT files
     rather than falling back to numeric disambiguation.
 
     If the resulting path is still in use after applying all flags
     (e.g. two plain English subtitle tracks with no distinguishing flags,
     or, under existing_srt_handling="keep_both", a file already in the
-    folder), a numeric suffix is appended: Movie.en.2.srt, Movie.en.3.srt, ...
+    folder), it is numbered: Movie.2.en.srt, Movie.3.en.srt, ... The number
+    goes before the language: see sidecar_names.numbered_form.
     """
     p = Path(media_path)
-    lang_tag = srt_name_code(language, language_ietf, p.stem)
-
-    def _candidate(suffix: str | None) -> str:
-        parts = [p.stem, lang_tag]
-        if is_forced:
-            parts.append("forced")
-        if is_sdh:
-            parts.append("sdh")
-        # Only add .dub when the track isn't already distinguished by .forced
-        # or .sdh.  Forced and SDH tracks serve a specific purpose that's more
-        # important than the dub/sub distinction; combining e.g. "forced.dub"
-        # adds noise without benefit.
-        if is_dub and not is_forced and not is_sdh:
-            parts.append("dub")
-        if suffix:
-            parts.append(suffix)
-        return str(p.parent / (".".join(parts) + ".srt"))
+    parts = [p.stem]
+    # Only said when the track isn't already distinguished by .forced or
+    # .sdh.  Forced and SDH tracks serve a specific purpose that's more
+    # important than the dub/sub distinction; combining the two adds noise
+    # without benefit.
+    #
+    # Before the language and in full, where it was Movie.en.dub.srt: of the
+    # words after the code Sonarr and Radarr know only a few flags, forced and
+    # sdh among them. They took "dub" for a three-letter code no language has,
+    # so the subtitle had none, whatever the video was called. In front, "dub"
+    # would still be read as a second code and left out of the name by their
+    # Rename Files; a longer word is a title, which they keep
+    # (LanguageParser.cs at Sonarr bc54afb, and its tests' mytitle.en.ass).
+    # Plex shows the language (the user's server, 2026-12).
+    if is_dub and not is_forced and not is_sdh:
+        parts.append("dubtitle")
+    parts.append(srt_name_code(language, language_ietf, p.stem))
+    if is_forced:
+        parts.append("forced")
+    if is_sdh:
+        parts.append("sdh")
+    plain = str(p.parent / (".".join(parts) + ".srt"))
 
     # Compared without case: on a share that ignores it, Movie.EN.srt is the
     # file Movie.en.srt would overwrite. Where case does count this only ever
     # numbers past a name that differed by case alone, which costs nothing.
     taken = {p.casefold() for p in used_paths}
 
-    candidate = _candidate(None)
-    if candidate.casefold() not in taken:
-        return candidate
-
-    i = 2
-    while True:
-        candidate = _candidate(str(i))
-        if candidate.casefold() not in taken:
-            return candidate
-        i += 1
+    candidate, n = plain, 2
+    while candidate.casefold() in taken:
+        candidate = numbered_form(plain, media_path, n)
+        n += 1
+    return candidate

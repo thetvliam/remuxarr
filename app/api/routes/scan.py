@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.api.ws_manager import ws_manager, broadcast_threadsafe
 from app.core.exclude import ExcludeRules
-from app.core.scanner import scan_library, queue_single_file, cleanup_deleted_files, find_excluded_files, find_orphaned_media_files, remove_orphaned_media_files
+from app.core.scanner import ScanStats, scan_library, queue_single_file, cleanup_deleted_files, find_excluded_files, find_orphaned_media_files, remove_orphaned_media_files
 from app.core.worker import pause_worker
 from app.database.session import SessionLocal, get_app_settings, get_db
 
@@ -452,6 +452,16 @@ def _run_scan(
         # show X/Y without flooding the WebSocket on large libraries.
         PROGRESS_INTERVAL = 10
         _last_broadcast: list[int] = [0]  # mutable cell to capture in closure
+        # Filled by scan_library as it walks. queue_changes counts the files
+        # queued, sent to review or skipped: the outcomes that can add,
+        # replace or remove a row of the Queue's list (a skip removes a job
+        # still waiting from an earlier scan). Unchanged files, errors and
+        # files held back leave the list as it was, and what the scan
+        # removes at the end is read with scan_completed. The dashboard
+        # reads the list again only when this number moves: files in review
+        # stay listed until someone answers them, so it can be thousands of
+        # rows, and a scan of a library where nothing changed changes none.
+        counted = ScanStats()
 
         def _on_progress(scanned: int, total: int) -> None:
             _scan_progress["scanned"] = scanned
@@ -462,6 +472,8 @@ def _run_scan(
                     "event":   "scan_progress",
                     "scanned": scanned,
                     "total":   total,
+                    "queue_changes": (counted.queued + counted.manual_review
+                                      + counted.skipped),
                 })
 
         def _check_cancel() -> bool:
@@ -470,7 +482,7 @@ def _run_scan(
         stats = scan_library(db, paths, force_probe=force_probe,
                              progress_callback=_on_progress,
                              cancel_check=_check_cancel,
-                             recheck=recheck)
+                             recheck=recheck, stats=counted)
         _broadcast({
             "event":         "scan_completed",
             "queued":        stats.queued,

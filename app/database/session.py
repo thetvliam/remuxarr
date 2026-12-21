@@ -86,7 +86,7 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     # edited. Extraction used to overwrite it silently, and the revert point
     # never held a copy, so it was gone for good.
     #   "keep_both" — the extracted one takes the next free number
-    #                 (Movie.en.2.srt); the existing file is not touched
+    #                 (Movie.2.en.srt); the existing file is not touched
     #   "replace"   — the extracted one overwrites it, as before
     #   "embedded_first" — the extracted one takes the name and the existing
     #                 file moves to the next free number (worker._move_aside)

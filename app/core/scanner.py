@@ -19,9 +19,7 @@ For each media file found on disk:
 import json
 import logging
 import os
-import re
 import time
-from collections.abc import Collection
 from dataclasses import dataclass
 from typing import NamedTuple
 from app.core.arr_lookup import original_languages
@@ -195,6 +193,7 @@ def scan_library(
     progress_callback=None,   # optional: callable(scanned: int, total: int)
     cancel_check=None,        # optional: callable() -> bool, checked per-file; True = stop
     recheck:     bool = False,
+    stats:       ScanStats | None = None,
 ) -> ScanStats:
     """
     Walk every path and process each media file.
@@ -219,8 +218,12 @@ def scan_library(
         cancelling mid-scan can leave a partial or corrupt state. Sets
         ScanStats.cancelled so the caller can distinguish an early stop
         from a normal, complete finish.
+    stats : ScanStats | None
+        Counted into as the walk goes, and returned. The scan route passes
+        its own so progress_callback can read the counts so far; otherwise a
+        new one.
     """
-    stats    = ScanStats()
+    stats    = stats if stats is not None else ScanStats()
     app_cfg  = get_app_settings(db)
     dry_run  = app_cfg.get("dry_run_mode", False)
     scan_label = "full" if force_probe else ("re-check" if recheck else "delta")
@@ -2062,30 +2065,6 @@ def rekey_media_answers(
             continue
         carried = rekey_track_answers(stored, before, after, mapping)
         setattr(media, attr, json.dumps(carried) if carried else None)
-
-
-def next_free_srt_name(path: str, avoid: Collection[str] = frozenset()) -> str:
-    """
-    The first numbered name beside a subtitle file that nothing holds:
-    Movie.en.srt gives Movie.en.2.srt, or .3 and on when that is taken.
-
-    A number the name already ends in is dropped first, so Movie.en.2.srt
-    gives Movie.en.3.srt rather than Movie.en.2.2.srt. `avoid` holds
-    casefolded names that count as taken although nothing is on disk yet,
-    such as the ones a job is about to write.
-
-    Taken out of worker._move_aside, which uses it for embedded_first, so
-    that renaming a sidecar in Language Review numbers past a taken name by
-    the same rule rather than by a copy of it.
-    """
-    stem = re.sub(r"\.\d+$", "", path[:-len(".srt")]
-                  if path.lower().endswith(".srt") else os.path.splitext(path)[0])
-    n = 2
-    while True:
-        candidate = f"{stem}.{n}.srt"
-        if candidate.casefold() not in avoid and not os.path.exists(candidate):
-            return candidate
-        n += 1
 
 
 def rekey_language_flags(

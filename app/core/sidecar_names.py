@@ -47,7 +47,7 @@ Only a region or a script goes. Anything else joined to the code stays, as
 it says what the file is: Sonarr reads Movie.en-forced.srt as English,
 forced (LanguageParser.cs, at 5c6c271). While everything after the hyphen
 went, that file became Movie.eng.srt and the full Movie.en.srt beside it,
-second to the name, Movie.eng.2.srt.
+second to the name, the numbered one.
 
 Each rename is recorded (RenamedSidecar), so a later step can put the
 original name back once Sonarr or Radarr has scanned since: before that
@@ -63,6 +63,7 @@ player reads exactly.
 import logging
 import os
 import re
+from collections.abc import Collection
 
 from app.core import langcodes
 from app.core.timeutil import utcnow
@@ -80,7 +81,6 @@ SUBTITLE_EXTENSIONS = frozenset({
 
 # A BCP 47 tag's language subtag and whatever follows it: "es-419", "pt-BR".
 _TAGGED = re.compile(r"^([A-Za-z]{2,3})(-[A-Za-z0-9-]+)$")
-_NUMBERED = re.compile(r"\.\d+$")
 
 # What a region looks like, and the scripts, which no shape tells from a word
 # of four letters ("en-full"): the ones the keep lists offer. A rarer one
@@ -160,10 +160,11 @@ def other_form(path: str, video_path: str) -> str | None:
     carries no code that has one.
 
     The code is the first token after the video's stem that is a language
-    code with another form: Remuxarr writes it first
-    (X.en.forced.sdh.2.srt), Bazarr too (X.en.hi.srt, where "hi" would
-    otherwise read as Hindi), and Sonarr puts a copy number first
-    (X.1.en.srt), which is not a code. Every other token stays as it was.
+    code with another form: Remuxarr writes it before any flag
+    (X.en.forced.sdh.srt), Bazarr too (X.en.hi.srt, where "hi" would
+    otherwise read as Hindi), and a number in front of it (X.2.en.srt, as
+    numbered_form and Sonarr write one) is not a code. Every other token
+    stays as it was.
     """
     folder, name = os.path.split(path)
     stem = os.path.splitext(os.path.basename(video_path))[0]
@@ -180,16 +181,55 @@ def other_form(path: str, video_path: str) -> str | None:
     return None
 
 
-def _numbered(path: str, taken: set[str]) -> str:
-    """The first ".N" form of path that is free, keeping its extension."""
-    lower = path.lower()
-    ext = next(e for e in sorted(SUBTITLE_EXTENSIONS, key=len, reverse=True)
-               if lower.endswith(e))
-    base = _NUMBERED.sub("", path[:-len(ext)])
+def numbered_form(path: str, video_path: str, n: int) -> str:
+    """
+    path, a subtitle file beside video_path, with the number n in its name:
+    Movie.en.forced.srt gives Movie.2.en.forced.srt. Every number Remuxarr
+    gives a subtitle's name is put there by this.
+
+    Straight after the video's name, never after the language. Sonarr and
+    Radarr take what follows the code for a title, and when the video's name
+    or the release's contains it they drop it and read the name again, which
+    finds no language at the end of Movie.en.2. A "2" is in most names: a
+    year, 2160p, H.264. Their Rename Files then writes the name without the
+    language. Movie.2.en is the order they write themselves. (LanguageParser.cs,
+    AggregateSubtitleInfo.cs and SubtitleService.cs at Sonarr bc54afb and
+    Radarr 20851c9, compiled and run over these names.) Plex shows the
+    language in either order (the user's server, 2026-12).
+
+    A number the name already has goes, so Movie.2.en.srt gives
+    Movie.3.en.srt, and so does Movie.en.2.srt, the order Remuxarr wrote
+    before. Both are looked for after the video's name only, as that can end
+    in a number of its own (Movie.2024.mkv).
+
+    A file not named after the video gets the number at its end, since there
+    is no telling where its own name stops. Language Review can hold one: a
+    subtitle left behind when the video was renamed.
+    """
+    folder, name = os.path.split(path)
+    base, ext = os.path.splitext(name)
+    stem = os.path.splitext(os.path.basename(video_path))[0]
+    if not name.startswith(stem + "."):
+        return os.path.join(folder, f"{base}.{n}{ext}")
+    tokens = base[len(stem):].split(".")[1:]
+    if tokens and tokens[0].isdecimal():
+        tokens.pop(0)
+    if tokens and tokens[-1].isdecimal():
+        tokens.pop()
+    return os.path.join(folder, ".".join([stem, str(n), *tokens]) + ext)
+
+
+def next_free_name(path: str, video_path: str,
+                   avoid: Collection[str] = frozenset()) -> str:
+    """
+    The first numbered_form of path, counting from 2, that nothing holds.
+    `avoid` has casefolded names that count as taken although nothing is on
+    disk yet, such as the ones a job is about to write.
+    """
     n = 2
     while True:
-        candidate = f"{base}.{n}{path[-len(ext):]}"
-        if candidate.casefold() not in taken and not os.path.exists(candidate):
+        candidate = numbered_form(path, video_path, n)
+        if candidate.casefold() not in avoid and not os.path.exists(candidate):
             return candidate
         n += 1
 
@@ -218,7 +258,7 @@ def rename_after_path_change(
     A new name has to hold nothing, and must not be a name any sidecar held
     before the change (those are on record too) or an original a pending
     rename is waiting to put back; otherwise it is numbered past
-    (X.eng.2.srt).
+    (X.2.eng.srt).
 
     The files are renamed first and recorded after. Never raises: a record
     or a revert point that cannot be updated leaves a file under its new
@@ -258,7 +298,7 @@ def rename_after_path_change(
                 os.path.basename(path), os.path.basename(old_video))
             continue
         if target.casefold() in taken or os.path.exists(target):
-            target = _numbered(target, taken)
+            target = next_free_name(target, old_video, taken)
         taken.add(target.casefold())
         plans.append((path, target, record))
 

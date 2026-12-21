@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { DEFAULT_API } from "../constants";
 import { basename } from "../utils";
 import { useWebSocket } from "./useWebSocket";
@@ -10,6 +10,10 @@ import { useRouting } from "./useRouting";
 // a file AC3 Forge will not take.
 export const TOAST_MS = 5000;
 export const REASON_TOAST_MS = 15000;
+
+// The least time between two requests for the queue list during a scan: see
+// readQueueDuringScan.
+export const SCAN_QUEUE_GAP_MS = 2000;
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  useAppData
@@ -297,6 +301,53 @@ export function useAppData() {
         return () => clearInterval(id);
       }, [scanning, api]);
 
+      /* What the scan in progress had done to the Queue at its last
+       * progress message: scan_progress's queue_changes, which scan.py
+       * explains. The list is read again only when that moves. Reading it on
+       * every message sent the whole list every ten files: with 2,000 files
+       * in review, 61 requests of 1.5 MB in a scan of 660 unchanged files,
+       * the last answered over a minute after the scan ended. */
+      const scanQueueChanges = useRef(0);
+
+      /* During a scan the list is read one request at a time, and each starts
+       * at least SCAN_QUEUE_GAP_MS after the one before. A change while one
+       * is open asks for one more when it answers; a change while one waits
+       * for its turn is read by that one. A Re-check moves queue_changes on
+       * nearly every file, as most come out skipped, so without this it read
+       * the list every ten files: with 2,000 files in review, a Re-check of
+       * 660 files sent 61 requests and took 19 s. Paced only by one at a
+       * time, a request answered fast was followed at once by the next, 30
+       * of them. With the gap there were 4, in a 5.5 s scan. */
+      const scanQueueReads = useRef({ open: false, again: false, timer: null, last: 0 });
+      const readQueueDuringScan = useCallback(() => {
+        const reads = scanQueueReads.current;
+        if (reads.timer) return;
+        if (reads.open) { reads.again = true; return; }
+        const wait = reads.last + SCAN_QUEUE_GAP_MS - Date.now();
+        if (wait > 0) {
+          reads.timer = setTimeout(() => {
+            reads.timer = null;
+            readQueueDuringScan();
+          }, wait);
+          return;
+        }
+        reads.open = true;
+        reads.last = Date.now();
+        fetch(`${api}/api/queue/`).then(r => r.json())
+        .then(d => { if (Array.isArray(d)) setQueue(d); })
+        .catch(() => {})
+        .finally(() => {
+          reads.open = false;
+          if (reads.again) { reads.again = false; readQueueDuringScan(); }
+        });
+      }, [api]);
+
+      /* Leaving the page drops a read still waiting for its turn. */
+      useEffect(() => {
+        const reads = scanQueueReads.current;
+        return () => { clearTimeout(reads.timer); reads.timer = null; reads.again = false; };
+      }, []);
+
       /* ── WebSocket event handler ──────────────────────────────────────────── */
       const onWsMsg = useCallback((msg) => {
         switch (msg.event) {
@@ -413,18 +464,25 @@ export function useAppData() {
             break;
 
           case "scan_started":
+            scanQueueChanges.current = 0;
             setScanning(true);
             setScanProgress(null);
             break;
 
           case "scan_progress":
             setScanProgress({ scanned: msg.scanned, total: msg.total });
-            fetch(`${api}/api/queue/`).then(r => r.json())
-            .then(d => { if (Array.isArray(d)) setQueue(d); })
-            .catch(() => {});
+            if (msg.queue_changes === scanQueueChanges.current) break;
+            scanQueueChanges.current = msg.queue_changes;
+            readQueueDuringScan();
             break;
 
           case "scan_completed":
+            /* fetchAll below reads the list as the scan left it, so a read
+             * still to come for a change during the scan would only repeat
+             * it. One already open is let answer. */
+            clearTimeout(scanQueueReads.current.timer);
+            scanQueueReads.current.timer = null;
+            scanQueueReads.current.again = false;
             setScanning(false);
             setScanProgress(null);
             toast(
@@ -498,12 +556,14 @@ export function useAppData() {
          * to be rebuilt on every render — it is listed because the rule is set
          * to error and it caught this omission when the raw
          * setHistoryRefreshKey calls were routed through the helper. */
-      }, [fetchAll, fetchForge, toast, api, invalidateHistory]);
+      }, [fetchAll, fetchForge, toast, invalidateHistory, readQueueDuringScan]);
 
       const wsUrl       = api.replace(/^http/, "ws") + "/ws";
       const wsConnected = useWebSocket(wsUrl, onWsMsg, fetchAll);
       const { isMobile, isCompact } = useBreakpoint();
 
+      // Everything waiting: pending, held and in review. The name predates
+      // the review rows; a pending one is status "pending".
       const pendingQueue = queue.filter(i => i.status !== "processing");
 
       /* What the Review tab badge shows. Derived here rather than in App.jsx

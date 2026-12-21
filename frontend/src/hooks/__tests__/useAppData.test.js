@@ -85,7 +85,7 @@ vi.mock("../useWebSocket", () => ({
   useWebSocket: (url, onMessage) => { ws.url = url; ws.onMessage = onMessage; return true; },
 }));
 
-const { useAppData, TOAST_MS, REASON_TOAST_MS } = await import("../useAppData");
+const { useAppData, TOAST_MS, REASON_TOAST_MS, SCAN_QUEUE_GAP_MS } = await import("../useAppData");
 const { useActions } = await import("../useActions");
 
 /* ── Harness ────────────────────────────────────────────────────────────── */
@@ -1184,6 +1184,205 @@ describe("useAppData — scan_completed toast", () => {
 
     expect(result.current.toasts.at(-1).msg).toBe(
       "Scan complete — 1 queued, 0 review, 0 errors");
+  });
+});
+
+/**
+ * During a scan the Queue is read again only when the scan has changed it:
+ * scan_progress carries queue_changes, the files queued, sent to review or
+ * skipped so far (scan.py says why those). Reading it on every message sent
+ * the whole list every ten files, and files in review stay listed until
+ * someone answers them: with 2,000 of them, 61 requests of 1.5 MB in a scan
+ * of 660 unchanged files.
+ *
+ * Verified by mutation, 3 applied, 3 killed, each surviving this file and
+ * App.test.jsx first, the two that can reach the handler:
+ *
+ *   • the comparison removed, reading on every message   → the first test
+ *   • the count not recorded, reading on every message
+ *     once the scan has changed anything                 → the first test
+ *   • the count not reset when a scan starts             → the second test
+ */
+describe("useAppData — the Queue during a scan", () => {
+  const queueRequests = () =>
+    fetch.mock.calls.filter(([url]) => String(url).endsWith("/api/queue/")).length;
+  const progress = (scanned, queueChanges) =>
+    ({ event: "scan_progress", scanned, total: 100, queue_changes: queueChanges });
+
+  it("is read again when the scan has changed it, and not otherwise", async () => {
+    await mount();
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    const before = queueRequests();
+
+    await act(async () => { ws.onMessage(progress(10, 0)); });
+    expect(queueRequests()).toBe(before);
+
+    await act(async () => { ws.onMessage(progress(20, 2)); });
+    expect(queueRequests()).toBe(before + 1);
+
+    await act(async () => { ws.onMessage(progress(30, 2)); });
+    expect(queueRequests()).toBe(before + 1);
+
+    // Past the least time between two reads: see the pacing tests below.
+    await act(async () => { vi.advanceTimersByTime(SCAN_QUEUE_GAP_MS); });
+    await act(async () => { ws.onMessage(progress(40, 3)); });
+    expect(queueRequests()).toBe(before + 2);
+  });
+
+  it("counts each scan from nothing", async () => {
+    /* The second scan has done as much by its first message as the first
+     * had by its last, and that is still a change for the second. */
+    await mount();
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    await act(async () => { ws.onMessage(progress(10, 3)); });
+    await act(async () => {
+      ws.onMessage({ event: "scan_completed", queued: 3, manual_review: 0,
+        errors: 0, total: 10, removed: 0, cancelled: false });
+    });
+    const afterFirst = queueRequests();
+    await act(async () => { vi.advanceTimersByTime(SCAN_QUEUE_GAP_MS); });
+
+    await act(async () => { ws.onMessage({ event: "scan_started" }); });
+    await act(async () => { ws.onMessage(progress(10, 3)); });
+
+    expect(queueRequests()).toBe(afterFirst + 1);
+  });
+});
+
+/**
+ * During a scan the list is read one request at a time, at least
+ * SCAN_QUEUE_GAP_MS apart, and a change meanwhile is read by the next. A
+ * Re-check changes the count on nearly every file, and without this read
+ * the list every ten files; paced only by one at a time, a fast answer was
+ * followed at once by the next.
+ *
+ * Here a list request can be held open until the test answers it, and the
+ * clock is moved by hand; every other request is the harness's.
+ *
+ * Verified by mutation, 9 applied, 9 killed, each surviving this file and
+ * App.test.jsx first, with the two tests above moved past the gap:
+ *
+ *   • no wait for an open read                     → one at a time
+ *   • no read for what came while one was open     → one at a time
+ *   • no gap                                       → the gap
+ *   • the time of the last read not recorded       → the gap
+ *   • a second wait set beside one already set     → the gap
+ *   • a wait that never clears its own timer       → the gap
+ *   • the scan's end leaving a waiting read        → a waiting read
+ *   • the scan's end leaving the read asked for
+ *     while one was open                           → an open read
+ *   • leaving the page leaving a waiting read      → leaving the page
+ */
+describe("useAppData — reading the Queue during a scan, paced", () => {
+  const isList = (url) => String(url).endsWith("/api/queue/");
+  const lists = () => fetch.mock.calls.filter(([url]) => isList(url)).length;
+  const progress = (scanned, queueChanges) =>
+    ({ event: "scan_progress", scanned, total: 100, queue_changes: queueChanges });
+  const send = (msg) => act(async () => { ws.onMessage(msg); });
+  const wait = (ms) => act(async () => { vi.advanceTimersByTime(ms); });
+  const scanCompleted = { event: "scan_completed", queued: 3, manual_review: 0,
+    errors: 0, total: 30, removed: 0, cancelled: false };
+  let holding;
+  let open;
+
+  beforeEach(() => {
+    holding = false;
+    open = [];
+    const plain = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url, ...rest) => {
+      if (!holding || !isList(url)) return plain(url, ...rest);
+      return new Promise(resolve => open.push(() => resolve({ ok: true, json: async () => [] })));
+    }));
+  });
+
+  const answer = () => act(async () => { open.splice(0).forEach(r => r()); });
+
+  async function scanning() {
+    const rendered = await mount();
+    await send({ event: "scan_started" });
+    return rendered;
+  }
+
+  it("one at a time, and one more after it for what came meanwhile", async () => {
+    await scanning();
+    holding = true;
+    const before = lists();
+
+    await send(progress(10, 1));
+    expect(lists()).toBe(before + 1);
+
+    await wait(SCAN_QUEUE_GAP_MS);
+    await send(progress(20, 2));
+    await send(progress(30, 3));
+    expect(lists()).toBe(before + 1);
+
+    await answer();
+    expect(lists()).toBe(before + 2);
+
+    await answer();
+    await wait(3 * SCAN_QUEUE_GAP_MS);
+    expect(lists()).toBe(before + 2);
+  });
+
+  it("the gap: the next waits for it, and one waiting read covers every change", async () => {
+    await scanning();
+    const before = lists();
+
+    await send(progress(10, 1));
+    expect(lists()).toBe(before + 1);
+
+    await wait(SCAN_QUEUE_GAP_MS / 4);
+    await send(progress(20, 2));
+    await wait(SCAN_QUEUE_GAP_MS / 4);
+    await send(progress(30, 3));
+    expect(lists()).toBe(before + 1);
+
+    await wait(SCAN_QUEUE_GAP_MS / 2);
+    expect(lists()).toBe(before + 2);
+
+    await wait(3 * SCAN_QUEUE_GAP_MS);
+    expect(lists()).toBe(before + 2);
+  });
+
+  it("a waiting read: the scan's end drops it, as fetchAll reads the list", async () => {
+    await scanning();
+    await send(progress(10, 1));
+    await wait(SCAN_QUEUE_GAP_MS / 4);
+    await send(progress(20, 2));
+
+    await send(scanCompleted);
+    const afterEnd = lists();
+    await wait(3 * SCAN_QUEUE_GAP_MS);
+
+    expect(lists()).toBe(afterEnd);
+  });
+
+  it("an open read: the scan's end drops the one more asked for meanwhile", async () => {
+    await scanning();
+    holding = true;
+    await send(progress(10, 1));
+    await wait(SCAN_QUEUE_GAP_MS);
+    await send(progress(20, 2));
+
+    await send(scanCompleted);
+    const afterEnd = lists();
+    await answer();
+    await wait(3 * SCAN_QUEUE_GAP_MS);
+
+    expect(lists()).toBe(afterEnd);
+  });
+
+  it("leaving the page drops a waiting read", async () => {
+    const { unmount } = await scanning();
+    await send(progress(10, 1));
+    await wait(SCAN_QUEUE_GAP_MS / 4);
+    await send(progress(20, 2));
+    const before = lists();
+
+    unmount();
+    await wait(3 * SCAN_QUEUE_GAP_MS);
+
+    expect(lists()).toBe(before);
   });
 });
 

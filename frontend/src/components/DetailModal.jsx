@@ -21,8 +21,8 @@ import { useArmedConfirm } from "../hooks/useArmedConfirm";
  * re-renders correctly on every prop change; memoising this with default
  * shallow comparison risks the enriched data silently failing to render.
  ═══════════════════════════════════════════════════════════════════════════ */
-export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDismiss, onAskAgain, isMobile = false }) => {
-  const { palette, type, space, radius, size, surface, actionCfg } = useTheme();
+export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDismiss, onAskAgain, onOpenReview, isMobile = false }) => {
+  const { palette, type, space, radius, size, surface, actionCfg, statusColor } = useTheme();
 
   /* Ask again forgets every answer and confirmation stored for the file,
    * and nothing brings them back short of answering again, so it takes two
@@ -236,6 +236,11 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
         Folders in Settings notices within seconds, and a scan whenever it runs.
         </div>
       )}
+      {item.status === "manual_review" && (
+        <div style={{ color: statusColor.manual_review, fontSize: type.size.md, lineHeight: type.leading.relaxed, marginTop: space.xs }}>
+        Waiting for your answer on the Review page.
+        </div>
+      )}
       </div>
 
       {/* Planned actions — the key "why" breakdown */}
@@ -314,10 +319,10 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       </div>
       </div>
 
-      {/* Action buttons — only shown for terminal states, and for Ask again
-        * on a file with stored answers. Wraps, so three buttons with the
-        * armed label still fit a phone. */}
-      {(onRetry || onDismiss || onAskAgain) && (
+      {/* Action buttons — only shown for terminal states, for Ask again
+        * on a file with stored answers, and for a file waiting in review.
+        * Wraps, so three buttons with the armed label still fit a phone. */}
+      {(onRetry || onDismiss || onAskAgain || onOpenReview) && (
         <div style={{
           padding: `${space.md}px ${space.xxl}px`,
           borderTop: `1px solid ${palette.border}`,
@@ -337,6 +342,10 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
         )}
         {onDismiss && (
           <Btn label="DISMISS" color={palette.muted} onClick={onDismiss} />
+        )}
+        {onOpenReview && (
+          <Btn label="OPEN REVIEW" color={statusColor.manual_review}
+          bg={alpha(statusColor.manual_review, ALPHA.low)} onClick={onOpenReview} />
         )}
         {onRetry && (
           item.status === "dry_run" ? (

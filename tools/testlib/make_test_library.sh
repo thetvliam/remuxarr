@@ -246,7 +246,7 @@ f03() {  # Typical WEB-DL MKV: combined pass (drop + extract + convert). Non-MP4
     -disposition:s:0 0 -disposition:s:1 hearing_impaired -disposition:s:2 0 "${MKV[@]}" \
     "$OUT/03 - webdl typical.mkv"
 }
-f04() {  # External-SRT naming: .forced .sdh .dub, numbering, flags given only by title, ASS without fonts.
+f04() {  # External-SRT naming: forced, sdh, dubtitle, numbering, flags given only by title, ASS without fonts.
   local a=(); add a video_in "04 subtitle naming mkv"; add a tone_in 440
   local subs=(eng eng2 eng_forced eng_sdh eng_cc eng_dub eng_fdub fre_forced spa jpn_dub)
   for s in "${subs[@]}"; do a+=(-i "$A/$s.srt"); done

@@ -327,7 +327,7 @@ def test_a_conversion_finished_at_startup_renames_the_subtitle_that_was_there(li
 
     assert _recover(lib) == [job_id]
 
-    assert sorted(os.listdir(lib.library)) == ["Movie.en.2.srt", "Movie.eng.srt", "Movie.mp4"]
+    assert sorted(os.listdir(lib.library)) == ["Movie.2.en.srt", "Movie.eng.srt", "Movie.mp4"]
     assert "FROM BAZARR" in (lib.library / "Movie.eng.srt").read_text()
 
 
@@ -351,7 +351,7 @@ def test_a_record_from_before_the_names_were_kept_renames_every_subtitle(lib, mo
 
     assert _recover(lib) == [job_id]
 
-    assert sorted(os.listdir(lib.library)) == ["Movie.eng.2.srt", "Movie.eng.srt", "Movie.mp4"]
+    assert sorted(os.listdir(lib.library)) == ["Movie.2.eng.srt", "Movie.eng.srt", "Movie.mp4"]
 
 
 def _revert_the_point(lib):
@@ -376,13 +376,13 @@ def test_a_point_finished_at_startup_finds_a_renamed_extraction(lib, monkeypatch
         _crash_after_the_swap(crash)
         job_id = _run(lib)
     assert _recover(lib) == [job_id]
-    assert sorted(os.listdir(lib.library)) == ["Movie.en.2.srt", "Movie.eng.srt", "Movie.mp4"]
+    assert sorted(os.listdir(lib.library)) == ["Movie.2.en.srt", "Movie.eng.srt", "Movie.mp4"]
 
     _revert_the_point(lib)
 
     # The file moved aside keeps its number, and takes the other form of
     # its code as the revert changes the path back (sidecar_names).
-    assert sorted(os.listdir(lib.library)) == ["Movie.eng.2.srt", "Movie.mkv"]
+    assert sorted(os.listdir(lib.library)) == ["Movie.2.eng.srt", "Movie.mkv"]
 
 
 @needs_ffmpeg
@@ -498,12 +498,12 @@ def test_a_subtitle_moved_aside_goes_back_to_its_name(lib, monkeypatch):
     with monkeypatch.context() as crash:
         _crash_at_rename(crash, after=0)
         _run(lib)
-    assert (lib.library / "Movie.en.2.srt").read_text() == "FROM BAZARR"
+    assert (lib.library / "Movie.2.en.srt").read_text() == "FROM BAZARR"
 
     _recover(lib)
 
     assert (lib.library / "Movie.en.srt").read_text() == "FROM BAZARR"
-    assert not (lib.library / "Movie.en.2.srt").exists()
+    assert not (lib.library / "Movie.2.en.srt").exists()
 
 
 # ── The wiring ───────────────────────────────────────────────────────────────

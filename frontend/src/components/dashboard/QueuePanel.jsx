@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { useBreakpoint } from "../../hooks/useBreakpoint";
 import { fmtTime } from "../../utils";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
 import { HeldBadge } from "../atoms/HeldBadge";
+import { ReviewBadge } from "../atoms/ReviewBadge";
 import { LED } from "../atoms/LED";
 import { SettingText } from "../atoms/SettingText";
 import { EmptyState } from "../atoms/EmptyState";
@@ -11,19 +12,35 @@ import { PanelHeader } from "../layout/PanelHeader";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * QUEUE ROW
- * Shows per-item ↑ TOP and × buttons on hover. Only pending items reach
+ * Shows per-item ↑ TOP and × buttons on hover. Only waiting items reach
  * this component (the parent filters out processing items), so there's
  * no processing/progress state here.
  *
  * One waiting for its file's other hard links to go (held_for_links) wears a
  * colour and a badge of its own, and has no ↑ TOP: the worker passes it over
  * wherever it stands.
+ *
+ * One waiting for an answer on the Review page (status manual_review) does
+ * too, in the review colour, and has neither button. The worker never takes
+ * it, so ↑ TOP is refused, and × on it is the Review page's Skip, which
+ * brings the question back at the next scan: that is left to the Review
+ * page, where the tracks it is about are shown.
+ *
+ * Drawn again only when its own props change (memo). Files in review stay
+ * listed until someone answers them, so the list can be thousands of rows
+ * long, and a running job's progress builds a new list every half second
+ * (FFmpeg's progress period): with 2,490 rows every row was drawn again each
+ * time, about 230 ms a time, and the page was busy for nearly half of every
+ * second a job ran. The panel hands it handlers that never change (see
+ * QueuePanel), or memo would see new ones on every render.
  ═══════════════════════════════════════════════════════════════════════════ */
-const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
+const QueueRow = memo(function QueueRow({ item, onSelect, onDismiss, onPrioritize, hasHover }) {
     const { palette, type, space, radius, size, surface, statusColor } = useTheme();
     const [hover, setHover] = useState(false);
     const f = item.file || {};
     const held = item.held_for_links;
+    const review = item.status === "manual_review";
+    const reviewColor = statusColor.manual_review;
 
     const stopProp = (fn) => (e) => { e.stopPropagation(); fn(); };
 
@@ -93,7 +110,8 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             textAlign: "left",
             padding: `${space.md}px ${space.xl}px`,
             background: hover ? surface.rowHoverBg
-                : held ? alpha(palette.cyan, ALPHA.subtle) : "transparent",
+                : held ? alpha(palette.cyan, ALPHA.subtle)
+                : review ? alpha(reviewColor, ALPHA.subtle) : "transparent",
             borderTop: "none",
             borderRight: "none",
             borderBottom: `1px solid ${palette.border}`,
@@ -118,7 +136,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             onClick={stopProp(() => onSelect(item))}
             title="Show details"
             style={{
-                color: held ? palette.muted : palette.text,
+                color: held || review ? palette.muted : palette.text,
             fontSize: type.size.base,
             fontWeight: type.weight.medium,
             flex: 1,
@@ -137,11 +155,12 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             </button>
 
             {held && <HeldBadge />}
+            {review && <ReviewBadge />}
 
-            {/* Per-row actions (this row is always a pending item) */}
+            {/* Per-row actions, for a pending item */}
             <div style={{ display: "flex", gap: space.xxs, alignItems: "center" }}>
-            {!held && actionBtn("↑ TOP", palette.amber, () => onPrioritize(item), "Move to top of queue")}
-            {actionBtn("×", palette.red, () => onDismiss(item), "Remove from queue")}
+            {!held && !review && actionBtn("↑ TOP", palette.amber, () => onPrioritize(item), "Move to top of queue")}
+            {!review && actionBtn("×", palette.red, () => onDismiss(item), "Remove from queue")}
             </div>
 
             <span style={{ color: palette.dim, fontSize: type.size.xs, flexShrink: 0 }}>
@@ -162,7 +181,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             </div>
             </div>
     );
-};
+});
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * QUEUE PANEL
@@ -173,16 +192,31 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
     // register a media-query listener for every visible item.
     const { hasHover } = useBreakpoint();
     const [search,     setSearch]     = useState("");
+    // The rows get handlers that stay the same from render to render and
+    // call whatever this panel was given last: App passes new functions on
+    // every render, and a row given them would be drawn again every time.
+    const handlers = useRef({ onSelect, onDismiss, onPrioritize });
+    useLayoutEffect(() => { handlers.current = { onSelect, onDismiss, onPrioritize }; });
+    const select     = useCallback(item => handlers.current.onSelect(item), []);
+    const dismiss    = useCallback(item => handlers.current.onDismiss(item), []);
+    const prioritize = useCallback(item => handlers.current.onPrioritize(item), []);
     // Two clicks, disarming itself after CONFIRM_MS: see useArmedConfirm.
     const { armed: clearArmed, arm: armClear, disarm: disarmClear } = useArmedConfirm();
 
-    // Every item here is pending: /api/queue/ returns only pending and
-    // processing rows, and useAppData's pendingQueue strips the processing
-    // ones before this panel sees them. This used to filter on the status
-    // again, which implied the list could hold something else — it cannot,
-    // and the header count and the rows themselves already assume it cannot.
-    const pendingCount = items.length;
+    // Every item here is waiting: /api/queue/ returns pending, manual-review
+    // and processing rows, and useAppData's pendingQueue strips the
+    // processing ones before this panel sees them. CLEAR QUEUE takes pending
+    // rows only (queue.clear_pending), so it is offered only when there is
+    // one: with reviews alone it answered "Queue is already empty" and left
+    // every row in place.
+    const pendingCount = items.filter(i => i.status === "pending").length;
     const heldCount    = items.filter(i => i.held_for_links).length;
+    const reviewCount  = items.filter(i => i.status === "manual_review").length;
+    const counted = heldCount || reviewCount
+        ? [items.length,
+           heldCount && `${heldCount} held`,
+           reviewCount && `${reviewCount} review`].filter(Boolean).join(" · ")
+        : items.length;
     const filtered     = search.trim()
     ? items.filter(i =>
     (i.file?.filename || "").toLowerCase().includes(search.trim().toLowerCase())
@@ -223,8 +257,7 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
         <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
         <PanelHeader
         label="QUEUE"
-        count={search.trim() ? `${filtered.length}/${items.length}`
-            : heldCount ? `${items.length} · ${heldCount} held` : items.length}
+        count={search.trim() ? `${filtered.length}/${items.length}` : counted}
         right={right}
         />
 
@@ -263,9 +296,9 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
                 <QueueRow
                 key={item.id}
                 item={item}
-                onSelect={onSelect}
-                onDismiss={onDismiss}
-                onPrioritize={onPrioritize}
+                onSelect={select}
+                onDismiss={dismiss}
+                onPrioritize={prioritize}
                 hasHover={hasHover}
                 />
             ))

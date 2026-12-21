@@ -488,8 +488,8 @@ def test_embedded_first_moves_the_old_file_on_this_path_too(rig, monkeypatch, tm
 
     assert rig.finish_calls[0][1] is True, rig.finish_calls
     assert srt.read_text() == "EXTRACTED"
-    assert (tmp_path / "Show.en.2.srt").read_text() == "FROM BAZARR"
-    assert not (tmp_path / "Show.en.3.srt").exists(), (
+    assert (tmp_path / "Show.2.en.srt").read_text() == "FROM BAZARR"
+    assert not (tmp_path / "Show.3.en.srt").exists(), (
         "the remux moved the subtitle this job had just extracted")
 
 
@@ -514,7 +514,7 @@ def test_a_cancelled_job_puts_the_old_file_back(rig, monkeypatch, tmp_path):
 
     assert cancelled, "the change was not noticed"
     assert srt.read_text() == "FROM BAZARR"
-    assert not (tmp_path / "Show.en.2.srt").exists()
+    assert not (tmp_path / "Show.2.en.srt").exists()
 
 
 # ── A subtitle arriving during an extraction (keep_both) ─────────────────────

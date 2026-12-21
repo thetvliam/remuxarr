@@ -35,6 +35,12 @@ names, Keep Subtitle Languages marked, where it used to say "not in keep
 list". Its two sites each named Keep Audio Languages, or unmarked, survived
 the whole suite and are killed, one test each; the record is in
 test_setting_refs.py.
+
+A dubtitle's word moved in front of the language (Movie.dubtitle.en.srt).
+Verified by mutation, 4 applied, 4 killed: the word after the language,
+shortened to "dub", and said of a forced or an SDH track too. All four were
+caught by the dub tests that were here, once they expected the new name, so
+the one added for two dub tracks claims none.
 """
 
 import asyncio
@@ -249,7 +255,7 @@ def test_an_answered_subtitle_goes_by_its_answer_not_its_old_region():
 ])
 def test_an_extracted_subtitle_is_named_by_its_region(video, names):
     """Two Spanish and two Chinese subtitles were told apart by a number
-    alone (Movie.es.srt, Movie.es.2.srt)."""
+    alone (Movie.es.srt, Movie.2.es.srt)."""
     cfg = _prod(keep_subtitle_languages=["spa", "chi"])
     regions = [("spa", "es-419"), ("spa", "es-ES"), ("chi", "zh-Hans"), ("chi", "zh-Hant-TW")]
     subs = [{**_sub(n, lang=lang), "language_ietf": tag}
@@ -316,11 +322,13 @@ def test_always_fix_rename_does_not_collide_with_itself():
     """
     The relabel discharges the old path from used_paths first. Without that the
     rebuilt name collides with the name it is replacing and picks up a spurious
-    '.2' suffix.
+    number. The whole name is compared, as a check that no ".2.srt" ends it
+    stopped seeing a number once that went before the language.
     """
     cfg = _prod(fix_undefined_language="always_fix", undefined_language_value="eng")
     d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2, forced=True)], cfg)
-    assert ".2.srt" not in _action_for(d, 2).external_path
+    path = _action_for(d, 2).external_path
+    assert path.endswith("Movie.en.forced.srt"), path
 
 
 def test_always_fix_does_not_read_sdh_or_dub_out_of_the_media_filename():
@@ -363,7 +371,7 @@ def test_always_fix_does_not_read_sdh_or_dub_out_of_the_media_filename():
     dub = dict(_sub(2), is_dub=True)
     d = analyze_file(_fmt("/media/Movie.mkv"), [VIDEO, _audio(), dub], cfg)
     path = _action_for(d, 2).external_path
-    assert path.endswith("Movie.en.dub.srt"), path
+    assert path.endswith("Movie.dubtitle.en.srt"), path
 
 
 def test_always_leave_touches_nothing():
@@ -440,8 +448,8 @@ def test_base_settings_match_production_defaults():
 # ── Sidecar naming: positive assertions ──────────────────────────────────────
 #
 # Found by an independent mutation audit (Phase 1). The existing collision test
-# asserts only an ABSENCE (".2.srt" not in path), which passes whether the
-# suffix sequence starts at 2, 3, or 99 — and would pass if numeric
+# asserted only an ABSENCE (".2.srt" not in path), which passes whether the
+# sequence starts at 2, 3, or 99 — and would pass if numeric
 # disambiguation were removed altogether. These pin the scheme positively.
 
 def _dub(si, lang="eng", forced=False, sdh=False):
@@ -455,7 +463,7 @@ def test_a_genuine_sidecar_collision_is_disambiguated_from_two():
     """
     Two subtitle tracks with the same language and no distinguishing forced,
     SDH or dub flag produce the same candidate filename. The second must
-    become exactly '.2.srt' — the first free integer, not an arbitrary one.
+    become exactly number 2 — the first free integer, not an arbitrary one.
 
     Audit ref: DEC-10 — starting the sequence at 3 instead of 2 survived,
     because the only assertion touching this was a negative one.
@@ -468,7 +476,7 @@ def test_a_genuine_sidecar_collision_is_disambiguated_from_two():
     second = _action_for(d, 3).external_path
 
     assert first.endswith("Movie.en.srt"), first
-    assert second.endswith("Movie.en.2.srt"), (
+    assert second.endswith("Movie.2.en.srt"), (
         f"second sidecar named {second!r} — the numeric disambiguation "
         f"sequence must start at 2"
     )
@@ -480,35 +488,43 @@ def test_a_third_collision_continues_the_sequence():
     d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2, lang="eng"),
                               _sub(3, lang="eng"), _sub(4, lang="eng")], cfg)
 
-    assert _action_for(d, 4).external_path.endswith("Movie.en.3.srt"), \
+    assert _action_for(d, 4).external_path.endswith("Movie.3.en.srt"), \
         _action_for(d, 4).external_path
 
 
-# ── Sidecar naming: the .dub suffix ──────────────────────────────────────────
+# ── Sidecar naming: dubtitles ─────────────────────────────────────────────────
 #
 # is_dub was False in every fixture in the entire suite, so none of this
 # branch was reachable. Audit ref: DEC-11.
 
-def test_a_plain_dub_track_gets_the_dub_suffix():
+def test_a_plain_dub_track_is_named_a_dubtitle():
     cfg = _prod(fix_undefined_language="always_leave")
     d = analyze_file(_fmt(), [VIDEO, _audio(), _dub(2)], cfg)
 
-    assert _action_for(d, 2).external_path.endswith("Movie.en.dub.srt"), \
+    assert _action_for(d, 2).external_path.endswith("Movie.dubtitle.en.srt"), \
         _action_for(d, 2).external_path
+
+
+def test_two_dub_tracks_are_numbered_before_the_word():
+    cfg = _prod(fix_undefined_language="always_leave")
+    d = analyze_file(_fmt(), [VIDEO, _audio(), _sub(2, lang="eng"), _dub(3), _dub(4)], cfg)
+
+    assert [_action_for(d, n).external_path.rsplit("/", 1)[-1] for n in (2, 3, 4)] == [
+        "Movie.en.srt", "Movie.dubtitle.en.srt", "Movie.2.dubtitle.en.srt"]
 
 
 def test_a_forced_dub_track_is_named_forced_not_forced_dub():
     """
     decision.py's comment: forced and SDH serve a specific purpose that
     matters more than the dub/sub distinction, and combining them adds noise
-    without benefit. So '.dub' is suppressed rather than appended.
+    without benefit. So the word is left out.
     """
     cfg = _prod(fix_undefined_language="always_leave")
     d = analyze_file(_fmt(), [VIDEO, _audio(), _dub(2, forced=True)], cfg)
 
     path = _action_for(d, 2).external_path
     assert path.endswith("Movie.en.forced.srt"), path
-    assert "dub" not in path, f"'.dub' was not suppressed for a forced track: {path}"
+    assert "dub" not in path, f"called a dubtitle for a forced track: {path}"
 
 
 def test_an_sdh_dub_track_is_named_sdh_not_sdh_dub():
@@ -517,7 +533,7 @@ def test_an_sdh_dub_track_is_named_sdh_not_sdh_dub():
 
     path = _action_for(d, 2).external_path
     assert path.endswith("Movie.en.sdh.srt"), path
-    assert "dub" not in path, f"'.dub' was not suppressed for an SDH track: {path}"
+    assert "dub" not in path, f"called a dubtitle for an SDH track: {path}"
 
 
 def test_a_dropped_subtitle_says_what_fix_took_it_as():

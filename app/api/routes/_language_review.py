@@ -42,7 +42,6 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.scanner import (ScanStats, _load_track_answers, _process_file, probe_ahead,
-                              next_free_srt_name,
                               _track_to_dict, descriptors_by_stream)
 from app.core.decision import subtitle_language_kept
 from app.core.langcodes import canonical, two_letter
@@ -50,7 +49,7 @@ from app.core.hard_links import job_is_held
 from app.core.plex import refresh_in_background
 from app.core import revert_lock
 from app.core.revert_capture import created_file_changed, repoint_created_file
-from app.core.sidecar_names import other_code, pending_original
+from app.core.sidecar_names import next_free_name, other_code, pending_original
 from app.database.models import MediaFile, QueueItem, RenamedSidecar, Track
 from app.database.session import get_app_settings, get_db
 
@@ -195,7 +194,7 @@ def _remove_if_not_kept(flag, lang: str, cfg: dict, db) -> str:
     return "removed"
 
 
-def _rename_extracted_subtitle(flag, lang: str, db=None,
+def _rename_extracted_subtitle(flag, lang: str, video_path: str, db=None,
                                mode: str = "keep_both") -> str | None:
     """
     Rename a flagged track's extracted .srt to carry the chosen language.
@@ -203,7 +202,7 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
     A name that is already taken is dealt with by Existing Subtitle Files
     (`mode`, existing_srt_handling), the setting extraction uses for the same
     clash, with one exception. Under keep_both the sidecar takes the next
-    free number (Show.en.2.srt); under embedded_first it takes the name, and
+    free number (Show.2.en.srt); under embedded_first it takes the name, and
     the file that held it moves to the next free number. Under replace it is
     numbered too, as under keep_both: a rename never overwrites. The name it
     wants can belong to another subtitle Remuxarr extracted from the same
@@ -290,7 +289,7 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
         # Something is already there, quite possibly a subtitle the user
         # downloaded for exactly this language, so it is never overwritten.
         if mode == "embedded_first":
-            aside = next_free_srt_name(new_path)
+            aside = next_free_name(new_path, video_path)
             try:
                 os.rename(new_path, aside)
             except OSError as exc:
@@ -302,7 +301,7 @@ def _rename_extracted_subtitle(flag, lang: str, db=None,
             moved_aside = (new_path, aside)
             logger.info("Moved existing %s to %s", new_path, aside)
         else:
-            numbered = next_free_srt_name(new_path)
+            numbered = next_free_name(new_path, video_path)
             logger.info("%s already exists; using %s", new_path, numbered)
             new_path = numbered
 
@@ -719,7 +718,7 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                         if outcome == "failed":
                             not_removed.append(flag)
                             continue
-                    settled = _rename_extracted_subtitle(flag, lang, db, srt_mode)
+                    settled = _rename_extracted_subtitle(flag, lang, media.path, db, srt_mode)
                     if flag in extracted and settled is None:
                         not_renamed.append(flag)
 
