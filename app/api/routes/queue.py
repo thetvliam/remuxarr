@@ -254,6 +254,15 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
         item.review_reason = decision.review_reason
         return
 
+    # Read before the writes below. The first of them takes SQLite's write
+    # lock, held until /review/apply commits this file, and the link count is
+    # a stat of the file: with it slowed to 2 s, another save waited 2.04 s.
+    # Only for an answer that goes on to a job, as no other outcome asks.
+    # Honor dry_run_mode as it stands NOW, not as it was when the file was
+    # originally scanned.
+    dry_run = _current_dry_run_mode(db)
+    held = decision.should_process and must_hold(get_app_settings(db), media.path, dry_run)
+
     _upsert_language_flags(db, media, decision)
     _clear_stale_status_records(db, media.id, ("skipped", "manual_review"),
                                 keep_id=item.id)
@@ -273,10 +282,8 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
     item.reason = decision.reason
     item.review_subtitles = None
     item.review_reason = None
-    # Honor dry_run_mode as it stands NOW, not as it was when the file
-    # was originally scanned.
-    item.is_dry_run = _current_dry_run_mode(db)
-    item.held_for_links = must_hold(get_app_settings(db), media.path, item.is_dry_run)
+    item.is_dry_run = dry_run
+    item.held_for_links = held
     if item.held_for_links:
         item.is_new_file = False
     media.status = "queued"
