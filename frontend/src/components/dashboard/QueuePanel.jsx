@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { useBreakpoint } from "../../hooks/useBreakpoint";
 import { fmtTime } from "../../utils";
@@ -25,8 +25,16 @@ import { PanelHeader } from "../layout/PanelHeader";
  * it, so ↑ TOP is refused, and × on it is the Review page's Skip, which
  * brings the question back at the next scan: that is left to the Review
  * page, where the tracks it is about are shown.
+ *
+ * Drawn again only when its own props change (memo). Files in review stay
+ * listed until someone answers them, so the list can be thousands of rows
+ * long, and a running job's progress builds a new list every half second
+ * (FFmpeg's progress period): with 2,490 rows every row was drawn again each
+ * time, about 230 ms a time, and the page was busy for nearly half of every
+ * second a job ran. The panel hands it handlers that never change (see
+ * QueuePanel), or memo would see new ones on every render.
  ═══════════════════════════════════════════════════════════════════════════ */
-const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
+const QueueRow = memo(function QueueRow({ item, onSelect, onDismiss, onPrioritize, hasHover }) {
     const { palette, type, space, radius, size, surface, statusColor } = useTheme();
     const [hover, setHover] = useState(false);
     const f = item.file || {};
@@ -173,7 +181,7 @@ const QueueRow = ({ item, onSelect, onDismiss, onPrioritize, hasHover }) => {
             </div>
             </div>
     );
-};
+});
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * QUEUE PANEL
@@ -184,6 +192,14 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
     // register a media-query listener for every visible item.
     const { hasHover } = useBreakpoint();
     const [search,     setSearch]     = useState("");
+    // The rows get handlers that stay the same from render to render and
+    // call whatever this panel was given last: App passes new functions on
+    // every render, and a row given them would be drawn again every time.
+    const handlers = useRef({ onSelect, onDismiss, onPrioritize });
+    useLayoutEffect(() => { handlers.current = { onSelect, onDismiss, onPrioritize }; });
+    const select     = useCallback(item => handlers.current.onSelect(item), []);
+    const dismiss    = useCallback(item => handlers.current.onDismiss(item), []);
+    const prioritize = useCallback(item => handlers.current.onPrioritize(item), []);
     // Two clicks, disarming itself after CONFIRM_MS: see useArmedConfirm.
     const { armed: clearArmed, arm: armClear, disarm: disarmClear } = useArmedConfirm();
 
@@ -280,9 +296,9 @@ export const QueuePanel = ({ items, onSelect, onDismiss, onClear, onPrioritize }
                 <QueueRow
                 key={item.id}
                 item={item}
-                onSelect={onSelect}
-                onDismiss={onDismiss}
-                onPrioritize={onPrioritize}
+                onSelect={select}
+                onDismiss={dismiss}
+                onPrioritize={prioritize}
                 hasHover={hasHover}
                 />
             ))
