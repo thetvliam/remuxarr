@@ -8,18 +8,23 @@ the file, an MP4's fast start, an AVI's first video packet (through FFmpeg,
 with a 60 s limit) and the file's hard links. In a scan of one AVI whose
 packet took 35 s to come, run on the real server, saving a setting waited for
 the engine's 30 s busy timeout and failed with "database is locked". On a disk
-that answers, the longest a file kept the lock over the test library was about
-40 ms, most of it FFmpeg.
+that answers it hardly shows: over the test library the longest a file kept the
+lock was 24 to 34 ms before, and 23 to 27 ms after.
+
+Retry, Retry All and a language answer delete the job they replace before they
+call _process_file, so scanner.probe_ahead makes these reads for them, with its
+probe. Retry All failed the same save in the same way, on the same server.
 
 Each read is watched for whether another connection could write at that
 moment. The session is the app's own kind: with SQLAlchemy's autoflush, which
 the app turns off, the first query writes what is pending, and none of this
 would show.
 
-One read is left under the lock and not covered here: whether an extracted
-subtitle that is still asked about is there (_upsert_language_flags).
+Two stats are left under the lock and not covered here: whether an extracted
+subtitle that is still asked about is there (_upsert_language_flags), and, for
+those three, whether the file is still the one that was read.
 
-Verified by mutation, 5 applied, 5 killed. Each ran first against the 91 test
+Verified by mutation, 13 applied, 13 killed. The first five ran first against the 91 test
 files that name the scanner or a route into it, as they stood, and survived:
 
   • the file's record written before the decision     → the new file, the full
@@ -30,6 +35,14 @@ files that name the scanner or a route into it, as they stood, and survived:
   • the links counted after the writes                → the hard-link cases
                                                         and the import
   • the Hold setting read before the links            → the import
+
+The other eight, two for each read, came with probe_ahead's part. They survived
+the same files, run in two groups of four that touch nothing in common:
+
+  • what was read ahead not used                      → that read's case of
+                                                        all three callers
+  • used although the file has changed since          → that read's case of
+                                                        the changed file
 """
 import json
 import os
@@ -42,7 +55,8 @@ from sqlalchemy.orm import sessionmaker
 
 import app.core.hard_links as hard_links
 from app.core import scanner
-from app.database.models import AppSetting, Base, MediaFile, QueueItem, Track
+from app.database.models import (AppSetting, AudioLanguageFlag, Base, MediaFile,
+                                 QueueItem, Track)
 from tests.engine_disposal import dispose_after_test
 
 
@@ -186,3 +200,82 @@ def test_a_hold_turned_off_while_an_import_reads_the_links_counts(lib, monkeypat
         job = scanner.queue_single_file(db, path)
 
         assert (job.status, bool(job.held_for_links), job.is_new_file) == ("pending", False, True)
+
+
+# ── Callers that write first ─────────────────────────────────────────────────
+
+def _retry(lib, job_id):
+    from app.api.routes.history import retry_history_item
+    with lib.Session() as db:
+        return retry_history_item(job_id, db)
+
+
+def _retry_all(lib, _job_id):
+    from app.api.routes.queue import retry_all_failed
+    with lib.Session() as db:
+        return retry_all_failed(db)
+
+
+def _language_answer(lib, job_id):
+    from app.api.routes._language_review import ApplyRequest
+    from app.api.routes.audio_language import apply_language
+    with lib.Session() as db:
+        db.get(QueueItem, job_id).status = "pending"
+        flag = AudioLanguageFlag(file_id=1, stream_index=1, detected_language="eng")
+        db.add(flag)
+        db.commit()
+        return apply_language(ApplyRequest(flag_ids=[flag.id], target_language="eng"), db)
+
+
+@READS
+@pytest.mark.parametrize("again", [_retry, _retry_all, _language_answer],
+                         ids=["Retry", "Retry All", "a language answer"])
+def test_a_row_is_replaced_after_its_file_is_read(lib, monkeypatch, module, reader, name, again):
+    """Each deletes the job it replaces, and only then has _process_file decide
+    the file, so probe_ahead reads for it before that."""
+    lib.film(name)
+    lib.scan()
+    with lib.Session() as db:
+        job = db.query(QueueItem).one()
+        job.status, job_id = "failed", job.id
+        db.commit()
+    seen = _watch(lib, monkeypatch, module, reader)
+
+    again(lib, job_id)
+
+    assert seen == ["free"]
+    [(status, actions)] = _jobs(lib)
+    assert status == "pending" and actions
+
+
+@READS
+def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module, reader, name):
+    """What was read ahead belongs to the file as it was, like its probe: a
+    job that finished in between has put another in its place."""
+    path = lib.film(name)
+    before, now = {
+        "_folder_entries": (["/old.srt"], ["/new.srt"]), "is_faststart_mp4": (True, False),
+        "is_packed_divx": (False, True), "link_count": (2, 1)}[reader]
+    monkeypatch.setattr(module, reader, lambda *_: before)
+    probed = scanner.probe_ahead(path)
+    monkeypatch.setattr(module, reader, lambda *_: now)
+    decided = []
+    real = scanner.analyze_file
+
+    def analyze(file_info, *args, **kwargs):
+        decided.append({"_folder_entries": file_info["folder_entries"],
+                        "is_faststart_mp4": kwargs["has_faststart"],
+                        "is_packed_divx": kwargs["has_packed_bframes"]})
+        return real(file_info, *args, **kwargs)
+
+    monkeypatch.setattr(scanner, "analyze_file", analyze)
+
+    with open(path, "ab") as f:
+        f.write(b"another file")
+    with lib.Session() as db:
+        scanner._process_file(db, path, scanner.get_app_settings(db), force_probe=True,
+                              dry_run=False, stats=scanner.ScanStats(), probed=probed)
+        held = bool(db.query(QueueItem).one().held_for_links)
+
+    assert decided[0].get(reader, now) == now
+    assert held is False

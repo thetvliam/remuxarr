@@ -75,14 +75,18 @@ class ScanStats:
 
 class Probed(NamedTuple):
     """
-    A file's probe, with the size and mtime it had just before, and the
-    tags an MP4 would lose (probe_ahead).
+    A file's probe, with the size and mtime it had just before, and what
+    else a decision reads from the disk (probe_ahead).
     """
     size:   int
     mtime:  float
     result: dict | ProbeError
     mp4_lost_tags: list[str] | None = None
     bcp47: dict[int, str] | None = None
+    folder_entries: list[str] | None = None
+    faststart: bool | None = None
+    packed_bframes: bool | None = None
+    links: int | None = None
 
 
 def probe_ahead(path: str) -> Probed | None:
@@ -100,7 +104,10 @@ def probe_ahead(path: str) -> Probed | None:
 
     The tags an MP4 would lose are found here too, for the same reason:
     finding them runs FFmpeg (probe.mp4_lost_tags). So are the tracks' BCP
-    47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages).
+    47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
+    _process_file reads itself before its first write when nobody has
+    written yet: the names beside the file, fast start, packed B-frames,
+    which runs FFmpeg too, and the hard links.
     """
     try:
         st = os.stat(path)
@@ -110,8 +117,12 @@ def probe_ahead(path: str) -> Probed | None:
         result = probe_file(path, app_settings.FFPROBE_PATH)
     except ProbeError as exc:
         return Probed(st.st_size, st.st_mtime, exc)
+    container = extract_format_info(result).get("container", "")
     return Probed(st.st_size, st.st_mtime, result, mp4_lost_tags(result, path=path),
-                  bcp47_languages(path, result))
+                  bcp47_languages(path, result), _folder_entries(path),
+                  is_faststart_mp4(path) if container == "mp4" else None,
+                  packed_divx_for(path, container, extract_tracks(result)),
+                  hard_links.link_count(path))
 
 
 def _as_json(tags: list[str] | None) -> str | None:
@@ -1352,9 +1363,11 @@ def _process_file(
     probed, from probe_ahead, stands in for the probe this call would make,
     while the file's size and mtime are what they were when it was made.
 
-    What the decision needs from the disk is read before the first write,
-    unless the caller has written already. One stat is left after it: whether
-    an extracted subtitle still asked about is there (_upsert_language_flags).
+    What the decision needs from the disk is read before the first write. A
+    caller that has written already hands it all over in probed; only the
+    stat that says whether the file is still that one comes after its write.
+    So does one stat in any call: whether an extracted subtitle still asked
+    about is there (_upsert_language_flags).
     """
     # ── Stat the file ──────────────────────────────────────────────────────
     try:
@@ -1410,6 +1423,7 @@ def _process_file(
 
     from_record = False
     covers_unknown = False
+    ahead = False
     if existing and not force_probe:
         # A re-check decides an unchanged file again rather than skipping
         # it, from what was stored when it was last probed.
@@ -1566,7 +1580,7 @@ def _process_file(
     # disk that took 35 s to answer kept a settings save waiting for the
     # engine's 30 s busy timeout, and the save failed. A new file has no id
     # yet here, which is right for the forge lookup: it has no forge job.
-    file_info_dict = _file_info_for(media_file)
+    file_info_dict = _file_info_for(media_file, probed.folder_entries if ahead else None)
     overrides = _load_subtitle_overrides(media_file, track_list)
     audio_lang_overrides = _load_audio_language_overrides(media_file, track_list)
     subtitle_lang_overrides = _load_subtitle_language_overrides(media_file, track_list)
@@ -1574,11 +1588,13 @@ def _process_file(
 
     # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
     # ffprobe needed. None for non-MP4 containers or on I/O error.
-    faststart = (
+    faststart = probed.faststart if ahead else (
         is_faststart_mp4(path)
         if fmt_container == "mp4"
         else None
     )
+    packed = (probed.packed_bframes if ahead
+              else packed_divx_for(path, fmt_container, track_list))
 
     decision = analyze_file(
         file_info_dict, track_list, app_cfg,
@@ -1586,13 +1602,15 @@ def _process_file(
         audio_language_overrides=audio_lang_overrides,
         subtitle_language_overrides=subtitle_lang_overrides,
         has_faststart=faststart,
-        has_packed_bframes=packed_divx_for(path, fmt_container, track_list),
+        has_packed_bframes=packed,
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
 
     # With the reads above. Only the count: the setting it is weighed against
     # is read under the lock (see must_hold).
-    links = hard_links.link_count(path) if decision.should_process else None
+    links = None
+    if decision.should_process:
+        links = probed.links if ahead else hard_links.link_count(path)
 
     # ── Write what was read ────────────────────────────────────────────────
     # Ahead of the check for a running job below. A probed file's is then made
@@ -2317,7 +2335,7 @@ def packed_divx_for(path: str, container: str | None, tracks: list[dict]) -> boo
     return is_packed_divx(path, app_settings.FFMPEG_PATH)
 
 
-def _file_info_for(media_file: MediaFile) -> dict:
+def _file_info_for(media_file: MediaFile, folder_entries: list[str] | None = None) -> dict:
     """
     The file-level input to analyze_file(), from the stored row.
 
@@ -2336,7 +2354,8 @@ def _file_info_for(media_file: MediaFile) -> dict:
     now, so a subtitle is never extracted onto a name that already holds
     one (existing_srt_handling). Read at each decision rather than stored,
     because Bazarr can add a file at any time and the decision a job runs
-    is the one made at pickup.
+    is the one made at pickup. Handed in by a caller that read it before
+    writing (probe_ahead).
     """
     return {
         "path":             media_file.path,
@@ -2351,7 +2370,8 @@ def _file_info_for(media_file: MediaFile) -> dict:
         "cover_art":        json.loads(media_file.cover_art or "[]"),
         "und_audio_threshold_acknowledged":
             media_file.und_audio_threshold_acknowledged,
-        "folder_entries":   _folder_entries(media_file.path),
+        "folder_entries":   (_folder_entries(media_file.path) if folder_entries is None
+                             else folder_entries),
     }
 
 
