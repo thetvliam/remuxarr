@@ -60,8 +60,8 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Changed
+## Fixed
 
-- When a subtitle file's name is already taken, the number that tells the two apart now goes before the language: `Movie.2.en.srt`, where it was `Movie.en.2.srt`. Sonarr and Radarr often read no language in the old form, and then left it out when you used their Rename Files. Files already named the old way keep their names.
-- A subtitle extracted from a dubtitle track is now named `Movie.dubtitle.en.srt`, where it was `Movie.en.dub.srt`. Sonarr and Radarr read no language in the old name. Files already named that way keep it.
-- Files waiting for your answer on the Review page now show in the queue too, marked REVIEW, after the files that will run next and before any held for a hard link. Their details have an OPEN REVIEW button; they are answered or skipped on the Review page, as before.
+- Pressing Tab in a language box while its list is open now moves on to the next control. With a long list open it used to leave the focus nowhere, and Tab had to be pressed again.
+- Saving a setting or an answer during a scan no longer fails when a disk is slow to respond, or when the scan is clearing out many deleted or renamed files.
+- An answer given on the Review page while a scan was reading that same file is no longer asked again.

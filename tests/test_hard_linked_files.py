@@ -19,7 +19,7 @@ in test_worker_loop.py, Plex in test_plex_on_import.py, the column in
 test_schema_migration.py, and what the pages show in QueuePanel, DetailModal,
 App, useAppData and useActions' own tests.
 
-Verified by mutation, 56 applied, 56 killed, here and in the files above.
+Verified by mutation, 63 applied, 63 killed, here and in the files above.
 Forty are the hold's, six AC3 Forge's, eight a file that cannot be read's and
 two the setting changing part-way through. Of the forty, thirty-eight ran
 against the whole suite before these tests existed, with five test rigs that
@@ -71,6 +71,21 @@ Reading the setting again, where a long run has it from its start, came after
 that. Both of its mutants survived the whole suite, together, and each is
 killed by a test written for it: the run's own settings used when a file is
 queued, and at the end of a scan.
+
+Reading the link count before a review answer writes came after that. Its four
+mutants ran first against the six files whose tests reach those lines. Three
+survived, and each is killed by a test written for it: the count read below the
+writes again, read for an answer that queues nothing, and a dry run held all the
+same. The fourth, the dry-run flag from the file's scan used in place of the
+setting now, was killed there already (test_plex_after_review.py's dry-run
+job), so it is not claimed.
+
+That change read the settings before the count as well, outside the lock, and
+one changed while the disk answered was missed. Of three mutants, run first
+against the files that reach a hold, two survived and are each killed by a test
+written for it: Hold Hard-Linked Files, and Dry Run, read before the count. The
+third, the count passed in and not used, was killed already by the test that
+the count is read before the writes. The four above were run again: all killed.
 """
 import asyncio
 import errno
@@ -78,6 +93,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -598,6 +614,97 @@ def test_a_review_answer_holds_a_linked_file(lib):
 
     assert lib.waiting() == {"Linked.mkv": True, "Single.mkv": False}
     assert (lib.item("Linked.mkv").new, lib.item("Single.mkv").new) == (False, True)
+
+
+def _answered_in_review(lib, decided):
+    """Linked.mkv put back in review and answered with decided, in a session
+    with nothing written yet, as /review/apply has for each file."""
+    with lib.Session() as db:
+        db.query(QueueItem).update({"status": "manual_review", "held_for_links": False})
+        db.commit()
+        row = db.query(QueueItem).one()
+        queue_routes._apply_decision_to_item(db, row, row.media_file, decided)
+        db.commit()
+
+
+def test_a_review_answer_reads_the_links_before_it_writes(lib, monkeypatch, tmp_path):
+    """The link count is a stat of the file, and the answer's first write
+    takes SQLite's write lock until /review/apply commits the file. Read
+    after it, a stat slowed to 2 s kept another save waiting 2.04 s."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+    locked = []
+    real = hard_links.link_count
+
+    def count(path):
+        other = sqlite3.connect(tmp_path / "remuxarr.db", timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("ROLLBACK")
+            locked.append(False)
+        except sqlite3.OperationalError:
+            locked.append(True)
+        finally:
+            other.close()
+        return real(path)
+
+    monkeypatch.setattr(hard_links, "link_count", count)
+    _answered_in_review(lib, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
+
+    assert locked == [False]
+    assert lib.waiting() == {"Linked.mkv": True}
+
+
+def test_a_review_answer_that_skips_the_file_does_not_read_its_links(lib, monkeypatch):
+    """Nothing is queued, so nothing can be held: the stat would only make
+    the answer slower."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+    asked = []
+    monkeypatch.setattr(hard_links, "link_count", lambda path: asked.append(path) or 2)
+
+    _answered_in_review(lib, ProcessingDecision(should_process=False, reason="Nothing to do"))
+
+    assert asked == []
+    assert lib.item("Linked.mkv").status == "skipped"
+
+
+@pytest.mark.parametrize("changed, now", [
+    ({"hold_hard_linked_files": False}, (False, False)),
+    ({"dry_run_mode": True}, (False, True)),
+], ids=["Hold turned off", "Dry Run turned on"])
+def test_a_setting_changed_while_the_links_are_read_counts(lib, monkeypatch, changed, now):
+    """A disk that is asleep takes seconds to give the link count. Decided
+    from the settings as they were before it, a job stayed held with Hold
+    Hard-Linked Files off until the next scan."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+
+    def count(_path):
+        lib.settings(**changed)
+        return 2
+
+    monkeypatch.setattr(hard_links, "link_count", count)
+    _answered_in_review(lib, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
+
+    with lib.Session() as db:
+        row = db.query(QueueItem).one()
+        assert (row.held_for_links, row.is_dry_run) == now
+
+
+def test_a_review_answer_does_not_hold_a_dry_run(lib):
+    """Dry run on as the answer is given, though not at the scan: the job
+    only writes a preview, so it is not held."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+    lib.settings(dry_run_mode=True)
+
+    _answered_in_review(lib, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
+
+    assert lib.waiting() == {"Linked.mkv": False}
 
 
 def test_the_queue_lists_held_jobs_last(lib):

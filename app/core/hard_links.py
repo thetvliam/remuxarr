@@ -57,12 +57,23 @@ def link_count(path: str) -> int:
         return 1
 
 
-def must_hold(app_cfg: dict, path: str, is_dry_run: bool | None) -> bool:
-    """Whether a queued job for this file has to wait. Never a dry run's,
-    which only writes a preview."""
+def must_hold(app_cfg: dict, path: str, is_dry_run: bool | None,
+              links: int | None = None) -> bool:
+    """
+    Whether a queued job for this file has to wait. Never a dry run's,
+    which only writes a preview.
+
+    links is the file's link_count, for a caller that read it before its
+    first write: the count comes from the disk, which can be slow to answer,
+    and the write takes SQLite's lock. app_cfg is read after that write even
+    so. Under the lock nobody can change the setting before the job is saved,
+    and a change saved after it finds the job (refresh_holds). Read before,
+    with the count, a setting turned off while the disk answered left its job
+    held until the next scan.
+    """
     return (bool(app_cfg.get("hold_hard_linked_files"))
             and not is_dry_run
-            and link_count(path) > 1)
+            and (link_count(path) if links is None else links) > 1)
 
 
 def deleted_by_itself(path: str, scan_paths: list[str] | None) -> bool:

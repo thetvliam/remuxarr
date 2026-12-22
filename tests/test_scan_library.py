@@ -14,18 +14,23 @@ The line that makes this worth a file of its own is the cleanup pass:
 
     stats.removed = cleanup_deleted_files(db, [p for p in paths if os.path.isdir(p)])
 
-`cleanup_deleted_files` does not check that the directories it is given
-still exist. It takes the prefixes handed to it, finds every MediaFile
-underneath them, and deletes any whose file `os.path.exists` says is gone.
-That comprehension is the only thing standing between an unmounted share and
-a wipe, and an unmounted share is ordinary: an array still spinning up, a
-remote mount that has not come back, and a scheduler firing scans on a timer
-regardless. Widen it and one scan removes every MediaFile row under the
-missing path along with its queue items, planned actions, forge jobs, Plex
-backlog rows and both language-flag tables. RevertPoints are detached rather
-than deleted, so undo survives — every language override the user set by
-hand does not. Nothing raises. The scan logs a cheerful removed=N and
-returns.
+When this file was written, `cleanup_deleted_files` did not check that the
+directories it was given still existed. It took the prefixes handed to it,
+found every MediaFile underneath them, and deleted any whose file
+`os.path.exists` said was gone. That comprehension was the only thing
+standing between an unmounted share and a wipe, and an unmounted share is
+ordinary: an array still spinning up, a remote mount that has not come back,
+and a scheduler firing scans on a timer regardless. Widened, one scan removed
+every MediaFile row under the missing path along with its queue items,
+planned actions, forge jobs, Plex backlog rows and both language-flag tables.
+RevertPoints are detached rather than deleted, so undo survived — every
+language override the user set by hand did not. Nothing raised. The scan
+logged a cheerful removed=N and returned.
+
+Since 47d9443 the pass looks for itself: a missing file's record is kept
+unless the nearest folder still there has something in it
+(scanner._deletion_is_shown, and test_cleanup_keeps_unmounted_shares.py). The
+comprehension is a second guard now, and what these tests say must still hold.
 
 The two tests covering that pull in opposite directions on purpose. One says
 a row under an unmounted path must survive; the other says a row whose file
@@ -37,7 +42,7 @@ Nineteen mutants, all confirmed surviving the full suite before the tests
 that kill them were written: eighteen before this file, and the recheck
 hand-on, added with the re-check scan, before its test:
 
-  cleanup     the path filter widened to every path given        killed
+  cleanup     the path filter widened to every path given        ALIVE
               the cleanup call replaced by removed = 0           killed
               the auto_cleanup_on_scan setting ignored           killed
               the pass no longer skipped on cancellation         killed
@@ -57,9 +62,15 @@ hand-on, added with the re-check scan, before its test:
               the time.sleep(0) yield removed                    ALIVE
   progress    the total reported as the running count            killed
 
-Each test names the one it closes. The four left alive, with reasoning
+Each test names the one it closes. The five left alive, with reasoning
 rather than a quiet omission:
 
+  * The path filter widened, killed until 47d9443 (above). A path that is not
+    a directory cannot be listed, so the pass keeps every record it decides
+    from there. Tried over 600 arrangements of three scan paths, one inside
+    another and one a sibling by name, each full, empty, not there or a file,
+    in every order: widened, the pass never removed a record the filter would
+    have kept, and in 48 it kept more.
   * The breaks out of the directory walk and out of the path loop.
     Cancellation is guarded four times over in this function, nested, and
     only the innermost — the break out of the file loop, killed above —
@@ -95,6 +106,19 @@ tests at the end: a job that renamed the file while the scan walked, and
 one that finished during the cleanup. A second mutant, dropping an
 up-front re-read of every row, was equivalent once the per-row re-read
 existed, so the up-front one was removed rather than kept untested.
+
+The setting ignored survived too from 47d9443 on, without anything here
+changing: the missing file in its test was alone in its folder, and such a
+record was now kept whatever the setting. The folder holds another file now,
+and the test ends by turning the setting on and seeing the record go, so that
+it cannot pass for another reason again.
+
+The re-read has since given way to a comparison: the pass reads each row's
+path, size and date from the database when it starts, and removes a record
+only if they are still the same once the write lock is held
+(scanner._remove_record). Leaving the comparison out, or the path out of it,
+is killed by the second of those two tests. The first still says what must
+happen, but no mutant of the comparison reaches it.
 
 Two more came when the walk's visited-folder set was shared across library
 paths, so that a folder two of them reach is walked once: /media and
@@ -147,7 +171,7 @@ def _setting(db, key, value):
     """A real AppSetting row, so the real get_app_settings reads it."""
     from app.database.models import AppSetting
 
-    db.add(AppSetting(key=key, value=value))
+    db.merge(AppSetting(key=key, value=value))
     db.commit()
 
 
@@ -203,8 +227,9 @@ def _library(tmp_path, name, *filenames):
 
 def test_a_scan_path_that_is_not_mounted_keeps_its_library(db, tmp_path):
     """
-    Closes: the cleanup filter widened from the paths that are directories
-    to every path configured.
+    Closed, until 47d9443, the cleanup filter widened from the paths that are
+    directories to every path configured. Either guard is enough alone now
+    (the module docstring), and this holds with one of them gone.
 
     The second library here is configured but not mounted, which is what a
     spun-down array or a share that has not come back looks like from
@@ -255,21 +280,27 @@ def test_a_file_that_is_really_gone_is_still_removed(db, tmp_path,
     assert stats.removed == 1
 
 
-def test_cleanup_is_skipped_when_the_setting_is_off(db, tmp_path):
+def test_cleanup_is_skipped_when_the_setting_is_off(db, tmp_path, monkeypatch):
     """
     Closes: the auto_cleanup_on_scan check dropped, so the pass runs
     whatever the user set. Someone who turned it off did so because their
     library lives on storage that goes away, which is the case where
     running it anyway costs the most.
     """
+    _record_processed(monkeypatch)
     _setting(db, "auto_cleanup_on_scan", "false")
-    mounted = _library(tmp_path, "tv")
+    # Something else in the folder, or the record is kept for that instead.
+    mounted = _library(tmp_path, "tv", "Other.mkv")
     _media(db, os.path.join(mounted, "Deleted.mkv"))
 
     stats = scan_library(db, [mounted])
 
     assert _media_files(db) == {os.path.join(mounted, "Deleted.mkv")}
     assert stats.removed == 0
+
+    # The setting alone kept it.
+    _setting(db, "auto_cleanup_on_scan", "true")
+    assert scan_library(db, [mounted]).removed == 1
 
 
 def test_a_cancelled_scan_does_not_run_the_cleanup_pass(db, tmp_path,
@@ -580,7 +611,7 @@ def test_a_file_that_fails_leaves_no_half_written_record(db, tmp_path,
     """
     Closes: the rollback removed, and narrowed to database errors.
 
-    The real _process_file flushes a file's record and tracks before it
+    The real _process_file has a file's record in the session before it
     decides, and analyze_file raises on purpose for a container it cannot
     identify. Without the rollback the next file's commit saved that record,
     with the size and mtime it has on disk, so every later delta scan called

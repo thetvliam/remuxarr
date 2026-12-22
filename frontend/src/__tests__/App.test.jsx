@@ -28,6 +28,14 @@
  *     reveals the queue rows' own buttons, and the queue is empty.
  *   • fetch answers every load with an empty result of the shape that
  *     endpoint returns.
+ *   • The address is put back to "/" before every test. App starts on the
+ *     page the address names, and a test that ends on another page leaves it
+ *     there: the Back test below ends on Settings, and whatever ran after it
+ *     waited a second for a dashboard that never came. Run in a random order,
+ *     14 of 20 orders failed so, while the reset was left to the blocks that
+ *     needed it. In the written order each test already began on the
+ *     dashboard, where its block reset the address or the test before it
+ *     ended there, so none starts anywhere new.
  *
  * Run against today's code before the switch moved onto TabBar, the panel
  * assertions passed and only the aria-pressed ones failed, since marking the
@@ -63,6 +71,7 @@ function emptyAnswer(url) {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/");
   stubViewport(390);
   vi.stubGlobal("fetch", vi.fn(async (url) => ({
     ok: true, status: 200, json: async () => emptyAnswer(url),
@@ -213,8 +222,6 @@ describe("App — records removed in Settings reach the dashboard", () => {
     localStorage.setItem("remuxarr.settingsCategory", "backup");
   });
 
-  afterEach(() => { window.location.hash = ""; });
-
   /** Clear Database, confirmed, then back to the dashboard. */
   async function clearThenReturn() {
     fireEvent.click(await screen.findByRole("button", { name: "CLEAR DATABASE" }));
@@ -266,8 +273,6 @@ describe("App — records removed in Settings reach the dashboard", () => {
  * ThemeEditorPage.test.jsx. */
 describe("App — Settings and Review keep the scrollbar's strip", () => {
   beforeEach(() => { stubViewport(1280); });
-  // Choosing a page puts it in the address, which outlives the render.
-  afterEach(() => { window.location.hash = ""; });
 
   /** The nearest element around `el` that scrolls. */
   const scrollerAround = (el) => {
@@ -516,9 +521,6 @@ describe("App — the active strip and held jobs", () => {
       ? structuredClone(items) : emptyAnswer(url),
   })));
 
-  // Tests above end on other pages, and the address keeps the last one.
-  beforeEach(() => window.history.replaceState(null, "", "/"));
-
   it("is idle when every waiting job is held", async () => {
     serveQueue([waiting(1, true), waiting(2, true)]);
     render(<ThemeProvider><App /></ThemeProvider>);
@@ -554,9 +556,6 @@ describe("App — files waiting on the Review page", () => {
       : emptyAnswer(u);
     return { ok: true, status: 200, json: async () => body };
   }));
-
-  beforeEach(() => window.history.replaceState(null, "", "/"));
-  afterEach(() => { window.location.hash = ""; });
 
   it("leaves the active strip idle when only they are waiting", async () => {
     serve([ROW, { ...ROW, id: 8, file: { ...ROW.file, id: 8, filename: "ep8.mkv" } }]);

@@ -134,6 +134,15 @@ export const LanguageSearch = ({
       if (single && !listOpen) setListOpen(true);
       else if (options[current]) pick(options[current]);
       else if (text) setError(notACode(text, single));
+    } else if (e.key === "Tab" && listOpen) {
+      // Closed before the browser moves focus. With a list long enough to
+      // scroll open, Tab left focus on nothing and had to be pressed again;
+      // with a short one it went on (Chromium 158, every language box in
+      // Settings). The list is where it was going: tabIndex -1 on the list
+      // stopped it too, but then a click on its scrollbar took focus and
+      // closed it. flushSync, as a state change alone was in place before
+      // focus moved only because React happened to draw it first.
+      flushSync(() => setListOpen(false));
     } else if (e.key === "Escape") {
       if (listOpen) setListOpen(false);
       if (single || !listOpen) reset();

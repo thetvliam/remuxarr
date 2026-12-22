@@ -100,7 +100,14 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState({ page: "settings", modal: false }, "", "#settings");
 });
-afterEach(() => {
+afterEach(async () => {
+  // Unmounted here, ahead of the shared cleanup, so that the Backs a full
+  // screen or panel still open takes with it land in this test. Left to the
+  // shared cleanup, they arrived in the next one after its beforeEach had put
+  // the entry back, and what that test opened was a level deeper than it
+  // expected: run in a random order, 7 of 20 orders failed so.
+  cleanup();
+  await settled();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();

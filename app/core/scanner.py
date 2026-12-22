@@ -25,10 +25,10 @@ from typing import NamedTuple
 from app.core.arr_lookup import original_languages
 from app.core.timeutil import utcnow
 
-from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
+from app.core import hard_links
 from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
 from app.core.hard_links import must_hold, refresh_holds
@@ -74,14 +74,18 @@ class ScanStats:
 
 class Probed(NamedTuple):
     """
-    A file's probe, with the size and mtime it had just before, and the
-    tags an MP4 would lose (probe_ahead).
+    A file's probe, with the size and mtime it had just before, and what
+    else a decision reads from the disk (probe_ahead).
     """
     size:   int
     mtime:  float
     result: dict | ProbeError
     mp4_lost_tags: list[str] | None = None
     bcp47: dict[int, str] | None = None
+    folder_entries: list[str] | None = None
+    faststart: bool | None = None
+    packed_bframes: bool | None = None
+    links: int | None = None
 
 
 def probe_ahead(path: str) -> Probed | None:
@@ -99,7 +103,10 @@ def probe_ahead(path: str) -> Probed | None:
 
     The tags an MP4 would lose are found here too, for the same reason:
     finding them runs FFmpeg (probe.mp4_lost_tags). So are the tracks' BCP
-    47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages).
+    47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
+    _process_file reads itself before its first write when nobody has
+    written yet: the names beside the file, fast start, packed B-frames,
+    which runs FFmpeg too, and the hard links.
     """
     try:
         st = os.stat(path)
@@ -109,8 +116,12 @@ def probe_ahead(path: str) -> Probed | None:
         result = probe_file(path, app_settings.FFPROBE_PATH)
     except ProbeError as exc:
         return Probed(st.st_size, st.st_mtime, exc)
+    container = extract_format_info(result).get("container", "")
     return Probed(st.st_size, st.st_mtime, result, mp4_lost_tags(result, path=path),
-                  bcp47_languages(path, result))
+                  bcp47_languages(path, result), _folder_entries(path),
+                  is_faststart_mp4(path) if container == "mp4" else None,
+                  packed_divx_for(path, container, extract_tracks(result)),
+                  hard_links.link_count(path))
 
 
 def _as_json(tags: list[str] | None) -> str | None:
@@ -306,9 +317,9 @@ def scan_library(
                     # webhook recording the same new file while this one was
                     # probing it) failed every file after it and then the
                     # cleanup pass, and the scan reported failure with 0
-                    # files. Any other error leaves this file's record and
-                    # tracks flushed but not committed, and the next file's
-                    # commit saved them with the real size and mtime, so the
+                    # files. Any other error leaves this file's record in
+                    # the session but not committed, and the next file's
+                    # commit saved it with the real size and mtime, so the
                     # next delta scan called the file unchanged and never
                     # tried it again; the last file walked was retried, as
                     # nothing committed after it. Discarded, the file is
@@ -831,16 +842,81 @@ def _upsert_language_flags(db: Session, media_file: MediaFile, decision) -> None
         db.delete(flag)
 
 
+def _file_records(db: Session) -> list:
+    """Every file's id, path, size and date as they are now, for the two
+    passes below to work through."""
+    return db.query(MediaFile.id, MediaFile.path, MediaFile.size, MediaFile.mtime).all()
+
+
+def _lock_if_unchanged(db: Session, seen) -> bool:
+    """
+    Take SQLite's write lock, held until the next commit or rollback, and say
+    whether a file's record still has the path, size and date it has in `seen`
+    (its MediaFile as this session read it, or a row of _file_records).
+
+    A job, a revert and an import each change one of the three, so False means
+    that what was read from the disk may describe another file by now. An
+    answer changes none of them.
+    """
+    # An update that changes nothing, for its two effects.
+    return bool(
+        db.query(MediaFile)
+        .filter(MediaFile.id == seen.id, MediaFile.path == seen.path,
+                MediaFile.size == seen.size, MediaFile.mtime == seen.mtime)
+        .update({MediaFile.path: seen.path}, synchronize_session=False)
+    )
+
+
+def _remove_record(db: Session, seen) -> bool:
+    """
+    Remove one file's record and commit. Returns False, leaving it as it is,
+    if it has changed since `seen` (a row of _file_records) was read, or its
+    job is running.
+
+    One commit for each record, because both passes read the disk about the
+    next one, and the first delete takes SQLite's write lock until a commit.
+    With one commit for the whole pass, a single file gone and a disk slow to
+    answer for another made saving a setting fail after 30 s, and 5,667 files
+    gone out of 17,000 kept the lock for over 40 s on a disk that answers. A
+    pass that is cut short leaves the rest to the next one.
+
+    So nothing is locked while the disk is read, and what was read can be out
+    of date by the time it is acted on. A job that changes the container
+    renames its file and updates this row, and an import can put another file
+    at the same path; removing the record then takes a live file's history
+    with it and leaves its revert point unmatched. Both show in the row, and
+    are looked for once the lock is held, when neither can happen any more.
+    """
+    unchanged = _lock_if_unchanged(db, seen)
+    # Deleting mid-job would cause confusing errors in the worker. The job
+    # fails naturally when its file is missing.
+    processing = (
+        db.query(QueueItem)
+        .filter(QueueItem.file_id == seen.id, QueueItem.status == "processing")
+        .first()
+    )
+    if not unchanged or processing:
+        logger.debug("Leaving the record of %s: %s", seen.path,
+                     f"job {processing.id} is still processing" if processing
+                     else "it has changed since the disk was read")
+        db.rollback()   # lets go of the lock
+        return False
+
+    _delete_media_file_and_related(db, db.get(MediaFile, seen.id))
+    db.commit()
+    return True
+
+
 def remove_excluded_files(db: Session, scan_paths: list[str], rules: ExcludeRules) -> int:
     """
     Remove the records of files the exclude settings now match.
 
     Done the way cleanup_deleted_files removes a file that has left the
-    disk: through _delete_media_file_and_related, so a waiting job and any
-    review go with the record and a revert point is detached rather than
-    deleted. A file whose job is running is left until a later scan, for
-    the same reason cleanup leaves one. The files themselves are not
-    touched. Scoped to scan_paths, as cleanup is.
+    disk: through _remove_record, so a waiting job and any review go with
+    the record and a revert point is detached rather than deleted. A file
+    whose job is running is left until a later scan, for the same reason
+    cleanup leaves one. The files themselves are not touched. Scoped to
+    scan_paths, as cleanup is.
 
     Returns the number of records removed.
     """
@@ -849,33 +925,15 @@ def remove_excluded_files(db: Session, scan_paths: list[str], rules: ExcludeRule
     prefixes = tuple(p if p.endswith(os.sep) else p + os.sep for p in scan_paths)
 
     removed = 0
-    for media in db.query(MediaFile).all():
-        if not media.path.startswith(prefixes) or not rules.excludes(media.path):
+    for seen in _file_records(db):
+        # The extras rule looks at the folders around the file.
+        if not seen.path.startswith(prefixes) or not rules.excludes(seen.path):
             continue
-        # Read afresh before acting, as cleanup_deleted_files does and for
-        # its reason: a job may have renamed the file and updated this row
-        # since this session first read it.
-        try:
-            db.refresh(media)
-        except InvalidRequestError:
-            continue
-        if not rules.excludes(media.path):
-            continue
-        processing = (
-            db.query(QueueItem)
-            .filter(QueueItem.file_id == media.id, QueueItem.status == "processing")
-            .first()
-        )
-        if processing:
-            logger.debug("Exclude: skipping %s — job %d is still processing",
-                         media.path, processing.id)
-            continue
-        logger.info("Exclude: removing %s from the database", media.path)
-        _delete_media_file_and_related(db, media)
-        removed += 1
+        if _remove_record(db, seen):
+            logger.info("Exclude: removed %s from the database", seen.path)
+            removed += 1
 
     if removed:
-        db.commit()
         logger.info("Exclude: removed %d excluded file(s) from the database", removed)
     return removed
 
@@ -934,60 +992,26 @@ def cleanup_deleted_files(db: Session, scan_paths: list[str]) -> int:
         for p in scan_paths
     )
 
-    # Fetch all MediaFile rows whose paths fall under our scan directories.
     # Python-level prefix check is fine here — the full table easily fits
     # in memory for any realistic media library.
-    all_media: list[MediaFile] = db.query(MediaFile).all()
-    candidates = [m for m in all_media if any(m.path.startswith(p) for p in prefixes)]
+    candidates = [seen for seen in _file_records(db) if seen.path.startswith(prefixes)]
 
     removed = 0
     listed: dict[str, bool] = {}
     kept_in: dict[str, int] = {}
-    for media in candidates:
-        if os.path.exists(media.path):
+    for seen in candidates:
+        if os.path.exists(seen.path):
             continue   # still on disk — leave it alone
-        # Read this row afresh before acting on it. The scan queues files as
-        # it walks and the worker runs those jobs meanwhile; a job that
-        # changes the container renames the file and updates its row. This
-        # session can still hold the old path — the walk read the row after
-        # queueing it, and a query does not overwrite what a session already
-        # holds — and a job can also finish while this loop runs. Acting on
-        # the old path deleted the live row: the file's history with it, and
-        # its revert point left unmatched. Only rows whose listed path is
-        # missing get here, so the extra read is rare.
-        try:
-            db.refresh(media)
-        except InvalidRequestError:
-            continue   # gone already — deleted by someone else meanwhile
-        if os.path.exists(media.path):
-            continue
 
-        root = next(p for p in prefixes if media.path.startswith(p))
-        shown, folder = _deletion_is_shown(media.path, root, listed)
+        root = next(p for p in prefixes if seen.path.startswith(p))
+        shown, folder = _deletion_is_shown(seen.path, root, listed)
         if not shown:
             kept_in[folder] = kept_in.get(folder, 0) + 1
             continue
 
-        # Skip files whose job is currently running — deleting mid-job would
-        # cause confusing errors in the worker.  The job will fail naturally.
-        processing = (
-            db.query(QueueItem)
-            .filter(
-                QueueItem.file_id == media.id,
-                QueueItem.status  == "processing",
-            )
-            .first()
-        )
-        if processing:
-            logger.debug(
-                "Cleanup: skipping %s — job %d is still processing",
-                media.path, processing.id,
-            )
-            continue
-
-        logger.info("Cleanup: removing deleted file from DB — %s", media.path)
-        _delete_media_file_and_related(db, media)
-        removed += 1
+        if _remove_record(db, seen):
+            logger.info("Cleanup: removed deleted file from DB — %s", seen.path)
+            removed += 1
 
     for folder, count in kept_in.items():
         logger.warning(
@@ -997,7 +1021,6 @@ def cleanup_deleted_files(db: Session, scan_paths: list[str]) -> int:
         )
 
     if removed:
-        db.commit()
         logger.info("Cleanup: removed %d deleted file(s) from database", removed)
 
     return removed
@@ -1350,6 +1373,13 @@ def _process_file(
 
     probed, from probe_ahead, stands in for the probe this call would make,
     while the file's size and mtime are what they were when it was made.
+
+    What the decision needs from the disk is read before the first write. A
+    caller that has written already hands it all over in probed; only the
+    stat that says whether the file is still that one comes after its write.
+    So does one stat in any call: whether an extracted subtitle still asked
+    about is there (_upsert_language_flags). The decision itself is made after
+    that first write, from the user's answers as they are by then.
     """
     # ── Stat the file ──────────────────────────────────────────────────────
     try:
@@ -1405,6 +1435,7 @@ def _process_file(
 
     from_record = False
     covers_unknown = False
+    ahead = False
     if existing and not force_probe:
         # A re-check decides an unchanged file again rather than skipping
         # it, from what was stored when it was last probed.
@@ -1503,8 +1534,52 @@ def _process_file(
         fmt_info  = extract_format_info(probe_data)
         track_list = with_bcp47(extract_tracks(probe_data), regions)
 
+        fmt_container = fmt_info.get("container", "")
+
+    # ── What the decision needs from the disk ──────────────────────────────
+    # Before anything is written: the folder's names, whether an MP4 has fast
+    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, and
+    # the hard links. The first write takes SQLite's write lock, held to this
+    # file's commit. While these were read under it, an AVI on a disk that took
+    # 35 s to answer kept a settings save waiting for the engine's 30 s busy
+    # timeout, and the save failed.
+    folder_entries = probed.folder_entries if ahead else _folder_entries(path)
+    # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
+    # ffprobe needed. None for non-MP4 containers or on I/O error.
+    faststart = probed.faststart if ahead else (
+        is_faststart_mp4(path)
+        if fmt_container == "mp4"
+        else None
+    )
+    packed = (probed.packed_bframes if ahead
+              else packed_divx_for(path, fmt_container, track_list))
+    # Only the count: the setting it is weighed against is read under the lock
+    # (see must_hold).
+    links = probed.links if ahead else hard_links.link_count(path)
+
+    # ── The answers as they are now ────────────────────────────────────────
+    # `existing` was read before the probe and the reads above, which take as
+    # long as the disk does, and an answer given meanwhile is not in it.
+    # Decided without it, a review answer lost its job and was asked for again,
+    # and a language confirmed or set was flagged again. So the decision is
+    # made with the write lock held, when no answer can land any more.
+    #
+    # Not when the record has changed too. A job that finished meanwhile has
+    # moved the answers to the tracks it left (rekey_track_answers), and read
+    # against the tracks from before it they raised a review of a subtitle
+    # nobody had been asked about. What was loaded goes with those tracks, and
+    # the pickup of a job queued from them finds that they no longer match.
+    if existing is not None:
+        # First, or reading them again would undo what a caller has changed
+        # and not yet saved: Ask Again forgets them.
+        db.flush()
+        if _lock_if_unchanged(db, existing):
+            db.refresh(existing, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
+
+    if not from_record:
         # ── A file replaced by something other than Remuxarr ──────────────
-        # Read before replace_track_rows below overwrites what is compared.
+        # Read before replace_track_rows below overwrites what is compared, and
+        # after the answers, so that one given for the old file goes too.
         if existing and _replaced_on_disk(db, existing, current_size,
                                           current_mtime, track_list):
             forget_answers(existing, "the file was replaced and its tracks changed")
@@ -1548,23 +1623,42 @@ def _process_file(
             )
             db.add(media_file)
 
-        db.flush()  # ensure media_file.id is populated
-
-        # ── Replace tracks ─────────────────────────────────────────────────
-        replace_track_rows(db, media_file.id, track_list)
-
-        db.flush()
-        fmt_container = fmt_info.get("container", "")
-
     if original_language:
         media_file.original_language = original_language
+
+    # ── Decision engine ────────────────────────────────────────────────────
+    # A new file has no id yet here, which is right for the forge lookup: it
+    # has no forge job.
+    file_info_dict = _file_info_for(media_file, folder_entries)
+    overrides = _load_subtitle_overrides(media_file, track_list)
+    audio_lang_overrides = _load_audio_language_overrides(media_file, track_list)
+    subtitle_lang_overrides = _load_subtitle_language_overrides(media_file, track_list)
+    forged_ac3_audio_index = _get_forged_ac3_audio_index(db, media_file.id)
+
+    decision = analyze_file(
+        file_info_dict, track_list, app_cfg,
+        subtitle_overrides=overrides,
+        audio_language_overrides=audio_lang_overrides,
+        subtitle_language_overrides=subtitle_lang_overrides,
+        has_faststart=faststart,
+        has_packed_bframes=packed,
+        forged_ac3_audio_index=forged_ac3_audio_index,
+    )
+
+    # ── Write what was read ────────────────────────────────────────────────
+    # Ahead of the check for a running job below. A new file's is then made with
+    # the write lock held too, and the worker cannot claim its job after it.
+    if not from_record:
+        db.flush()  # ensure media_file.id is populated
+        replace_track_rows(db, media_file.id, track_list)
+        db.flush()
 
     # ── Clear stale dry-run results ─────────────────────────────────────────
     # This file is being re-evaluated right now (it changed, or its previous
     # run was a dry run and we're re-checking it). Any earlier dry-run
     # preview for it — reason text, planned actions, flagged subtitles — was
     # computed against the OLD settings/file-state and is now superseded by
-    # whatever decision we're about to make (queue, skip, or manual review).
+    # the decision above (queue, skip, or manual review).
     # Without this, a dry-run "would do X" entry sits in the Dry Run tab
     # forever, even after a later real scan supersedes it.
     stale_dry_run_items = (
@@ -1576,31 +1670,6 @@ def _process_file(
         db.delete(stale_item)
     if stale_dry_run_items:
         db.flush()
-
-    # ── Decision engine ────────────────────────────────────────────────────
-    file_info_dict = _file_info_for(media_file)
-    overrides = _load_subtitle_overrides(media_file, track_list)
-    audio_lang_overrides = _load_audio_language_overrides(media_file, track_list)
-    subtitle_lang_overrides = _load_subtitle_language_overrides(media_file, track_list)
-    forged_ac3_audio_index = _get_forged_ac3_audio_index(db, media_file.id)
-
-    # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
-    # ffprobe needed. None for non-MP4 containers or on I/O error.
-    faststart = (
-        is_faststart_mp4(path)
-        if fmt_container == "mp4"
-        else None
-    )
-
-    decision = analyze_file(
-        file_info_dict, track_list, app_cfg,
-        subtitle_overrides=overrides,
-        audio_language_overrides=audio_lang_overrides,
-        subtitle_language_overrides=subtitle_lang_overrides,
-        has_faststart=faststart,
-        has_packed_bframes=packed_divx_for(path, fmt_container, track_list),
-        forged_ac3_audio_index=forged_ac3_audio_index,
-    )
 
     # A scan has no Sonarr/Radarr ID of its own; only a webhook brings one.
     # A file that came through a webhook before keeps its IDs on that older
@@ -1812,11 +1881,11 @@ def _process_file(
 
     # ── Queue ──────────────────────────────────────────────────────────────
     # Don't double-queue files already pending. A running job returned
-    # further up; "processing" stays in the filter for one the worker claims
-    # between that check and this one.
+    # further up, and the write lock has been held since before that check, so
+    # the worker has claimed none in between.
     in_progress = db.query(QueueItem).filter(
         QueueItem.file_id == media_file.id,
-        QueueItem.status.in_(["pending", "processing"]),
+        QueueItem.status == "pending",
     ).first()
 
     if in_progress:
@@ -1863,7 +1932,7 @@ def _process_file(
     # The setting as it is now, not as app_cfg has it. A scan or Retry All
     # reads that once for all its files, and an import before its probe. Held
     # after the setting had been turned off, a job stayed held until a scan.
-    held = must_hold(get_app_settings(db), path, dry_run)
+    held = must_hold(get_app_settings(db), path, dry_run, links)
     qi = QueueItem(
         file_id          = media_file.id,
         status           = "pending",
@@ -2299,7 +2368,7 @@ def packed_divx_for(path: str, container: str | None, tracks: list[dict]) -> boo
     return is_packed_divx(path, app_settings.FFMPEG_PATH)
 
 
-def _file_info_for(media_file: MediaFile) -> dict:
+def _file_info_for(media_file: MediaFile, folder_entries: list[str] | None = None) -> dict:
     """
     The file-level input to analyze_file(), from the stored row.
 
@@ -2318,7 +2387,8 @@ def _file_info_for(media_file: MediaFile) -> dict:
     now, so a subtitle is never extracted onto a name that already holds
     one (existing_srt_handling). Read at each decision rather than stored,
     because Bazarr can add a file at any time and the decision a job runs
-    is the one made at pickup.
+    is the one made at pickup. Handed in by a caller that read it before
+    writing (probe_ahead).
     """
     return {
         "path":             media_file.path,
@@ -2333,7 +2403,8 @@ def _file_info_for(media_file: MediaFile) -> dict:
         "cover_art":        json.loads(media_file.cover_art or "[]"),
         "und_audio_threshold_acknowledged":
             media_file.und_audio_threshold_acknowledged,
-        "folder_entries":   _folder_entries(media_file.path),
+        "folder_entries":   (_folder_entries(media_file.path) if folder_entries is None
+                             else folder_entries),
     }
 
 
