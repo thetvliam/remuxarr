@@ -589,3 +589,37 @@ describe("App — files waiting on the Review page", () => {
     expect(screen.queryByRole("button", { name: "OPEN REVIEW" })).toBeNull();
   });
 });
+
+/* Language answers applied on the Review page delete the file's job and queue
+ * another, and the page itself lists what is left to ask. LanguageReviews
+ * calls onReviewResolved once Apply is done, and tests that; what it cannot
+ * see is App or ReviewPage failing to hand it down, which leaves the Queue
+ * showing a job that is gone and the lists asking an answered question.
+ * Mutants recorded in LanguageReviews.test.jsx. */
+describe("App — language answers applied on the Review page", () => {
+  it("reads the Queue and the language lists again", async () => {
+    const ROW = { id: 1, file_id: 7, filename: "ep7.mkv", path: "/tv/ep7.mkv", stream_index: 1,
+                  detected_language: "und", flagged_at: "t1", file_added_at: "t7" };
+    const read = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = new URL(String(url), "http://x").pathname;
+      read.push(`${options.method || "GET"} ${path}`);
+      const body = path === "/api/audio-language-review/" ? { total: 1, items: [{ ...ROW }] }
+        : path === "/api/language-review/apply" ? { applied: 1, errors: [] }
+        : path === "/api/queue/" ? [] : emptyAnswer(url);
+      return { ok: true, status: 200, json: async () => body };
+    }));
+    window.history.replaceState(null, "", "/#review");
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Stream 1/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^SET LANGUAGE/ })[0]);
+    read.length = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply: 1 set" }));
+
+    await waitFor(() => expect(read).toContain("GET /api/queue/"));
+    await waitFor(() => expect(read).toContain("GET /api/audio-language-review/"));
+    expect(read[0]).toBe("POST /api/language-review/apply");
+    expect(await screen.findByText("Languages set on 1 file")).toBeTruthy();
+  });
+});

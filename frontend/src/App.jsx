@@ -166,8 +166,8 @@ export default function App() {
     workerPaused,
     autoStart,
     forgeActive, forgeProcessed, forgeRefreshKey,
-      toast, fetchAll, refreshAllPanels,
-      pendingQueue, wsConnected, historyRefreshKey, invalidateHistory,
+      toast, refreshAllPanels,
+      pendingQueue, wsConnected, historyRefreshKey,
       reviewRefreshKey, refreshAfterReviewResolved,
       revertRefreshKey,
   } = data;
@@ -390,7 +390,7 @@ export default function App() {
 
           {page === "review" && (
             <div style={PAGE_SCROLLER}>
-            <ReviewPage api={api} onRefresh={fetchAll} toast={toast} invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} onReviewResolved={refreshAfterReviewResolved} />
+            <ReviewPage api={api} toast={toast} reviewRefreshKey={reviewRefreshKey} onReviewResolved={refreshAfterReviewResolved} />
             </div>
           )}
 

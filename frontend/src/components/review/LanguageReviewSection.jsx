@@ -3,7 +3,9 @@ import { useTheme, alpha, ALPHA } from "../../theme";
 import { Btn } from "../atoms/Btn";
 import { EmptyState } from "../atoms/EmptyState";
 import { LanguageSelect } from "../settings/LanguageSelect";
+import { indexChoices } from "../settings/languageKeep";
 import { usePaginatedFetch } from "../../hooks/usePaginatedFetch";
+import { answerFor, withConfirmed, withLanguage, withoutAnswer } from "./languageAnswers";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * LANGUAGE REVIEW SECTION
@@ -15,34 +17,35 @@ import { usePaginatedFetch } from "../../hooks/usePaginatedFetch";
  * the entire render tree) existed twice, differing only in an endpoint, an
  * accent colour, a glyph and four strings.
  *
+ * It lists, and it marks: Set Language and Confirm Correct put an answer on
+ * the ticked rows and send nothing. What they mark is held by the parent,
+ * LanguageReviews, which has the one Apply for both lists.
+ *
  * The old header argued the mirroring was deliberate because the two flag
  * independent things. That is true of the DATA and stays true: each mount
- * has its own endpoint, its own refresh key, its own selection and its own
- * paginated list, and nothing is shared at runtime. It was never an argument
- * for duplicating the markup, and the cost had started to show — the error
- * handling for a failed bulk action had to be written twice, and the
- * rationale for facet retention was spelled out in one copy and left
- * unexplained in the other.
+ * has its own endpoint, its own selection, its own answers and its own
+ * paginated list. It was never an argument for duplicating the markup, and
+ * the cost had started to show — the error handling for a failed bulk action
+ * had to be written twice, and the rationale for facet retention was spelled
+ * out in one copy and left unexplained in the other.
  *
  * Everything that genuinely differs between the two is a prop.
  ═══════════════════════════════════════════════════════════════════════════ */
 export const LanguageReviewSection = ({
     api,
-    onRefresh,
-    invalidateHistory,
     reviewRefreshKey = 0,
-    toast,
     languageChoices = null,   // for the language box; null until they load
+    answers,      // given here and not applied yet (languageAnswers.js)
+    setAnswers,   // a state setter: takes a function of the answers so far
     // ── per-flavour configuration ──────────────────────────────────────────
-    endpoint,     // "/api/audio-language-review/" — also the base for the
-    // apply and ignore actions
+    endpoint,     // "/api/audio-language-review/"
     accent,       // palette colour the whole section is tinted with
     glyph,        // single character beside the heading
     heading,      // "AUDIO LANGUAGE REVIEW"
     blurb,        // explanatory paragraph under the heading
     filterTitle,  // tooltip on the language dropdown
     emptyMessage, // shown when nothing is flagged at all
-    trackNoun,    // "audio language" / "subtitle language", used in error toasts
+    trackNoun,    // "audio language" / "subtitle language", names the box
 }) => {
     const { palette, type, space, radius, surface } = useTheme();
     const [search,          setSearch]          = useState("");
@@ -52,8 +55,6 @@ export const LanguageReviewSection = ({
     const [targetLang,      setTargetLang]      = useState("eng");
     // The box holds text that names no one language: nothing to set yet.
     const [langUnclear,     setLangUnclear]     = useState(false);
-    const [refreshKey,      setRefreshKey]      = useState(0);
-    const [busy,            setBusy]            = useState(false);
 
     const scrollRef   = useRef(null);
     const sentinelRef = useRef(null);
@@ -74,17 +75,14 @@ export const LanguageReviewSection = ({
     // does: the list is paginated, so filtering the loaded page would report
     // fewer matches than exist and the bulk actions below would then act on
     // a subset the user believes is the whole set.
-    // Two independent refresh signals, combined into one value because the
-    // shared hook takes a single key. `refreshKey` is local, bumped after
-    // this section's own Apply/Ignore. `reviewRefreshKey` comes from the
-    // WebSocket layer and fires when a scan, a webhook-queued file or a
-    // finished job may have written new flag rows — without it, a scan could
-    // surface twenty new mismatches while this list kept showing whatever it
-    // fetched on mount, until the page was navigated away from and back.
-    const combinedKey = `${reviewRefreshKey}:${refreshKey}`;
-
+    //
+    // reviewRefreshKey comes from the WebSocket layer and fires when a scan, a
+    // webhook-queued file or a finished job may have written new flag rows, and
+    // after Apply — without it, a scan could surface twenty new mismatches
+    // while this list kept showing whatever it fetched on mount, until the
+    // page was navigated away from and back.
     const { items: fetched, total, loading, hasMore, loadMore, raw } = usePaginatedFetch(
-        api, endpoint, combinedKey, debouncedSearch, 100,
+        api, endpoint, reviewRefreshKey, debouncedSearch, 100,
         { language },
     );
 
@@ -151,10 +149,9 @@ export const LanguageReviewSection = ({
         ? [...facets, { language, count: 0 }]
         : facets;
 
-        /* The ticks go when the user changes what the list is of: a new
-         * search or language filter, or this section's own Set Language or
-         * Confirm Correct (the local refreshKey), whose tracks have just been
-         * answered.
+        /* The ticks go when the user changes what the list is of, with a new
+         * search or language filter, and once they have been used (markTicked
+         * below).
          *
          * Not on reviewRefreshKey. It is bumped whenever a job finishes, a
          * file is queued or a scan ends, so on a busy queue every finished
@@ -164,13 +161,12 @@ export const LanguageReviewSection = ({
          * reason.
          *
          * A tick whose track has left the list is kept but does nothing: the
-         * buttons count, and send, only ticked tracks still listed (listedIds
-         * below), so nothing is sent for a track no longer on screen. One
-         * whose track is merely not loaded again yet comes back ticked when
-         * it is. */
+         * buttons count, and mark, only ticked tracks still listed (ticked
+         * below). One whose track is merely not loaded again yet comes back
+         * ticked when it is. */
         useEffect(() => {
             setSelected(new Set());
-        }, [debouncedSearch, language, refreshKey]);
+        }, [debouncedSearch, language]);
 
         useEffect(() => {
             const sentinel = sentinelRef.current;
@@ -193,9 +189,15 @@ export const LanguageReviewSection = ({
             });
         };
 
-        const allLoadedSelected = items.length > 0 && items.every(i => selected.has(i.id));
+        /* Select all takes the rows with no answer yet. An answered row used to
+         * leave the list, so "the odd ones first, then select all the rest"
+         * worked; now that it stays until Apply, all of them would put one
+         * language over every answer given. A row can still be ticked by
+         * itself to change its answer. */
+        const unanswered = items.filter(i => !answerFor(answers, i));
+        const allSelected = unanswered.length > 0 && unanswered.every(i => selected.has(i.id));
         const toggleAll = () => {
-            setSelected(allLoadedSelected ? new Set() : new Set(items.map(i => i.id)));
+            setSelected(allSelected ? new Set() : new Set(unanswered.map(i => i.id)));
         };
 
         /* Rows are grouped by file, one row per flagged TRACK.
@@ -242,243 +244,33 @@ export const LanguageReviewSection = ({
             }
         }
 
-        /* The files behind the selected tracks, derived once and used by both
-         * the IGNORE button's count and the request it sends.
-         *
-         * They were computed separately, and the label used selected.size —
-         * the number of TRACKS. Three und subtitles on one release, which is
-         * the ordinary case for forced/dub/SDH, offered IGNORE (3) and then
-         * said "Ignoring 1 file". Both numbers were right about their own
-         * unit and the pair was unreadable.
-         *
-         * SET LANGUAGE counts tracks instead, listedIds below. Applying really
-         * is per-track and that button sends the flag ids themselves, so the
-         * two buttons count different things on purpose. */
-        const selectedFileIds = useMemo(
-            () => Array.from(new Set(
-                items.filter(i => selected.has(i.id)).map(i => i.file_id))),
-            [items, selected],
-        );
+        /* The ticked tracks still listed: what both buttons mark. The selection
+         * outlives a refresh from outside (see the effect that clears it), so
+         * it can hold a track answered elsewhere or resolved by a finished job
+         * since it was ticked. */
+        const ticked = items.filter(i => selected.has(i.id));
 
-        /* The ticked tracks still listed: what SET LANGUAGE counts and sends.
-         * The selection outlives a refresh from outside (see the effect that
-         * clears it), so it can hold a track answered elsewhere or resolved
-         * by a finished job since it was ticked. selectedFileIds above reads
-         * the list the same way. */
-        const listedIds = useMemo(
-            () => items.filter(i => selected.has(i.id)).map(i => i.id),
-            [items, selected],
-        );
+        /* CONFIRM CORRECT counts files and SET LANGUAGE counts tracks, because
+         * that is what each is about. The first counted tracks as well once:
+         * three und subtitles on one release, which is the ordinary case for
+         * forced/dub/SDH, offered IGNORE (3) and then said "Ignoring 1 file". */
+        const tickedFiles = new Set(ticked.map(i => i.file_id)).size;
 
-        const applyLanguage = async () => {
-            if (listedIds.length === 0) return;
-            const lang = targetLang;
-            setBusy(true);
-            try {
-                // Both branches matter. Without them a 500, a 422 or a dropped
-                // connection produced exactly the success path: the list refreshed,
-                // the selection cleared, and the user was left believing every
-                // selected file had been re-tagged.
-                const r = await fetch(`${api}${endpoint}apply`, {
-                    method:  "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body:    JSON.stringify({ flag_ids: listedIds, target_language: lang }),
-                });
-                if (!r.ok) {
-                    toast?.(`Failed to set ${trackNoun} on ${listedIds.length} file${listedIds.length === 1 ? "" : "s"}`, "error");
-                    return;
-                }
-                // Confirmed, not just refreshed. Failure was reported and success
-                // was not, so the only signal either way was the list emptying —
-                // which is also what a no-op looks like.
-                //
-                // The count comes from the RESPONSE, not from listedIds.length.
-                // The endpoint applies per file and returns {applied, errors[]}
-                // — a file can be missing from disk, have no flag row, or be
-                // mid-job. Reporting the number SENT meant selecting 50
-                // episodes with 12 rejected still said all 50 were re-tagged,
-                // and the rejections surfaced nowhere at all.
-                const data     = await r.json().catch(() => ({}));
-                const applied  = typeof data.applied === "number" ? data.applied : listedIds.length;
-                const problems = Array.isArray(data.errors) ? data.errors : [];
-                // Files whose job was running. The choice is saved and applied
-                // once the job finishes, so these are neither applied now nor
-                // a failure: they used to arrive among the errors and turn
-                // into a red "not updated" toast.
-                const deferred = Array.isArray(data.deferred) ? data.deferred.length : 0;
-                // Absent means a real run. That is the safe default of the
-                // two: it reports what happened rather than promising nothing
-                // was touched, and a wrong promise of safety is the worse
-                // error to make.
-                const preview  = data.dry_run === true;
-
-                if (applied > 0) {
-                    /* Dry run gets its own wording and the preview tone,
-                     * which exists for exactly this and is deliberately its
-                     * own colour.
-                     *
-                     * The endpoint does not rename the sidecar or clear the
-                     * flag rows in this mode, so the row just answered is
-                     * still in the list when the refresh lands. "Set subtitle
-                     * language to ENG on 1 file" beside a row that has not
-                     * moved reads as a failure, and it is not one: the choice
-                     * is recorded and applies the moment the mode is off. */
-                    toast?.(
-                        preview
-                        ? `Dry run — no files changed. ${lang.toUpperCase()} saved for ` +
-                          `${applied} file${applied === 1 ? "" : "s"}, applied once ⟦Dry Run Mode⟧ is off`
-                        : `Set ${trackNoun} to ${lang.toUpperCase()} on ${applied} file${applied === 1 ? "" : "s"}`,
-                        preview ? "preview" : "success",
-                    );
-                }
-                // Extracted subtitles the answer removed, because their
-                // language is not kept. Said separately from the line above:
-                // that one counts files answered, and this answer deleted a
-                // file beside the video, which a rename never did.
-                const removed = Array.isArray(data.removed) ? data.removed.length : 0;
-                if (removed > 0) {
-                    toast?.(
-                        `Removed ${removed} subtitle file${removed === 1 ? "" : "s"} ` +
-                        `answered in a language ⟦Keep Subtitle Languages⟧ does not keep`,
-                        "neutral",
-                    );
-                }
-                if (deferred > 0) {
-                    toast?.(
-                        `${lang.toUpperCase()} saved for ${deferred} file${deferred === 1 ? "" : "s"} ` +
-                        `being processed — applied once ${deferred === 1 ? "its job finishes" : "their jobs finish"}`,
-                        "neutral",
-                    );
-                }
-                if (applied === 0 && !deferred && !problems.length) {
-                    /* The other toasts are gated — on applied being
-                     * non-zero, on deferred files, on there being errors — so
-                     * a response of applied 0 with neither deferred files nor
-                     * errors satisfied none and the click said nothing at all.
-                     * That is indistinguishable from a click that never
-                     * registered, and it is a real answer with a specific
-                     * meaning: every flag id sent had already gone, so the
-                     * endpoint skipped them all. Usually another tab, another
-                     * device, or a scan that resolved them in between. The
-                     * rows disappear on the refresh either way, which without
-                     * a word reads as the action having half-worked. */
-                    toast?.("Nothing to update — those tracks had already been answered",
-                            "neutral");
-                }
-                if (problems.length) {
-                    // The details go to the console; the toast just makes
-                    // sure the count is not silently absorbed.
-                    console.warn("Language apply — files not updated now:", problems);
-                    toast?.(
-                        `${problems.length} file${problems.length === 1 ? " was" : "s were"} not updated — ` +
-                        `see the browser console for details`,
-                        applied > 0 ? "neutral" : "error",
-                    );
-                }
-                setRefreshKey(k => k + 1);
-                // This section's own refreshKey above only re-queries ITS OWN
-                // flagged-items list — it has no way to tell the main dashboard's
-                // queue view, or the History panel's tabs, that anything changed.
-                // Applying a correction deletes the file's existing QueueItem and
-                // creates a fresh pending one — onRefresh (fetchAll) picks that up
-                // for the queue; invalidateHistory covers History, since the
-                // file was most likely sitting in the Success tab already (having
-                // been processed once before, just with the wrong language tag).
-                onRefresh?.();
-                invalidateHistory?.(null);
-            } catch (err) {
-                console.error("Language review: resolve request failed", err);
-                // A rejected fetch (offline, DNS, connection reset) never reaches the
-                // !r.ok check above, and without this escapes as an unhandled promise
-                // rejection while the UI shows nothing at all.
-                toast?.("Could not reach the server", "error");
-            } finally {
-                setBusy(false);
-            }
+        const markTicked = change => {
+            setAnswers(change);
+            setSelected(new Set());
         };
+        const applyLanguage = () =>
+            markTicked(now => withLanguage(now, ticked, targetLang, items));
+        const confirmTicked = () => markTicked(now => withConfirmed(now, ticked));
 
-        const ignoreSelected = async () => {
-            if (selectedFileIds.length === 0) return;
-            setBusy(true);
-            try {
-                /* The same list the IGNORE button counts, so the label and the
-                 * request cannot describe different things.
-                 *
-                 * Ignore is a per-file decision, so the selected TRACKS are
-                 * reduced to the files they belong to. Sending flag ids here
-                 * would silence one track and leave the rest of the file
-                 * still asking.
-                 *
-                 * Computed once and reused for both the body and the check
-                 * below. Comparing the response against selected.size measured
-                 * flags against files and warned on requests that had fully
-                 * succeeded — visibly, in this component's own passing tests. */
-                const fileIds = selectedFileIds;
-                const r = await fetch(`${api}${endpoint}ignore`, {
-                    method:  "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body:    JSON.stringify({ file_ids: fileIds }),
-                });
-                if (!r.ok) {
-                    toast?.("Failed to ignore the selected files", "error");
-                    return;
-                }
-                // Same reasoning as applyLanguage: the endpoint skips files it
-                // cannot find and returns the number it actually acted on, so
-                // reporting selected.size overstated it.
-                const data    = await r.json().catch(() => ({}));
-                const ignored = typeof data.ignored === "number" ? data.ignored : fileIds.length;
-                // Absent means a real run, the same safe default applyLanguage
-                // takes: report what happened rather than promise nothing was.
-                const preview = data.dry_run === true;
-
-                /* One message was doing the work of four, and was wrong in
-                 * three of them. "Ignoring 0 files — they won't be flagged
-                 * again" fired unchanged for a dry run that marked nothing, a
-                 * selection where not one file could be found, and a partial
-                 * result whose shortfall only ever reached a console.warn. */
-                if (preview) {
-                    toast?.(
-                        `Dry run — nothing was marked. ${fileIds.length} ` +
-                        `file${fileIds.length === 1 ? "" : "s"} would stop being flagged`,
-                        "preview",
-                    );
-                } else if (ignored === 0) {
-                    // The endpoint marks every file it finds, so zero back
-                    // means not one id resolved — the files are gone from the
-                    // library, not merely un-flagged.
-                    toast?.("Nothing to ignore — those files are no longer in the library",
-                            "neutral");
-                } else if (ignored < fileIds.length) {
-                    console.warn(
-                        `Language ignore: sent ${fileIds.length} file(s), backend ignored ${ignored}`,
-                    );
-                    toast?.(
-                        `Ignoring ${ignored} of ${fileIds.length} files — ` +
-                        `the rest are no longer in the library`,
-                        "neutral",
-                    );
-                } else {
-                    toast?.(`Ignoring ${ignored} file${ignored === 1 ? "" : "s"} — they won't be flagged again`, "neutral");
-                }
-                /* Only the local refreshKey, unlike applyLanguage which also calls
-                 * onRefresh() and bumps the History key. That asymmetry is
-                 * deliberate: applying a correction deletes the file's QueueItem
-                 * and creates a new one, which the dashboard queue and History
-                 * tabs both need to know about. Ignoring writes a boolean on
-                 * the file and deletes its flag rows — no override, and no
-                 * queue item changes hands, so there is nothing for those
-                 * views to re-read. */
-                setRefreshKey(k => k + 1);
-            } catch (err) {
-                console.error("Language review: ignore request failed", err);
-                // A rejected fetch (offline, DNS, connection reset) never reaches the
-                // !r.ok check above, and without this escapes as an unhandled promise
-                // rejection while the UI shows nothing at all.
-                toast?.("Could not reach the server", "error");
-            } finally {
-                setBusy(false);
-            }
+        const languageIndex = useMemo(() => indexChoices(languageChoices), [languageChoices]);
+        /* "→ French" or "✓ Correct", or null. */
+        const answerText = row => {
+            const answer = answerFor(answers, row);
+            if (!answer) return null;
+            if (answer.correct) return "✓ Correct";
+            return `→ ${languageIndex.byCode.get(answer.language)?.name ?? answer.language}`;
         };
 
         return (
@@ -573,24 +365,24 @@ export const LanguageReviewSection = ({
                 width={160}
                 />
                 {/* The counts name their units. The two buttons deliberately
-                  * count different things — see selectedFileIds above, and the
+                  * count different things — see tickedFiles above, and the
                   * bug it records: IGNORE (3) followed by "Ignoring 1 file".
                   * The numbers were fixed then; the labels still gave the
                   * reader nothing to reconcile them with, so three und
                   * subtitles on one release read as "3" next to "1" with no
                   * explanation on screen. */}
                 <Btn
-                label={busy ? "WORKING…" : `SET LANGUAGE (${listedIds.length} ${listedIds.length === 1 ? "track" : "tracks"})`}
+                label={`SET LANGUAGE (${ticked.length} ${ticked.length === 1 ? "track" : "tracks"})`}
                 color={palette.green}
                 bg={alpha(palette.green, ALPHA.low)}
                 onClick={applyLanguage}
-                disabled={busy || listedIds.length === 0 || langUnclear}
+                disabled={ticked.length === 0 || langUnclear}
                 />
                 {/* Was IGNORE, which reads as "dismiss" or "not now". It is
                   * neither. It asserts the existing tag is right, deletes
                   * every flag row for the file, and the scanner then refuses
                   * to create new ones for a file already marked — so the file
-                  * never comes back and apply_language can never run for it
+                  * never comes back and no language can be given for it
                   * again. Only Ask again in the file's details window takes
                   * it back, and it takes back every other answer stored for
                   * the file with it; see ignore_flags in _language_review.py,
@@ -599,11 +391,11 @@ export const LanguageReviewSection = ({
                   * A word that sounds temporary should not be the label on a
                   * one-way door. */}
                 <Btn
-                label={busy ? "WORKING…" : `CONFIRM CORRECT (${selectedFileIds.length} ${selectedFileIds.length === 1 ? "file" : "files"})`}
+                label={`CONFIRM CORRECT (${tickedFiles} ${tickedFiles === 1 ? "file" : "files"})`}
                 color={palette.dim}
                 bg="transparent"
-                onClick={ignoreSelected}
-                disabled={busy || selectedFileIds.length === 0}
+                onClick={confirmTicked}
+                disabled={ticked.length === 0}
                 />
                 </div>
 
@@ -617,9 +409,9 @@ export const LanguageReviewSection = ({
                     marginTop: space.xs,
                 }}>
                 <b style={{ color: palette.text }}>SET LANGUAGE</b>
-                {" retags the selected tracks. "}
+                {" gives the selected tracks the language in the box. "}
                 <b style={{ color: palette.text }}>CONFIRM CORRECT</b>
-                {" says the tags on those files are already right, and those files are not flagged for language again. It lasts until a file is replaced by a release with different tracks, or you press Ask again in its details window."}
+                {" says the tags on those files are already right, and those files are not flagged for language again. It lasts until a file is replaced by a release with different tracks, or you press Ask again in its details window. Both only mark your answers: nothing changes until you press Apply, which takes the answers from both language lists."}
                 </div>
 
                 {items.length === 0 && !loading ? (
@@ -646,9 +438,12 @@ export const LanguageReviewSection = ({
                             position: "sticky",
                             top: 0,
                         }}>
-                        <input type="checkbox" checked={allLoadedSelected} onChange={toggleAll} />
+                        <input type="checkbox" checked={allSelected} onChange={toggleAll}
+                        disabled={unanswered.length === 0} />
                         <span style={{ color: palette.dim, fontSize: type.size.xs, letterSpacing: type.tracking.normal }}>
-                        SELECT ALL LOADED ({items.length}{total > items.length ? ` of ${total}` : ""})
+                        {unanswered.length === items.length
+                            ? `SELECT ALL LOADED (${items.length}${total > items.length ? ` of ${total}` : ""})`
+                            : `SELECT ALL UNANSWERED (${unanswered.length} of ${items.length} loaded)`}
                         </span>
                         </div>
                     )}
@@ -673,27 +468,50 @@ export const LanguageReviewSection = ({
                             {group.filename}
                             </div>
 
-                            {group.tracks.map(item => (
-                                /* A <label> rather than a div with onClick. The row's only job is
-                                 * to toggle the checkbox inside it, and a label does that
-                                 * natively: the whole row becomes the click target, the row text
-                                 * becomes the checkbox's accessible name, and there is exactly
-                                 * one tab stop.
-                                 *
-                                 * role="button" plus tabIndex would have been worse — a second tab
-                                 * stop per row doing the same thing as the checkbox beside it, and
-                                 * a name that has to be written by hand and kept in step with the
-                                 * text. */
-                                <label
+                            {group.tracks.map(item => {
+                                /* The sidecar's name when there is one, because it
+                                 * is what the answer will rename — and because
+                                 * "which of these three is the forced one" cannot
+                                 * be answered from a stream index. */
+                                const track = item.extracted_path
+                                    ? item.extracted_path.split("/").pop()
+                                    : `Stream ${item.stream_index}`;
+                                const answer = answerText(item);
+                                return (
+                                <div
                                 key={item.id}
                                 style={{
                                     display: "flex",
-                                    alignItems: "center",
-                                    gap: space.md,
-                                    padding: `${space.hair}px ${space.lg}px ${space.hair}px ${space.xl}px`,
+                                    alignItems: "stretch",
                                     borderBottom: `1px solid ${palette.border}`,
-                                    cursor: "pointer",
                                     background: selected.has(item.id) ? surface.rowSelectedBg : "transparent",
+                                }}
+                                >
+                                {/* A <label> rather than a div with onClick. Its only job is
+                                  * to toggle the checkbox inside it, and a label does that
+                                  * natively: the whole row becomes the click target, the row text
+                                  * becomes the checkbox's accessible name, and there is exactly
+                                  * one tab stop.
+                                  *
+                                  * role="button" plus tabIndex would have been worse — a second tab
+                                  * stop per row doing the same thing as the checkbox beside it, and
+                                  * a name that has to be written by hand and kept in step with the
+                                  * text. The × is outside it: a label holds one control. */}
+                                <label
+                                style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    columnGap: space.md,
+                                    padding: `${space.hair}px ${space.lg}px ${space.hair}px ${space.xl}px`,
+                                    cursor: "pointer",
+                                    /* On a phone the answer goes under the track's name
+                                     * instead of squeezing it: beside it, the name was
+                                     * left 15 to 136px, and the end of a sidecar's name
+                                     * is what tells two of them apart. A row with no
+                                     * answer stays on one line. */
+                                    flexWrap: answer ? "wrap" : "nowrap",
                                 }}
                                 >
                                 <input
@@ -702,7 +520,7 @@ export const LanguageReviewSection = ({
                                 onChange={() => toggleOne(item.id)}
                                 />
                                 <span style={{
-                                    flex: 1,
+                                    flex: answer ? "1 1 150px" : 1,
                                     minWidth: 0,
                                     color: palette.muted,
                                     fontSize: type.size.sm,
@@ -710,28 +528,54 @@ export const LanguageReviewSection = ({
                                     textOverflow: "ellipsis",
                                     whiteSpace: "nowrap",
                                 }}>
-                                {/* The sidecar's name when there is one, because it
-                                    * is what the answer will rename — and because
-                                    * "which of these three is the forced one" cannot
-                                    * be answered from a stream index. */}
-                                    {item.extracted_path
-                                        ? item.extracted_path.split("/").pop()
-                                        : `Stream ${item.stream_index}`}
-                                        </span>
-                                        <span style={{
-                                            flexShrink: 0,
-                                            padding: `${space.hair}px ${space.xs}px`,
-                                            background: alpha(palette.yellow, ALPHA.low),
-                                                       border: `1px solid ${alpha(palette.yellow, ALPHA.strong)}`,
-                                                       borderRadius: radius.sm,
-                                                       color: palette.yellow,
-                                                       fontSize: type.size.xs,
-                                                       letterSpacing: type.tracking.wide,
-                                        }}>
-                                        {(item.detected_language || "?").toUpperCase()}
-                                        </span>
-                                        </label>
-                            ))}
+                                {track}
+                                </span>
+                                <span style={{
+                                    flexShrink: 0,
+                                    padding: `${space.hair}px ${space.xs}px`,
+                                    background: alpha(palette.yellow, ALPHA.low),
+                                    border: `1px solid ${alpha(palette.yellow, ALPHA.strong)}`,
+                                    borderRadius: radius.sm,
+                                    color: palette.yellow,
+                                    fontSize: type.size.xs,
+                                    letterSpacing: type.tracking.wide,
+                                }}>
+                                {(item.detected_language || "?").toUpperCase()}
+                                </span>
+                                {answer && (
+                                    <span style={{
+                                        marginLeft: "auto",
+                                        color: palette.green,
+                                        fontSize: type.size.sm,
+                                        fontWeight: type.weight.bold,
+                                    }}>
+                                    {answer}
+                                    </span>
+                                )}
+                                </label>
+                                {answer && (
+                                    <button
+                                    onClick={() => setAnswers(now => withoutAnswer(now, item))}
+                                    aria-label={`Take back the answer for ${track}`}
+                                    title="Take this answer back"
+                                    style={{
+                                        flexShrink: 0,
+                                        width: 32,
+                                        padding: 0,
+                                        background: "transparent",
+                                        border: "none",
+                                        color: palette.muted,
+                                        fontFamily: type.family,
+                                        fontSize: type.size.lg,
+                                        cursor: "pointer",
+                                    }}
+                                    >
+                                    ×
+                                    </button>
+                                )}
+                                </div>
+                                );
+                            })}
                             </div>
                     ))}
 

@@ -3,8 +3,7 @@ import { useTheme, alpha, ALPHA } from "../../theme";
 import { Btn } from "../atoms/Btn";
 import { EmptyState } from "../atoms/EmptyState";
 import { ReviewCard } from "./ReviewCard";
-import { AudioLanguageReviewSection } from "./AudioLanguageReviewSection";
-import { SubtitleLanguageReviewSection } from "./SubtitleLanguageReviewSection";
+import { LanguageReviews } from "./LanguageReviews";
 import { AcknowledgedSection } from "./AcknowledgedSection";
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -25,10 +24,11 @@ import { AcknowledgedSection } from "./AcknowledgedSection";
  *    decisions is one request and one summary rather than a toast per file.
  *    Until then every choice is undone by making another.
  *
- * 3. AudioLanguageReviewSection and SubtitleLanguageReviewSection, rendered
- *    below: separately paginated, separately filtered lists of tracks whose
- *    language needs confirming. They fetch their own data and take
- *    reviewRefreshKey to know when to refetch.
+ * 3. LanguageReviews, below them: AudioLanguageReviewSection and
+ *    SubtitleLanguageReviewSection, separately paginated, separately filtered
+ *    lists of tracks whose language needs confirming. They fetch their own
+ *    data and take reviewRefreshKey to know when to refetch. Answers wait
+ *    there too, with an Apply of their own for the two lists.
  *
  * 4. AcknowledgedSection, last and hidden when empty: files whose undefined
  *    audio tracks have been confirmed correct. Unlike 1-3 it lists decisions
@@ -211,8 +211,7 @@ const withRefusals = (group, line, errors) => {
         + `The others: ${line}`;
 };
 
-export const ReviewPage = ({ api, onRefresh, toast, invalidateHistory,
-                             reviewRefreshKey = 0, onReviewResolved }) => {
+export const ReviewPage = ({ api, toast, reviewRefreshKey = 0, onReviewResolved }) => {
     const { palette, type, space, radius } = useTheme();
 
     /* The languages both lists' boxes offer, loaded once for the two. Without
@@ -643,12 +642,8 @@ export const ReviewPage = ({ api, onRefresh, toast, invalidateHistory,
             </div>
         )}
 
-        <AudioLanguageReviewSection api={api} onRefresh={onRefresh}
-        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast}
-        languageChoices={languageChoices} />
-        <SubtitleLanguageReviewSection api={api} onRefresh={onRefresh}
-        invalidateHistory={invalidateHistory} reviewRefreshKey={reviewRefreshKey} toast={toast}
-        languageChoices={languageChoices} />
+        <LanguageReviews api={api} toast={toast} reviewRefreshKey={reviewRefreshKey}
+        onReviewResolved={onReviewResolved} languageChoices={languageChoices} />
         {/* Last, and hidden when empty. It is a record of past decisions
           * rather than work waiting, so it must not push the two language
           * lists down the page on the libraries that have none. */}

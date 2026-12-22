@@ -60,8 +60,6 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Fixed
+## Changed
 
-- Pressing Tab in a language box while its list is open now moves on to the next control. With a long list open it used to leave the focus nowhere, and Tab had to be pressed again.
-- Saving a setting or an answer during a scan no longer fails when a disk is slow to respond, or when the scan is clearing out many deleted or renamed files.
-- An answer given on the Review page while a scan was reading that same file is no longer asked again.
+- Language answers on the Review page now wait until you press Apply. SET LANGUAGE and CONFIRM CORRECT used to act at once, one language at a time; now they mark the tracks, and one Apply carries out every answer in both language lists, so a file with several untagged tracks is processed once. Answers you have not applied are lost if you leave the page.

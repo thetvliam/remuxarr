@@ -2151,7 +2151,7 @@ def rekey_language_flags(
 
     The rows are keyed by stream_index, a position in one probe of the file,
     and Set language stores its answer against whatever track has that
-    position when it is clicked. A job that drops or extracts a track
+    position when it is applied. A job that drops or extracts a track
     renumbers everything after it, and its new size and mtime mean no delta
     scan looks at the file again, so a question raised for an untagged track
     at stream 2 was answered onto the English track that had moved into
