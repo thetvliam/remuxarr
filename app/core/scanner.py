@@ -848,6 +848,25 @@ def _file_records(db: Session) -> list:
     return db.query(MediaFile.id, MediaFile.path, MediaFile.size, MediaFile.mtime).all()
 
 
+def _lock_if_unchanged(db: Session, seen) -> bool:
+    """
+    Take SQLite's write lock, held until the next commit or rollback, and say
+    whether a file's record still has the path, size and date it has in `seen`
+    (its MediaFile as this session read it, or a row of _file_records).
+
+    A job, a revert and an import each change one of the three, so False means
+    that what was read from the disk may describe another file by now. An
+    answer changes none of them.
+    """
+    # An update that changes nothing, for its two effects.
+    return bool(
+        db.query(MediaFile)
+        .filter(MediaFile.id == seen.id, MediaFile.path == seen.path,
+                MediaFile.size == seen.size, MediaFile.mtime == seen.mtime)
+        .update({MediaFile.path: seen.path}, synchronize_session=False)
+    )
+
+
 def _remove_record(db: Session, seen) -> bool:
     """
     Remove one file's record and commit. Returns False, leaving it as it is,
@@ -868,14 +887,7 @@ def _remove_record(db: Session, seen) -> bool:
     with it and leaves its revert point unmatched. Both show in the row, and
     are looked for once the lock is held, when neither can happen any more.
     """
-    # An update that changes nothing, for its two effects: it takes the write
-    # lock, and it says in the same step whether the row is still as it was.
-    unchanged = (
-        db.query(MediaFile)
-        .filter(MediaFile.id == seen.id, MediaFile.path == seen.path,
-                MediaFile.size == seen.size, MediaFile.mtime == seen.mtime)
-        .update({MediaFile.path: seen.path}, synchronize_session=False)
-    )
+    unchanged = _lock_if_unchanged(db, seen)
     # Deleting mid-job would cause confusing errors in the worker. The job
     # fails naturally when its file is missing.
     processing = (
@@ -1366,7 +1378,8 @@ def _process_file(
     caller that has written already hands it all over in probed; only the
     stat that says whether the file is still that one comes after its write.
     So does one stat in any call: whether an extracted subtitle still asked
-    about is there (_upsert_language_flags).
+    about is there (_upsert_language_flags). The decision itself is made after
+    that first write, from the user's answers as they are by then.
     """
     # ── Stat the file ──────────────────────────────────────────────────────
     try:
@@ -1521,8 +1534,52 @@ def _process_file(
         fmt_info  = extract_format_info(probe_data)
         track_list = with_bcp47(extract_tracks(probe_data), regions)
 
+        fmt_container = fmt_info.get("container", "")
+
+    # ── What the decision needs from the disk ──────────────────────────────
+    # Before anything is written: the folder's names, whether an MP4 has fast
+    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, and
+    # the hard links. The first write takes SQLite's write lock, held to this
+    # file's commit. While these were read under it, an AVI on a disk that took
+    # 35 s to answer kept a settings save waiting for the engine's 30 s busy
+    # timeout, and the save failed.
+    folder_entries = probed.folder_entries if ahead else _folder_entries(path)
+    # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
+    # ffprobe needed. None for non-MP4 containers or on I/O error.
+    faststart = probed.faststart if ahead else (
+        is_faststart_mp4(path)
+        if fmt_container == "mp4"
+        else None
+    )
+    packed = (probed.packed_bframes if ahead
+              else packed_divx_for(path, fmt_container, track_list))
+    # Only the count: the setting it is weighed against is read under the lock
+    # (see must_hold).
+    links = probed.links if ahead else hard_links.link_count(path)
+
+    # ── The answers as they are now ────────────────────────────────────────
+    # `existing` was read before the probe and the reads above, which take as
+    # long as the disk does, and an answer given meanwhile is not in it.
+    # Decided without it, a review answer lost its job and was asked for again,
+    # and a language confirmed or set was flagged again. So the decision is
+    # made with the write lock held, when no answer can land any more.
+    #
+    # Not when the record has changed too. A job that finished meanwhile has
+    # moved the answers to the tracks it left (rekey_track_answers), and read
+    # against the tracks from before it they raised a review of a subtitle
+    # nobody had been asked about. What was loaded goes with those tracks, and
+    # the pickup of a job queued from them finds that they no longer match.
+    if existing is not None:
+        # First, or reading them again would undo what a caller has changed
+        # and not yet saved: Ask Again forgets them.
+        db.flush()
+        if _lock_if_unchanged(db, existing):
+            db.refresh(existing, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
+
+    if not from_record:
         # ── A file replaced by something other than Remuxarr ──────────────
-        # Read before replace_track_rows below overwrites what is compared.
+        # Read before replace_track_rows below overwrites what is compared, and
+        # after the answers, so that one given for the old file goes too.
         if existing and _replaced_on_disk(db, existing, current_size,
                                           current_mtime, track_list):
             forget_answers(existing, "the file was replaced and its tracks changed")
@@ -1566,34 +1623,17 @@ def _process_file(
             )
             db.add(media_file)
 
-        fmt_container = fmt_info.get("container", "")
-
     if original_language:
         media_file.original_language = original_language
 
     # ── Decision engine ────────────────────────────────────────────────────
-    # Before anything is written, as it reads the disk: the folder's names,
-    # whether an MP4 has fast start, and an AVI's first video packet, through
-    # FFmpeg with a 60 s limit. The first write takes SQLite's write lock,
-    # held to this file's commit. While these were read under it, an AVI on a
-    # disk that took 35 s to answer kept a settings save waiting for the
-    # engine's 30 s busy timeout, and the save failed. A new file has no id
-    # yet here, which is right for the forge lookup: it has no forge job.
-    file_info_dict = _file_info_for(media_file, probed.folder_entries if ahead else None)
+    # A new file has no id yet here, which is right for the forge lookup: it
+    # has no forge job.
+    file_info_dict = _file_info_for(media_file, folder_entries)
     overrides = _load_subtitle_overrides(media_file, track_list)
     audio_lang_overrides = _load_audio_language_overrides(media_file, track_list)
     subtitle_lang_overrides = _load_subtitle_language_overrides(media_file, track_list)
     forged_ac3_audio_index = _get_forged_ac3_audio_index(db, media_file.id)
-
-    # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
-    # ffprobe needed. None for non-MP4 containers or on I/O error.
-    faststart = probed.faststart if ahead else (
-        is_faststart_mp4(path)
-        if fmt_container == "mp4"
-        else None
-    )
-    packed = (probed.packed_bframes if ahead
-              else packed_divx_for(path, fmt_container, track_list))
 
     decision = analyze_file(
         file_info_dict, track_list, app_cfg,
@@ -1605,15 +1645,9 @@ def _process_file(
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
 
-    # With the reads above. Only the count: the setting it is weighed against
-    # is read under the lock (see must_hold).
-    links = None
-    if decision.should_process:
-        links = probed.links if ahead else hard_links.link_count(path)
-
     # ── Write what was read ────────────────────────────────────────────────
-    # Ahead of the check for a running job below. A probed file's is then made
-    # with the write lock held, and the worker cannot claim its job after it.
+    # Ahead of the check for a running job below. A new file's is then made with
+    # the write lock held too, and the worker cannot claim its job after it.
     if not from_record:
         db.flush()  # ensure media_file.id is populated
         replace_track_rows(db, media_file.id, track_list)
@@ -1847,11 +1881,11 @@ def _process_file(
 
     # ── Queue ──────────────────────────────────────────────────────────────
     # Don't double-queue files already pending. A running job returned
-    # further up; "processing" stays in the filter for one the worker claims
-    # between that check and this one.
+    # further up, and the write lock has been held since before that check, so
+    # the worker has claimed none in between.
     in_progress = db.query(QueueItem).filter(
         QueueItem.file_id == media_file.id,
-        QueueItem.status.in_(["pending", "processing"]),
+        QueueItem.status == "pending",
     ).first()
 
     if in_progress:

@@ -25,6 +25,13 @@ Two stats are left under the lock and not covered here: whether an extracted
 subtitle that is still asked about is there (_upsert_language_flags), and, for
 those three, whether the file is still the one that was read.
 
+The decision itself is made after the first write, from the user's answers as
+they are by then. Moved out from under the lock with the reads, it used the
+answers from before them, and one given while the file was read was undone: on
+the real server a review answer lost its job and was asked for again, and a
+language confirmed or set was flagged again, in 18 of 18 cases over a full
+rescan and a re-check. (On a re-check, and during a probe, that was so before.)
+
 At the end of a scan, two passes remove the records of files that are gone or
 now excluded. Each reads the disk about one record after removing another, so
 each removal has a commit of its own (scanner._remove_record). Before, one file
@@ -35,10 +42,10 @@ what was read, and its jobs looked at, once the lock is held.
 Verified by mutation, 13 applied, 13 killed. The first five ran first against the 91 test
 files that name the scanner or a route into it, as they stood, and survived:
 
-  • the file's record written before the decision     → the new file, the full
-                                                        rescan and the import
-  • its tracks written before the decision            → the same
-  • a finished dry run cleared before the decision    → both kinds of scan
+  • the file's record written before the reads        → the new file, both kinds
+                                                        of scan and the import
+  • its tracks written before the reads               → the full rescan
+  • a finished dry run cleared before the reads       → both kinds of scan
                                                         over one
   • the links counted after the writes                → the hard-link cases
                                                         and the import
@@ -51,6 +58,24 @@ the same files, run in two groups of four that touch nothing in common:
                                                         all three callers
   • used although the file has changed since          → that read's case of
                                                         the changed file
+
+The first three said "before the decision" until that moved back under the lock,
+and were aimed at the reads and run again then, with the other ten.
+
+Verified by mutation for the answers, 7 applied, 7 killed, each surviving the
+whole suite as it stood (3781 tests) first:
+
+  • the answers not read again                        → every case but the job
+                                                        and Ask Again
+  • read again just before the lock, not under it     → just before the lock,
+                                                        and the finished job
+  • the review answers left out                       → the review, just before
+                                                        the lock, and the
+                                                        replaced file
+  • the confirmations left out                        → the language
+  • read again though the record has changed          → the finished job
+  • a replaced file's answers forgotten before that   → the replaced file
+  • a caller's own changes not saved first            → Ask Again
 
 Verified by mutation for the two passes, 10 applied, 10 killed. Each ran first
 against the five test files that reach _remove_record, as they stood. Six
@@ -307,6 +332,183 @@ def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module
 
     assert decided[0].get(reader, now) == now
     assert held is False
+
+
+# ── Answers given while a file is read ───────────────────────────────────────
+
+def _track(index, codec_type, codec_name, **tags):
+    return {"index": index, "codec_type": codec_type, "codec_name": codec_name,
+            "channels": 2, "tags": tags, "disposition": {"default": int(index == 1)}}
+
+
+# Two image subtitles alike in all an answer is stored by: neither has a title,
+# and the language is not part of it.
+SUBTITLED = {"format": {"format_name": "matroska,webm", "duration": "60"}, "streams": [
+    {"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080},
+    _track(1, "audio", "aac", language="eng"),
+    _track(2, "subtitle", "hdmv_pgs_subtitle", language="eng"),
+    _track(3, "subtitle", "hdmv_pgs_subtitle", language="fre")]}
+# The first of the two gone, as a job that removes it leaves the file.
+ONE_LEFT = {**SUBTITLED, "streams": [*SUBTITLED["streams"][:2],
+                                     _track(2, "subtitle", "hdmv_pgs_subtitle", language="fre")]}
+UNTAGGED = {**SUBTITLED, "streams": [SUBTITLED["streams"][0], _track(1, "audio", "aac")]}
+
+
+def _film_of(lib, monkeypatch, probe):
+    monkeypatch.setattr(scanner, "probe_file", lambda *_: probe)
+    lib.settings(keep_subtitle_languages=["eng", "fre"], fix_undefined_language_audio="always_ask")
+    return lib.film("Film.mkv")
+
+
+def _while_read(monkeypatch, act):
+    """Has act run once, at the next read of what is beside a file."""
+    real = scanner._folder_entries
+    left = [act]
+
+    def entries(path):
+        if left:
+            left.pop()()
+        return real(path)
+
+    monkeypatch.setattr(scanner, "_folder_entries", entries)
+
+
+def _answer_review(lib, first="keep", second="remove"):
+    from app.api.routes.queue import (ReviewApplyRequest, ReviewFileDecision,
+                                      apply_review_decisions)
+    with lib.Session() as db:
+        reply = apply_review_decisions(ReviewApplyRequest(
+            files=[ReviewFileDecision(file_id=1, answers={2: first, 3: second})]), db)
+    assert not reply["errors"]
+
+
+def _confirm_language(lib):
+    from app.api.routes._language_review import IgnoreRequest
+    from app.api.routes.audio_language import ignore_flags
+    with lib.Session() as db:
+        ignore_flags(IgnoreRequest(file_ids=[1]), db)
+
+
+def _questions(lib):
+    """What the Review page would ask: the reviews' tracks, and the languages."""
+    with lib.Session() as db:
+        reviews = db.query(QueueItem).filter(QueueItem.status == "manual_review")
+        return ([[t["stream_index"] for t in json.loads(i.review_subtitles)] for i in reviews],
+                db.query(AudioLanguageFlag).count())
+
+
+def _removes(lib):
+    """The streams the one job waiting would remove."""
+    with lib.Session() as db:
+        job = db.query(QueueItem).filter(QueueItem.status == "pending").one()
+        return [a.stream_index for a in job.planned_actions if a.action_type == "drop_track"]
+
+
+EITHER_SCAN = pytest.mark.parametrize("kind", ["force_probe", "recheck"])
+
+
+@EITHER_SCAN
+def test_a_review_answered_while_its_file_is_read_stays_answered(lib, monkeypatch, kind):
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    assert _questions(lib) == ([[2, 3]], 0)
+    _while_read(monkeypatch, lambda: _answer_review(lib))
+
+    lib.scan(**{kind: True})
+
+    assert _questions(lib) == ([], 0)
+    assert _removes(lib) == [3]
+
+
+@EITHER_SCAN
+def test_a_language_confirmed_while_its_file_is_read_stays_confirmed(lib, monkeypatch, kind):
+    _film_of(lib, monkeypatch, UNTAGGED)
+    lib.scan()
+    assert _questions(lib) == ([], 1)
+    _while_read(monkeypatch, lambda: _confirm_language(lib))
+
+    lib.scan(**{kind: True})
+
+    assert _questions(lib) == ([], 0)
+
+
+def test_an_answer_given_just_before_the_lock_counts(lib, monkeypatch):
+    """The last moment one can land, after everything has been read."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    left = [lambda: _answer_review(lib)]
+
+    @event.listens_for(lib.engine, "before_cursor_execute")
+    def answer(_conn, _cursor, statement, *_):
+        if statement.startswith("UPDATE") and left:
+            left.pop()()
+
+    lib.scan(force_probe=True)
+
+    assert not left
+    assert _questions(lib) == ([], 0)
+    assert _removes(lib) == [3]
+
+
+def test_answers_a_finished_job_has_moved_are_not_read_against_the_old_tracks(lib, monkeypatch):
+    """Remove the first subtitle, keep the second. The job leaves one, now the
+    first of its kind, and moves its Keep there. Read against the tracks from
+    before the job, that Keep was the removed one's and the other had none."""
+    path = _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    _answer_review(lib, first="remove", second="keep")
+
+    def finish():
+        """What worker._finish_job records, by its own means."""
+        before, after = (scanner.extract_tracks(p) for p in (SUBTITLED, ONE_LEFT))
+        with lib.Session() as db:
+            media = db.get(MediaFile, 1)
+            media.subtitle_overrides = json.dumps(scanner.rekey_track_answers(
+                json.loads(media.subtitle_overrides), before, after, {0: 0, 1: 1, 3: 2}))
+            media.size, media.mtime = 48, 99.0
+            scanner.replace_track_rows(db, media.id, after)
+            db.query(QueueItem).one().status = "success"
+            db.commit()
+
+    _while_read(monkeypatch, finish)
+
+    with lib.Session() as db:
+        scanner._process_file(db, path, scanner.get_app_settings(db), force_probe=True,
+                              dry_run=False, stats=scanner.ScanStats())
+
+    assert _questions(lib) == ([], 0)
+
+
+def test_an_answer_for_a_file_that_has_been_replaced_is_forgotten(lib, monkeypatch):
+    """Sonarr or Radarr put another release at the path, and the question about
+    the old one is answered while the new one is read."""
+    path = _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    monkeypatch.setattr(scanner, "probe_file", lambda *_: ONE_LEFT)
+    with open(path, "ab") as f:
+        f.write(b"another release")
+    _while_read(monkeypatch, lambda: _answer_review(lib))
+
+    lib.scan()
+
+    assert _questions(lib) == ([[2]], 0)
+    with lib.Session() as db:
+        assert db.get(MediaFile, 1).subtitle_overrides is None
+
+
+def test_ask_again_forgets_with_a_session_that_does_not_autoflush(lib, monkeypatch):
+    """It forgets the answers and has the file decided before it saves. Its own
+    tests use a session that would save first, as the app's does not."""
+    from app.api.routes.queue import ask_again
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    _answer_review(lib)
+    with lib.Session() as db:
+        ask_again(db.query(QueueItem).one().id, db)
+
+    assert _questions(lib) == ([[2, 3]], 0)
+    with lib.Session() as db:
+        assert db.get(MediaFile, 1).subtitle_overrides is None
 
 
 # ── Records a scan removes ───────────────────────────────────────────────────
