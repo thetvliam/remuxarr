@@ -50,6 +50,9 @@ test_a_file_with_a_running_job_is_left_for_the_worker could not fail for a
 while: its missing file was alone in its folder, and cleanup keeps such a
 record whether a job is running or not. With the check for a running job
 taken out it passed, and it is killed now that the folder holds another file.
+test_a_sibling_directory_sharing_a_name_prefix_is_not_matched had the same
+fault: it passed with the separator left off the scan path. It ends now by
+cleaning up the sibling itself, where the same record goes.
 """
 import json
 import os
@@ -433,10 +436,15 @@ def test_a_sibling_directory_sharing_a_name_prefix_is_not_matched(db, tmp_path):
     tv2 = tmp_path / "tv2"
     tv.mkdir()
     tv2.mkdir()
+    # Without it the record is kept because the folder is empty.
+    (tv2 / "still-here.mkv").write_bytes(b"x")
     _media(db, str(tv2 / "gone.mkv"))
 
     assert cleanup_deleted_files(db, [str(tv)]) == 0
     assert db.query(MediaFile).count() == 1
+
+    # Being outside the scan path alone kept it.
+    assert cleanup_deleted_files(db, [str(tv2)]) == 1
 
 
 def test_a_file_with_a_running_job_is_left_for_the_worker(db, tmp_path):

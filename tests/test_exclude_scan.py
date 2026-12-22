@@ -100,6 +100,15 @@ passing a file over, and a webhook's file not queued, each log the reason
 without its brackets. The brackets left in at either line survived the
 whole suite and are killed by its test; the record is in
 test_setting_refs.py with the rest of that change's.
+
+That the removal keeps to the library paths being scanned was in none of the
+records above, and no test had it: the paths not looked at, and the separator
+left off them (movies taking movies2), each survived the whole suite (3789
+tests). Both are killed by the test of a library that is no longer scanned.
+A third is left alive: the removal given the library paths that are not there
+as well as those that are. No reason was recorded for leaving them out, and it
+changes only when the records go, at this scan or at the first one that finds
+the library again.
 """
 import asyncio
 import json
@@ -278,6 +287,29 @@ def test_a_record_whose_job_is_running_is_left_for_a_later_scan(lib, held):
     lib.scan()
 
     assert lib.records() == ["Avatar (2009).mkv", "Teaser.mkv"]
+
+
+@pytest.mark.parametrize("name", ["series", "movies2"],
+                         ids=["another name", "a name starting the same"])
+def test_a_library_no_longer_scanned_keeps_its_records(lib, name):
+    """A library taken out of the scan paths keeps its records and their
+    history, and an exclude pattern added later is about the ones still
+    scanned. A name pattern matches a file under any path or none."""
+    other = lib.root.parent / name
+    other.mkdir()
+    (other / "Pilot teaser.mkv").write_bytes(b"\0" * 64)
+    lib.settings(skip_extras=False)
+    lib.scan()
+    with lib.Session() as db:
+        scanner.scan_library(db, [str(other)])
+    assert {"Pilot teaser.mkv", "Teaser.mkv"} <= set(lib.records())
+    lib.settings(exclude_patterns=["*teaser*"])
+
+    stats = lib.scan()
+
+    assert "Pilot teaser.mkv" in lib.records()
+    assert "Teaser.mkv" not in lib.records()   # the same pattern, in the scanned library
+    assert stats.removed == 1
 
 
 def test_a_cancelled_scan_removes_nothing(lib, held):
