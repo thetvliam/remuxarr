@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3791 tests across 165 test files, plus 1174 frontend tests under
+3800 tests across 166 test files, plus 1174 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -426,7 +426,7 @@ nothing.
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
 `test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
-`test_answered_sidecar_removal.py`.
+`test_answered_sidecar_removal.py`, `test_language_answers_together.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
@@ -470,6 +470,10 @@ the file is then in two sections of the Review page at once.
 `test_undefined_audio_confirmation.py` follows Confirm correct on a file's
 untagged audio, and Clear acknowledged, through a real scan each time: the
 answer has its own switch, kept apart from the one for a wrong language.
+`test_language_answers_together.py` covers the route that takes both lists'
+answers in one request: a file gets one job whatever its languages, and an
+answer held while its film was deleted does not reach the film that takes over
+its ids.
 
 **Revert to original** — `test_revert_manifest.py`, `test_revert_capture.py`,
 `test_revert_restore.py`, `test_revert_execution.py`,

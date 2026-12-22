@@ -2,7 +2,8 @@
 Language Review API — shared implementation
 ===========================================
 Builds the router served at both /api/audio-language-review and
-/api/subtitle-language-review.
+/api/subtitle-language-review, and holds what applies an answer
+(apply_answers), which language_answers.py calls for both lists at once.
 
 WHY THIS EXISTS
 ---------------
@@ -113,6 +114,19 @@ def _switches_for(kind: LanguageReviewKind, flags) -> set[str]:
         return {kind.ignored_attr}
     by_origin = dict(kind.origin_switches)
     return {by_origin[flag.origin] for flag in flags}
+
+
+def row_stamp(row) -> str | None:
+    """
+    When a question or a file's record was created, as the lists send it.
+
+    With its id this names one row for good. The id alone does not: SQLite
+    gives the id of a deleted row to the next one when it was the newest, for
+    both tables. Measured with the real app: a film was deleted while an
+    answer for it was held, the next film added took its file id and its
+    question's id, and the answer was stored for that film.
+    """
+    return row.created_at.isoformat() if row.created_at else None
 
 
 def _language_component(parts: list[str], detected: str) -> int | None:
@@ -351,6 +365,483 @@ def _rename_extracted_subtitle(flag, lang: str, video_path: str, db=None,
     return new_path
 
 
+def checked_language(value: str, field: str) -> str:
+    """
+    The code an answer is stored and written as, or a 400 naming the field
+    it came in. Called for every answer before anything is written, so a
+    request with one bad code in it changes nothing.
+    """
+    lang = value.strip().lower()
+    if not lang:
+        raise HTTPException(400, f"{field} cannot be empty")
+    # The page now picks this from a list (LanguageSelect.jsx), but the
+    # box behind it used to be free text, and whatever was typed went
+    # straight through: persisted as the override, interpolated into the
+    # extracted subtitle's filename, and handed to FFmpeg as
+    # -metadata:s:a:N language=... . That filename is what Plex reads, so
+    # "english" quietly mislabels the track it was meant to fix. Checked
+    # here still, as a code can be typed there and a script can send
+    # anything.
+    #
+    # A shape check rather than a whitelist: a code the tables in
+    # langcodes do not know is still a code someone may mean. Two or
+    # three ASCII letters covers every valid ISO 639-1 and 639-2 code
+    # and excludes everything that has no business in a filename.
+    if not re.fullmatch(r"[a-z]{2,3}", lang):
+        raise HTTPException(
+            400,
+            f"{field} must be a 2- or 3-letter language code, not {value!r}",
+        )
+    # Stored and written as ISO 639-2/B. A two-letter answer was written
+    # into the file as given, and MP4 cannot hold one: FFmpeg wrote no
+    # language at all, the track stayed undefined, and every Force Full
+    # Rescan queued the same correction again.
+    return canonical(lang)
+
+
+def _slugs(answers) -> str:
+    """Which lists these answers are from, for a log line."""
+    return " and ".join(dict.fromkeys(kind.slug for kind, _, _ in answers))
+
+
+def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, str]]) -> dict:
+    """
+    Store these language answers, settle their questions and queue the files
+    again: each answer a flag, the kind of review it belongs to and the
+    language it was given (checked_language).
+
+    Shared by the apply route of each list and by the one that takes both
+    lists' answers together (language_answers.py). Each file is handled once,
+    with every answer given for it, whatever the languages and whichever list
+    each is from, so it gets one job.
+    """
+    app_cfg = get_app_settings(db)
+    dry_run = app_cfg.get("dry_run_mode", False)
+    # Reported back so the caller can say so. Everything below still
+    # happens under dry run except the two steps that touch the disk or
+    # discard the question, which leaves an apply that looks from the
+    # response alone exactly like a real one.
+    # "deferred" lists files whose job is running: the choice is saved
+    # and applied once the job finishes, so they are neither applied now
+    # nor an error. They were reported as errors, and the Review page
+    # turned that into a red "not updated" toast.
+    results = {"applied": 0, "errors": [], "deferred": [], "dry_run": dry_run}
+    # "removed" lists the extracted subtitles an answer removed, as their
+    # language is not kept (_remove_if_not_kept), for the Review page to say
+    # so: it deletes a file, which a rename never did. Audio has no sidecars,
+    # so nothing is ever listed for it.
+    results["removed"] = []
+    # New files this leaves with nothing to change them, or with a job
+    # that is held, for Plex once everything is committed. See queue.left_alone_after_review.
+    left_alone: list[str] = []
+
+    # Group the flags by file before doing anything.
+    #
+    # The request is a list of flags, but almost everything below is
+    # per-FILE work: one override blob for each list, one queue-item cleanup,
+    # one reprocess. Iterating flags directly did all of it once per flag,
+    # so three undefined subtitles in one file meant three ffprobes and
+    # three queue-item churns to apply one file's worth of correction —
+    # each iteration deleting the pending item the previous one had just
+    # created. It also made "applied" count flags while the UI's toast
+    # says files, reporting "3 files" for one.
+    #
+    # Audio and subtitle flags of one file go in one group for the same
+    # reason: handled apart, the job queued for the first could be running
+    # by the time the second came round, and the file was then written twice.
+    #
+    # Insertion order is preserved so errors still surface in the order
+    # the user's selection implied.
+    by_file: dict[int, list[tuple[LanguageReviewKind, object, str]]] = {}
+    for kind, flag, lang in answers:
+        by_file.setdefault(flag.file_id, []).append((kind, flag, lang))
+
+    for file_id, asked in by_file.items():
+        flags = [flag for _, flag, _ in asked]
+        media = db.get(MediaFile, file_id)
+        if not media:
+            results["errors"].append({"file_id": file_id, "error": "File not found"})
+            continue
+        if not os.path.exists(media.path):
+            results["errors"].append({"file_id": file_id, "error": "File no longer exists on disk"})
+            continue
+
+        # Persist the override and commit it on its own, separately from
+        # the reprocess attempt below. The user's language CHOICE should
+        # stick even if this specific attempt to act on it fails for some
+        # unrelated reason (a transient probe error, a genuinely broken
+        # file, etc.) — a later retry, or the next scheduled scan, will
+        # then pick the override up automatically without the user
+        # needing to re-select it.
+        # Stored against what each track is, not the stream it sits at
+        # today: positions move when the file is processed, and an answer
+        # keyed by one would later land on whichever track had taken that
+        # number (scanner.descriptors_by_stream).
+        #
+        # A flag naming a stream the file's tracks no longer have means
+        # the file was re-probed under the page: the answer cannot be
+        # tied to anything, and the flag itself describes a track that
+        # may be gone. The file is reported and left alone, flags and
+        # all, rather than half-answered — the same choice the two
+        # guards above make.
+        descriptors = descriptors_by_stream(
+            [_track_to_dict(t) for t in
+             db.query(Track).filter(Track.file_id == media.id).all()]
+        )
+        # A flag naming no current track is two different situations, and
+        # only one of them is a problem.
+        #
+        # An extracted subtitle is the ordinary case: extraction takes the
+        # track out of the mux, and the row is kept alive on purpose
+        # because the sidecar's name is then the only thing left that can
+        # carry the language (scanner._upsert_language_flags says so where
+        # it declines to delete these). Answering one renames that file —
+        # the whole point of the question — and stores nothing, because
+        # there is no track in the file for an answer to describe.
+        #
+        # A flag with no track and no sidecar is the stale case: the file
+        # was re-probed under the page and this row describes something
+        # that is not there in any form. That file is reported and left
+        # alone, flags and all.
+        in_file, extracted, stale = [], [], []
+        for flag in flags:
+            sidecar = getattr(flag, "extracted_path", None)
+            if flag.stream_index in descriptors:
+                in_file.append(flag)
+            elif sidecar and os.path.exists(sidecar):
+                extracted.append(flag)
+            else:
+                stale.append(flag)
+
+        if stale:
+            results["errors"].append({
+                "file_id": file_id,
+                "error": (
+                    f"Track {', '.join(str(f.stream_index) for f in stale)} "
+                    f"is not in this file any more — it may have been "
+                    f"re-probed"
+                ),
+            })
+            continue
+
+        for kind in dict.fromkeys(kind for kind, _, _ in asked):
+            # Each list has a column of answers and switches of its own.
+            of_kind = [(flag, lang) for k, flag, lang in asked if k is kind]
+            stored = [(flag, lang) for flag, lang in of_kind if flag in in_file]
+            if stored:
+                existing_overrides = _load_track_answers(media, kind.overrides_attr)
+                for flag, lang in stored:
+                    existing_overrides[descriptors[flag.stream_index]] = lang
+                setattr(media, kind.overrides_attr, json.dumps(existing_overrides))
+            # A previous Ignore shouldn't stick once the user has explicitly
+            # chosen a language — that's a more specific, more recent decision.
+            # Only the switch for the questions answered here: choosing a
+            # language for a mismatch says nothing about undefined tracks.
+            for attr in _switches_for(kind, [flag for flag, _ in of_kind]):
+                setattr(media, attr, False)
+        db.commit()
+
+        # Both of the steps below are skipped under dry run, and they
+        # have to be skipped together.
+        #
+        # The rename is the obvious half: Dry Run Mode's own description
+        # is "do NOT execute FFmpeg or modify any files", and it ships
+        # ON so a new install's first scan is a complete preview. dry_run
+        # used to reach _process_file and nothing else, so answering a
+        # language renamed a sidecar on disk in the one mode that
+        # promises not to.
+        #
+        # Deleting the rows is the half that is easy to leave behind, and
+        # skipping only the rename is worse than doing neither. The row
+        # is what keeps the question being asked, and by review time the
+        # track has been extracted OUT of the mux — a rescan reports no
+        # mismatch, so nothing recreates it. The sidecar would keep "und"
+        # in its name permanently with no remaining way to correct it,
+        # which is a preview quietly consuming the thing it previewed.
+        #
+        # The override a few lines up is deliberately NOT gated. It is a
+        # decision rather than a file, it is already committed on its
+        # own, and it is what makes the correction land once dry run is
+        # turned off. Nor is the _process_file call below: populating the
+        # queue with planned actions is what dry run is FOR.
+        if not dry_run:
+            # Rename the extracted sidecars, if these tracks have any.
+            #
+            # The override alone cannot fix it. An extracted subtitle has
+            # been taken OUT of the mux, so the reprocess below has no
+            # track left to re-extract under the corrected name — the
+            # file keeps "und" in its name permanently, which is what
+            # Plex reads. Renaming here is the only point at which the
+            # correction can reach it.
+            #
+            # An extracted track whose sidecar did not end up carrying the
+            # language keeps its question: a name without the language in
+            # it, or a rename that failed. A taken name no longer refuses;
+            # see _rename_extracted_subtitle. Deleted, as it
+            # was whatever the rename did, the sidecar kept its old name
+            # and the response reported success. The helper logs why; the
+            # file is reported among the errors, which the Review page
+            # counts. An answer for a track still in the file is stored
+            # above and needs no file, so its question goes regardless.
+            #
+            # An extracted subtitle answered in a language the settings
+            # do not keep is removed rather than renamed, as the track
+            # would have been dropped had it been answered before its
+            # job (_remove_if_not_kept). One that cannot be removed
+            # keeps its question, as one that cannot be renamed does.
+            # Only subtitle flags have sidecars, so audio never gets
+            # this far.
+            not_renamed, not_removed = {}, []
+            srt_mode = app_cfg.get("existing_srt_handling", "keep_both")
+            for _, flag, lang in asked:
+                if flag in extracted:
+                    outcome = _remove_if_not_kept(flag, lang, app_cfg, db)
+                    if outcome == "removed":
+                        results["removed"].append(flag.extracted_path)
+                        continue
+                    if outcome == "failed":
+                        not_removed.append(flag)
+                        continue
+                settled = _rename_extracted_subtitle(flag, lang, media.path, db, srt_mode)
+                if flag in extracted and settled is None:
+                    not_renamed[flag] = lang
+
+            # The questions have been answered, so stop asking them. Left
+            # in place the rows would survive every later scan — rows
+            # whose sidecar still exists are deliberately kept now,
+            # because the track itself is gone from the file and only the
+            # filename is still correctable.
+            for flag in flags:
+                if flag not in not_renamed and flag not in not_removed:
+                    db.delete(flag)
+            db.commit()
+            if not_removed:
+                names = ", ".join(os.path.basename(f.extracted_path)
+                                  for f in not_removed)
+                results["errors"].append({
+                    "file_id": file_id,
+                    "error": (
+                        f"{names} could not be removed (see the log for "
+                        f"why), so {'it is' if len(not_removed) == 1 else 'they are'} "
+                        f"still asked about in Review"
+                    ),
+                })
+            if not_renamed:
+                names = ", ".join(os.path.basename(f.extracted_path)
+                                  for f in not_renamed)
+                results["errors"].append({
+                    "file_id": file_id,
+                    "error": (
+                        f"{names} could not be renamed to carry "
+                        f"{' and '.join(dict.fromkeys(not_renamed.values()))} "
+                        f"(see the log for why), so "
+                        f"{'it is' if len(not_renamed) == 1 else 'they are'} "
+                        f"still asked about in Review"
+                    ),
+                })
+
+        # Read the file now, while nothing is uncommitted, and hand the
+        # probe to _process_file. It probed after the delete below was
+        # flushed, so this transaction held SQLite's write lock for as
+        # long as ffprobe took: up to its 120 s timeout, on a disk
+        # spinning up or a share that has gone to sleep. Every other write
+        # in the app waited for it, up to the engine's 30 s busy timeout,
+        # and then failed. The worker's claim, holding CLAIM_LOCK all the
+        # while, logged "Failed to claim next job" and returned None; a
+        # job finishing meanwhile had its result replaced by
+        # "Finalisation failed: ... database is locked".
+        #
+        # _process_file uses the probe only while the file is as it was,
+        # so a job that changes it in the meantime cannot leave this
+        # answer deciding from a stale probe, and reports one that failed
+        # as before, without a second probe. A file whose job turns out
+        # below to be running is probed for nothing: the job is reading
+        # it anyway.
+        probed = probe_ahead(media.path)
+
+        # The running-job check, the read of the waiting job and its
+        # delete are one check-and-claim, as the worker's claim is, and
+        # they take turns with it under CLAIM_LOCK (revert_lock, THREE
+        # WRITERS). Without it the worker could claim the job between
+        # the check and the delete: the delete then removed the running
+        # job's row, the job's result was never recorded, and
+        # _process_file queued a replacement the worker could start
+        # beside it, two jobs writing one file once max_concurrent_jobs
+        # is above 1, the hazard the comment below describes. A claim
+        # between the check and the read left nothing to delete, and
+        # _process_file then found the job running and marked the file:
+        # the answer still landed, but only after a job decided without
+        # it, and the reply counted it applied rather than deferred.
+        #
+        # Held to the flush, not across the probe. Once the delete is
+        # flushed this transaction holds SQLite's write lock, and a claim
+        # that selects the deleted job meanwhile finds it gone at its
+        # UPDATE and looks again (worker._claim_next_locked). The flush
+        # can wait for that write lock while holding CLAIM_LOCK, as the
+        # claim's own commit can.
+        #
+        # Taken with nothing uncommitted: the override and the answered
+        # questions were committed above. Waiting for CLAIM_LOCK while
+        # holding SQLite's write lock would deadlock against a claim
+        # holding CLAIM_LOCK and waiting for that write lock, until the
+        # busy timeout failed one of them.
+        with revert_lock.CLAIM_LOCK:
+            # A file whose job is CURRENTLY RUNNING must be skipped, not
+            # cleared: deleting a "processing" row does nothing to the
+            # worker's already-running FFmpeg process (worker.abort_job
+            # exists for that, and isn't called here) — the running job
+            # would finish invisibly (its progress/finish updates find no
+            # row), while _process_file below immediately creates a fresh
+            # pending item the worker can claim WHILE the old FFmpeg is
+            # still writing. Both stage to distinct temp names but move
+            # onto the SAME final path, so the stale pre-override job can
+            # finish last and overwrite the corrected output. An earlier
+            # version of this code deleted "processing" rows here and
+            # presented that as deliberate and safe — it was neither.
+            #
+            # Skipping alone loses the answer, though. The override is
+            # committed above, but the running job decided before it existed,
+            # and when the job ends it records the file's new size and mtime:
+            # a delta scan then sees the file as unchanged, and only a Full
+            # Scan used to pick the override up. So the file is marked, and
+            # looked at again once nothing is running for it: straight after
+            # a successful job by the worker, otherwise by the next scan. See
+            # MediaFile.reevaluate_after_job.
+            processing = (
+                db.query(QueueItem)
+                .filter(QueueItem.file_id == file_id,
+                        QueueItem.status == "processing")
+                .first()
+            )
+            if processing:
+                media.reevaluate_after_job = True
+                db.commit()
+                results["deferred"].append(file_id)
+                continue
+
+            # Clear any existing WAITING QueueItem(s) so _process_file starts
+            # fresh. Filtered to "pending"/"manual_review" only — a file can
+            # have several historical QueueItem rows (completed/failed/etc.
+            # from past scans) alongside a current active one; an unfiltered,
+            # unordered .first() could return a stale terminal row instead of
+            # the live one, leaving the actual active item in place.
+            # _process_file's own "in_progress" check (scanner.py) would then
+            # find that surviving active item and silently skip creating a
+            # new one — the language override gets saved to the DB, but the
+            # reprocess that's supposed to actually apply it never runs, with
+            # no error shown anywhere.
+            #
+            # Bulk-deletes every matching row rather than just one,
+            # defensively. Deliberately does NOT touch completed/failed/
+            # cancelled/skipped/dry_run rows (real historical records), and
+            # NOT "processing" (live job — handled above).
+            # Same reasoning as retry_all_failed for capturing arr IDs before
+            # deleting: without this, an active item carrying Sonarr/Radarr
+            # linkage (e.g. a webhook-originated pending item) loses that
+            # linkage here, and the reprocessed job never fires
+            # RescanSeries/RescanMovie on success. There's genuinely at most
+            # one matching row in practice (existing "don't double-queue"
+            # guards elsewhere), but ordered defensively in case that's ever
+            # not true.
+            active_items = (
+                db.query(QueueItem)
+                .filter(
+                    QueueItem.file_id == file_id,
+                    QueueItem.status.in_(["pending", "manual_review"]),
+                )
+                .order_by(QueueItem.created_at.desc())
+                .all()
+            )
+            sonarr_series_id = active_items[0].sonarr_series_id if active_items else None
+            radarr_movie_id  = active_items[0].radarr_movie_id  if active_items else None
+            # Read before the delete. The item _process_file makes in its
+            # place cannot say this: the file is no longer new to it. A
+            # pending item counts as well as a review: its job was what would
+            # have told Plex, and an answer that leaves nothing to do means
+            # that job never runs.
+            first_seen = any(i.is_new_file for i in active_items)
+            for active_item in active_items:
+                db.delete(active_item)
+            db.flush()
+
+        try:
+            stats = ScanStats()
+            _process_file(
+                db, media.path, app_cfg,
+                force_probe=True,
+                dry_run=dry_run,
+                stats=stats,
+                sonarr_series_id=sonarr_series_id,
+                radarr_movie_id=radarr_movie_id,
+                probed=probed,
+            )
+            # _process_file handles its own failures rather than raising:
+            # a file it cannot stat or cannot probe is logged, recorded in
+            # the ScanStats it was handed, and returned from. Nothing
+            # reaches the except below, so incrementing unconditionally
+            # reported a clean {"applied": 1, "errors": []} for a file
+            # where no queue item was created and nothing happened. The
+            # ScanStats was constructed, passed in, and never read — this
+            # is the signal that was being discarded.
+            #
+            # "applied" feeds a toast that says "on N files", so it has to
+            # mean files that were really re-evaluated.
+            #
+            # Exact rather than approximate: both of _process_file's error
+            # branches return immediately, and its "unchanged" early
+            # returns sit inside `if existing and not force_probe`, which
+            # this caller never reaches. So on return the file has either
+            # errored or genuinely landed on queued, manual_review or
+            # skipped.
+            if stats.errors:
+                # The file could not be stat'ed or probed, and
+                # _process_file returned before writing anything: undo
+                # the delete above, so the file keeps its waiting job.
+                # Left in place, the next commit made the delete stick:
+                # the job was gone, and only a full scan queued the file
+                # again, since a delta scan sees it unchanged. Retry keeps
+                # a row whose file cannot be read for the same reason
+                # (queue._retry_with_reprobe). The answer was committed
+                # above and stands. The kept job is decided afresh from
+                # the stored answers when the worker picks it up, so it
+                # applies the answer if the file can be read by then, and
+                # fails if not.
+                db.rollback()
+                # Deliberately generic. _process_file puts the real reason
+                # in the log and returns nothing, so the alternative is
+                # changing a contract the whole scan path shares.
+                results["errors"].append({
+                    "file_id": file_id,
+                    "error": "Could not re-read the file — see the log for details",
+                })
+            else:
+                results["applied"] += 1
+                # The file was skipped as needing nothing, or its job is
+                # held for the file's hard links. Any other job tells
+                # Plex itself, and another review is not an ending. Dry
+                # run is refresh_in_background's to check.
+                if first_seen and (stats.skipped or job_is_held(db, file_id)):
+                    left_alone.append(media.path)
+        except Exception as exc:
+            # Without this, one bad file (e.g. the ValueError decision.py
+            # raises for genuinely unknown container info) kills the whole
+            # request with an unhandled 500, silently abandoning every
+            # file still selected behind it — defeating the per-file error
+            # collection this endpoint is otherwise built around.
+            logger.exception("Failed to apply %s language to %s",
+                             _slugs(asked), media.path)
+            results["errors"].append({"file_id": file_id, "error": str(exc)})
+            # Only undoes the delete-old-item step above plus whatever
+            # _process_file started before raising — the override commit
+            # a few lines up already landed and is unaffected by this.
+            db.rollback()
+
+    db.commit()
+    refresh_in_background(app_cfg, left_alone,
+                          f"{_slugs(answers)} language answers")
+    return results
+
+
 def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
     """Construct the review router for one flag type."""
     router = APIRouter(prefix=kind.prefix, tags=[kind.tag])
@@ -497,6 +988,11 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                 # "undefined" (AudioLanguageFlag.origin). Subtitle flags have
                 # no such column and report None.
                 "origin":            getattr(flag, "origin", None),
+                # Sent back with an answer or a Confirm Correct that was held
+                # for a while, to say which row it was given for: the ids
+                # alone do not (row_stamp).
+                "flagged_at":        row_stamp(flag),
+                "file_added_at":     row_stamp(media),
             })
 
         return {"total": total, "total_unfiltered": total_unfiltered,
@@ -504,70 +1000,8 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
 
     @router.post("/apply", description=kind.apply_description)
     def apply_language(body: ApplyRequest, db: Session = Depends(get_db)):
-        lang = body.target_language.strip().lower()
-        if not lang:
-            raise HTTPException(400, "target_language cannot be empty")
-        # The page now picks this from a list (LanguageSelect.jsx), but the
-        # box behind it used to be free text, and whatever was typed went
-        # straight through: persisted as the override, interpolated into the
-        # extracted subtitle's filename, and handed to FFmpeg as
-        # -metadata:s:a:N language=... . That filename is what Plex reads, so
-        # "english" quietly mislabels the track it was meant to fix. Checked
-        # here still, as a code can be typed there and a script can send
-        # anything.
-        #
-        # A shape check rather than a whitelist: a code the tables in
-        # langcodes do not know is still a code someone may mean. Two or
-        # three ASCII letters covers every valid ISO 639-1 and 639-2 code
-        # and excludes everything that has no business in a filename.
-        if not re.fullmatch(r"[a-z]{2,3}", lang):
-            raise HTTPException(
-                400,
-                "target_language must be a 2- or 3-letter language code, "
-                f"not {body.target_language!r}",
-            )
-        # Stored and written as ISO 639-2/B. A two-letter answer was written
-        # into the file as given, and MP4 cannot hold one: FFmpeg wrote no
-        # language at all, the track stayed undefined, and every Force Full
-        # Rescan queued the same correction again.
-        lang = canonical(lang)
-
-        app_cfg = get_app_settings(db)
-        dry_run = app_cfg.get("dry_run_mode", False)
-        # Reported back so the caller can say so. Everything below still
-        # happens under dry run except the two steps that touch the disk or
-        # discard the question, which leaves an apply that looks from the
-        # response alone exactly like a real one.
-        # "deferred" lists files whose job is running: the choice is saved
-        # and applied once the job finishes, so they are neither applied now
-        # nor an error. They were reported as errors, and the Review page
-        # turned that into a red "not updated" toast.
-        results = {"applied": 0, "errors": [], "deferred": [], "dry_run": dry_run}
-        # Subtitle Language Review also lists the extracted subtitles an
-        # answer removed, as their language is not kept
-        # (_remove_if_not_kept), for the Review page to say so: it deletes a
-        # file, which a rename never did. Audio has no sidecars, so its reply
-        # has nothing to list.
-        if kind.slug == "subtitle":
-            results["removed"] = []
-        # New files this leaves with nothing to change them, or with a job
-        # that is held, for Plex once everything is committed. See queue.left_alone_after_review.
-        left_alone: list[str] = []
-
-        # Group the flags by file before doing anything.
-        #
-        # The request is a list of flags, but almost everything below is
-        # per-FILE work: one override blob, one queue-item cleanup, one
-        # reprocess. Iterating flags directly did all of it once per flag,
-        # so three undefined subtitles in one file meant three ffprobes and
-        # three queue-item churns to apply one file's worth of correction —
-        # each iteration deleting the pending item the previous one had just
-        # created. It also made "applied" count flags while the UI's toast
-        # says files, reporting "3 files" for one.
-        #
-        # Insertion order is preserved so errors still surface in the order
-        # the user's selection implied.
-        by_file: dict[int, list] = {}
+        lang = checked_language(body.target_language, "target_language")
+        answers = []
         for flag_id in body.flag_ids:
             flag = db.get(Flag, flag_id)
             if not flag:
@@ -575,385 +1009,10 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
                 # error worth surfacing: the row is gone because the
                 # question it asked has been settled.
                 continue
-            by_file.setdefault(flag.file_id, []).append(flag)
-
-        for file_id, flags in by_file.items():
-            media = db.get(MediaFile, file_id)
-            if not media:
-                results["errors"].append({"file_id": file_id, "error": "File not found"})
-                continue
-            if not os.path.exists(media.path):
-                results["errors"].append({"file_id": file_id, "error": "File no longer exists on disk"})
-                continue
-
-            # Persist the override and commit it on its own, separately from
-            # the reprocess attempt below. The user's language CHOICE should
-            # stick even if this specific attempt to act on it fails for some
-            # unrelated reason (a transient probe error, a genuinely broken
-            # file, etc.) — a later retry, or the next scheduled scan, will
-            # then pick the override up automatically without the user
-            # needing to re-select it.
-            # Stored against what each track is, not the stream it sits at
-            # today: positions move when the file is processed, and an answer
-            # keyed by one would later land on whichever track had taken that
-            # number (scanner.descriptors_by_stream).
-            #
-            # A flag naming a stream the file's tracks no longer have means
-            # the file was re-probed under the page: the answer cannot be
-            # tied to anything, and the flag itself describes a track that
-            # may be gone. The file is reported and left alone, flags and
-            # all, rather than half-answered — the same choice the two
-            # guards above make.
-            descriptors = descriptors_by_stream(
-                [_track_to_dict(t) for t in
-                 db.query(Track).filter(Track.file_id == media.id).all()]
-            )
-            # A flag naming no current track is two different situations, and
-            # only one of them is a problem.
-            #
-            # An extracted subtitle is the ordinary case: extraction takes the
-            # track out of the mux, and the row is kept alive on purpose
-            # because the sidecar's name is then the only thing left that can
-            # carry the language (scanner._upsert_language_flags says so where
-            # it declines to delete these). Answering one renames that file —
-            # the whole point of the question — and stores nothing, because
-            # there is no track in the file for an answer to describe.
-            #
-            # A flag with no track and no sidecar is the stale case: the file
-            # was re-probed under the page and this row describes something
-            # that is not there in any form. That file is reported and left
-            # alone, flags and all.
-            in_file, extracted, stale = [], [], []
-            for flag in flags:
-                sidecar = getattr(flag, "extracted_path", None)
-                if flag.stream_index in descriptors:
-                    in_file.append(flag)
-                elif sidecar and os.path.exists(sidecar):
-                    extracted.append(flag)
-                else:
-                    stale.append(flag)
-
-            if stale:
-                results["errors"].append({
-                    "file_id": file_id,
-                    "error": (
-                        f"Track {', '.join(str(f.stream_index) for f in stale)} "
-                        f"is not in this file any more — it may have been "
-                        f"re-probed"
-                    ),
-                })
-                continue
-
-            if in_file:
-                existing_overrides = _load_track_answers(media, kind.overrides_attr)
-                for flag in in_file:
-                    existing_overrides[descriptors[flag.stream_index]] = lang
-                setattr(media, kind.overrides_attr, json.dumps(existing_overrides))
-            # A previous Ignore shouldn't stick once the user has explicitly
-            # chosen a language — that's a more specific, more recent decision.
-            # Only the switch for the questions answered here: choosing a
-            # language for a mismatch says nothing about undefined tracks.
-            for attr in _switches_for(kind, flags):
-                setattr(media, attr, False)
-            db.commit()
-
-            # Both of the steps below are skipped under dry run, and they
-            # have to be skipped together.
-            #
-            # The rename is the obvious half: Dry Run Mode's own description
-            # is "do NOT execute FFmpeg or modify any files", and it ships
-            # ON so a new install's first scan is a complete preview. dry_run
-            # used to reach _process_file and nothing else, so answering a
-            # language renamed a sidecar on disk in the one mode that
-            # promises not to.
-            #
-            # Deleting the rows is the half that is easy to leave behind, and
-            # skipping only the rename is worse than doing neither. The row
-            # is what keeps the question being asked, and by review time the
-            # track has been extracted OUT of the mux — a rescan reports no
-            # mismatch, so nothing recreates it. The sidecar would keep "und"
-            # in its name permanently with no remaining way to correct it,
-            # which is a preview quietly consuming the thing it previewed.
-            #
-            # The override a few lines up is deliberately NOT gated. It is a
-            # decision rather than a file, it is already committed on its
-            # own, and it is what makes the correction land once dry run is
-            # turned off. Nor is the _process_file call below: populating the
-            # queue with planned actions is what dry run is FOR.
-            if not dry_run:
-                # Rename the extracted sidecars, if these tracks have any.
-                #
-                # The override alone cannot fix it. An extracted subtitle has
-                # been taken OUT of the mux, so the reprocess below has no
-                # track left to re-extract under the corrected name — the
-                # file keeps "und" in its name permanently, which is what
-                # Plex reads. Renaming here is the only point at which the
-                # correction can reach it.
-                #
-                # An extracted track whose sidecar did not end up carrying the
-                # language keeps its question: a name without the language in
-                # it, or a rename that failed. A taken name no longer refuses;
-                # see _rename_extracted_subtitle. Deleted, as it
-                # was whatever the rename did, the sidecar kept its old name
-                # and the response reported success. The helper logs why; the
-                # file is reported among the errors, which the Review page
-                # counts. An answer for a track still in the file is stored
-                # above and needs no file, so its question goes regardless.
-                #
-                # An extracted subtitle answered in a language the settings
-                # do not keep is removed rather than renamed, as the track
-                # would have been dropped had it been answered before its
-                # job (_remove_if_not_kept). One that cannot be removed
-                # keeps its question, as one that cannot be renamed does.
-                # Only subtitle flags have sidecars, so audio never gets
-                # this far.
-                not_renamed, not_removed = [], []
-                srt_mode = app_cfg.get("existing_srt_handling", "keep_both")
-                for flag in flags:
-                    if flag in extracted:
-                        outcome = _remove_if_not_kept(flag, lang, app_cfg, db)
-                        if outcome == "removed":
-                            results["removed"].append(flag.extracted_path)
-                            continue
-                        if outcome == "failed":
-                            not_removed.append(flag)
-                            continue
-                    settled = _rename_extracted_subtitle(flag, lang, media.path, db, srt_mode)
-                    if flag in extracted and settled is None:
-                        not_renamed.append(flag)
-
-                # The questions have been answered, so stop asking them. Left
-                # in place the rows would survive every later scan — rows
-                # whose sidecar still exists are deliberately kept now,
-                # because the track itself is gone from the file and only the
-                # filename is still correctable.
-                for flag in flags:
-                    if flag not in not_renamed and flag not in not_removed:
-                        db.delete(flag)
-                db.commit()
-                if not_removed:
-                    names = ", ".join(os.path.basename(f.extracted_path)
-                                      for f in not_removed)
-                    results["errors"].append({
-                        "file_id": file_id,
-                        "error": (
-                            f"{names} could not be removed (see the log for "
-                            f"why), so {'it is' if len(not_removed) == 1 else 'they are'} "
-                            f"still asked about in Review"
-                        ),
-                    })
-                if not_renamed:
-                    names = ", ".join(os.path.basename(f.extracted_path)
-                                      for f in not_renamed)
-                    results["errors"].append({
-                        "file_id": file_id,
-                        "error": (
-                            f"{names} could not be renamed to carry "
-                            f"{lang} (see the log for why), so "
-                            f"{'it is' if len(not_renamed) == 1 else 'they are'} "
-                            f"still asked about in Review"
-                        ),
-                    })
-
-            # Read the file now, while nothing is uncommitted, and hand the
-            # probe to _process_file. It probed after the delete below was
-            # flushed, so this transaction held SQLite's write lock for as
-            # long as ffprobe took: up to its 120 s timeout, on a disk
-            # spinning up or a share that has gone to sleep. Every other write
-            # in the app waited for it, up to the engine's 30 s busy timeout,
-            # and then failed. The worker's claim, holding CLAIM_LOCK all the
-            # while, logged "Failed to claim next job" and returned None; a
-            # job finishing meanwhile had its result replaced by
-            # "Finalisation failed: ... database is locked".
-            #
-            # _process_file uses the probe only while the file is as it was,
-            # so a job that changes it in the meantime cannot leave this
-            # answer deciding from a stale probe, and reports one that failed
-            # as before, without a second probe. A file whose job turns out
-            # below to be running is probed for nothing: the job is reading
-            # it anyway.
-            probed = probe_ahead(media.path)
-
-            # The running-job check, the read of the waiting job and its
-            # delete are one check-and-claim, as the worker's claim is, and
-            # they take turns with it under CLAIM_LOCK (revert_lock, THREE
-            # WRITERS). Without it the worker could claim the job between
-            # the check and the delete: the delete then removed the running
-            # job's row, the job's result was never recorded, and
-            # _process_file queued a replacement the worker could start
-            # beside it, two jobs writing one file once max_concurrent_jobs
-            # is above 1, the hazard the comment below describes. A claim
-            # between the check and the read left nothing to delete, and
-            # _process_file then found the job running and marked the file:
-            # the answer still landed, but only after a job decided without
-            # it, and the reply counted it applied rather than deferred.
-            #
-            # Held to the flush, not across the probe. Once the delete is
-            # flushed this transaction holds SQLite's write lock, and a claim
-            # that selects the deleted job meanwhile finds it gone at its
-            # UPDATE and looks again (worker._claim_next_locked). The flush
-            # can wait for that write lock while holding CLAIM_LOCK, as the
-            # claim's own commit can.
-            #
-            # Taken with nothing uncommitted: the override and the answered
-            # questions were committed above. Waiting for CLAIM_LOCK while
-            # holding SQLite's write lock would deadlock against a claim
-            # holding CLAIM_LOCK and waiting for that write lock, until the
-            # busy timeout failed one of them.
-            with revert_lock.CLAIM_LOCK:
-                # A file whose job is CURRENTLY RUNNING must be skipped, not
-                # cleared: deleting a "processing" row does nothing to the
-                # worker's already-running FFmpeg process (worker.abort_job
-                # exists for that, and isn't called here) — the running job
-                # would finish invisibly (its progress/finish updates find no
-                # row), while _process_file below immediately creates a fresh
-                # pending item the worker can claim WHILE the old FFmpeg is
-                # still writing. Both stage to distinct temp names but move
-                # onto the SAME final path, so the stale pre-override job can
-                # finish last and overwrite the corrected output. An earlier
-                # version of this code deleted "processing" rows here and
-                # presented that as deliberate and safe — it was neither.
-                #
-                # Skipping alone loses the answer, though. The override is
-                # committed above, but the running job decided before it existed,
-                # and when the job ends it records the file's new size and mtime:
-                # a delta scan then sees the file as unchanged, and only a Full
-                # Scan used to pick the override up. So the file is marked, and
-                # looked at again once nothing is running for it: straight after
-                # a successful job by the worker, otherwise by the next scan. See
-                # MediaFile.reevaluate_after_job.
-                processing = (
-                    db.query(QueueItem)
-                    .filter(QueueItem.file_id == file_id,
-                            QueueItem.status == "processing")
-                    .first()
-                )
-                if processing:
-                    media.reevaluate_after_job = True
-                    db.commit()
-                    results["deferred"].append(file_id)
-                    continue
-
-                # Clear any existing WAITING QueueItem(s) so _process_file starts
-                # fresh. Filtered to "pending"/"manual_review" only — a file can
-                # have several historical QueueItem rows (completed/failed/etc.
-                # from past scans) alongside a current active one; an unfiltered,
-                # unordered .first() could return a stale terminal row instead of
-                # the live one, leaving the actual active item in place.
-                # _process_file's own "in_progress" check (scanner.py) would then
-                # find that surviving active item and silently skip creating a
-                # new one — the language override gets saved to the DB, but the
-                # reprocess that's supposed to actually apply it never runs, with
-                # no error shown anywhere.
-                #
-                # Bulk-deletes every matching row rather than just one,
-                # defensively. Deliberately does NOT touch completed/failed/
-                # cancelled/skipped/dry_run rows (real historical records), and
-                # NOT "processing" (live job — handled above).
-                # Same reasoning as retry_all_failed for capturing arr IDs before
-                # deleting: without this, an active item carrying Sonarr/Radarr
-                # linkage (e.g. a webhook-originated pending item) loses that
-                # linkage here, and the reprocessed job never fires
-                # RescanSeries/RescanMovie on success. There's genuinely at most
-                # one matching row in practice (existing "don't double-queue"
-                # guards elsewhere), but ordered defensively in case that's ever
-                # not true.
-                active_items = (
-                    db.query(QueueItem)
-                    .filter(
-                        QueueItem.file_id == file_id,
-                        QueueItem.status.in_(["pending", "manual_review"]),
-                    )
-                    .order_by(QueueItem.created_at.desc())
-                    .all()
-                )
-                sonarr_series_id = active_items[0].sonarr_series_id if active_items else None
-                radarr_movie_id  = active_items[0].radarr_movie_id  if active_items else None
-                # Read before the delete. The item _process_file makes in its
-                # place cannot say this: the file is no longer new to it. A
-                # pending item counts as well as a review: its job was what would
-                # have told Plex, and an answer that leaves nothing to do means
-                # that job never runs.
-                first_seen = any(i.is_new_file for i in active_items)
-                for active_item in active_items:
-                    db.delete(active_item)
-                db.flush()
-
-            try:
-                stats = ScanStats()
-                _process_file(
-                    db, media.path, app_cfg,
-                    force_probe=True,
-                    dry_run=dry_run,
-                    stats=stats,
-                    sonarr_series_id=sonarr_series_id,
-                    radarr_movie_id=radarr_movie_id,
-                    probed=probed,
-                )
-                # _process_file handles its own failures rather than raising:
-                # a file it cannot stat or cannot probe is logged, recorded in
-                # the ScanStats it was handed, and returned from. Nothing
-                # reaches the except below, so incrementing unconditionally
-                # reported a clean {"applied": 1, "errors": []} for a file
-                # where no queue item was created and nothing happened. The
-                # ScanStats was constructed, passed in, and never read — this
-                # is the signal that was being discarded.
-                #
-                # "applied" feeds a toast that says "on N files", so it has to
-                # mean files that were really re-evaluated.
-                #
-                # Exact rather than approximate: both of _process_file's error
-                # branches return immediately, and its "unchanged" early
-                # returns sit inside `if existing and not force_probe`, which
-                # this caller never reaches. So on return the file has either
-                # errored or genuinely landed on queued, manual_review or
-                # skipped.
-                if stats.errors:
-                    # The file could not be stat'ed or probed, and
-                    # _process_file returned before writing anything: undo
-                    # the delete above, so the file keeps its waiting job.
-                    # Left in place, the next commit made the delete stick:
-                    # the job was gone, and only a full scan queued the file
-                    # again, since a delta scan sees it unchanged. Retry keeps
-                    # a row whose file cannot be read for the same reason
-                    # (queue._retry_with_reprobe). The answer was committed
-                    # above and stands. The kept job is decided afresh from
-                    # the stored answers when the worker picks it up, so it
-                    # applies the answer if the file can be read by then, and
-                    # fails if not.
-                    db.rollback()
-                    # Deliberately generic. _process_file puts the real reason
-                    # in the log and returns nothing, so the alternative is
-                    # changing a contract the whole scan path shares.
-                    results["errors"].append({
-                        "file_id": file_id,
-                        "error": "Could not re-read the file — see the log for details",
-                    })
-                else:
-                    results["applied"] += 1
-                    # The file was skipped as needing nothing, or its job is
-                    # held for the file's hard links. Any other job tells
-                    # Plex itself, and another review is not an ending. Dry
-                    # run is refresh_in_background's to check.
-                    if first_seen and (stats.skipped or job_is_held(db, file_id)):
-                        left_alone.append(media.path)
-            except Exception as exc:
-                # Without this, one bad file (e.g. the ValueError decision.py
-                # raises for genuinely unknown container info) kills the whole
-                # request with an unhandled 500, silently abandoning every
-                # file still selected behind it — defeating the per-file error
-                # collection this endpoint is otherwise built around.
-                logger.exception("Failed to apply %s language to %s",
-                                 kind.slug, media.path)
-                results["errors"].append({"file_id": file_id, "error": str(exc)})
-                # Only undoes the delete-old-item step above plus whatever
-                # _process_file started before raising — the override commit
-                # a few lines up already landed and is unaffected by this.
-                db.rollback()
-
-        db.commit()
-        refresh_in_background(app_cfg, left_alone,
-                              f"{kind.slug} language answers")
+            answers.append((kind, flag, lang))
+        results = apply_answers(db, answers)
+        if kind.slug != "subtitle":
+            del results["removed"]
         return results
 
     @router.post("/ignore", description=kind.ignore_description)

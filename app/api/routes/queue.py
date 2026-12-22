@@ -116,7 +116,7 @@ def _retry_with_reprobe(db: Session, item: QueueItem) -> dict:
     # Read the file before the stale attempt is deleted below. The delete
     # opens a write transaction and _process_file probed inside it, so every
     # other write in the app waited for ffprobe, and past the engine's 30 s
-    # busy timeout failed (scanner.probe_ahead; apply_language's comment has
+    # busy timeout failed (scanner.probe_ahead; apply_answers's comment has
     # what was measured). The re-process path deletes nothing and is read
     # here as well: one probe either way.
     probed = probe_ahead(file_path)
@@ -958,7 +958,7 @@ def clear_acknowledged(body: ClearAcknowledgedRequest,
 
     The file returns on the next scan rather than immediately. That matches
     Skip, whose wording users already know, and avoids the queue-item
-    surgery apply_language needs to reprocess a file on the spot.
+    surgery apply_answers needs to reprocess a file on the spot.
 
     Unknown ids are counted as misses rather than raising: this is driven by
     a multi-select whose list may have moved under the user, and failing the
