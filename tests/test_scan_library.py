@@ -580,7 +580,7 @@ def test_a_file_that_fails_leaves_no_half_written_record(db, tmp_path,
     """
     Closes: the rollback removed, and narrowed to database errors.
 
-    The real _process_file flushes a file's record and tracks before it
+    The real _process_file has a file's record in the session before it
     decides, and analyze_file raises on purpose for a container it cannot
     identify. Without the rollback the next file's commit saved that record,
     with the size and mtime it has on disk, so every later delta scan called

@@ -63,3 +63,4 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - Pressing Tab in a language box while its list is open now moves on to the next control. With a long list open it used to leave the focus nowhere, and Tab had to be pressed again.
+- Saving a setting or an answer during a scan no longer fails when a disk is slow to respond.

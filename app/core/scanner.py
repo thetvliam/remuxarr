@@ -29,6 +29,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
+from app.core import hard_links
 from app.core.decision import analyze_file
 from app.core.exclude import ExcludeRules
 from app.core.hard_links import must_hold, refresh_holds
@@ -306,9 +307,9 @@ def scan_library(
                     # webhook recording the same new file while this one was
                     # probing it) failed every file after it and then the
                     # cleanup pass, and the scan reported failure with 0
-                    # files. Any other error leaves this file's record and
-                    # tracks flushed but not committed, and the next file's
-                    # commit saved them with the real size and mtime, so the
+                    # files. Any other error leaves this file's record in
+                    # the session but not committed, and the next file's
+                    # commit saved it with the real size and mtime, so the
                     # next delta scan called the file unchanged and never
                     # tried it again; the last file walked was retried, as
                     # nothing committed after it. Discarded, the file is
@@ -1350,6 +1351,10 @@ def _process_file(
 
     probed, from probe_ahead, stands in for the probe this call would make,
     while the file's size and mtime are what they were when it was made.
+
+    What the decision needs from the disk is read before the first write,
+    unless the caller has written already. One stat is left after it: whether
+    an extracted subtitle still asked about is there (_upsert_language_flags).
     """
     # ── Stat the file ──────────────────────────────────────────────────────
     try:
@@ -1548,36 +1553,19 @@ def _process_file(
             )
             db.add(media_file)
 
-        db.flush()  # ensure media_file.id is populated
-
-        # ── Replace tracks ─────────────────────────────────────────────────
-        replace_track_rows(db, media_file.id, track_list)
-
-        db.flush()
         fmt_container = fmt_info.get("container", "")
 
     if original_language:
         media_file.original_language = original_language
 
-    # ── Clear stale dry-run results ─────────────────────────────────────────
-    # This file is being re-evaluated right now (it changed, or its previous
-    # run was a dry run and we're re-checking it). Any earlier dry-run
-    # preview for it — reason text, planned actions, flagged subtitles — was
-    # computed against the OLD settings/file-state and is now superseded by
-    # whatever decision we're about to make (queue, skip, or manual review).
-    # Without this, a dry-run "would do X" entry sits in the Dry Run tab
-    # forever, even after a later real scan supersedes it.
-    stale_dry_run_items = (
-        db.query(QueueItem)
-        .filter(QueueItem.file_id == media_file.id, QueueItem.status == "dry_run")
-        .all()
-    )
-    for stale_item in stale_dry_run_items:
-        db.delete(stale_item)
-    if stale_dry_run_items:
-        db.flush()
-
     # ── Decision engine ────────────────────────────────────────────────────
+    # Before anything is written, as it reads the disk: the folder's names,
+    # whether an MP4 has fast start, and an AVI's first video packet, through
+    # FFmpeg with a 60 s limit. The first write takes SQLite's write lock,
+    # held to this file's commit. While these were read under it, an AVI on a
+    # disk that took 35 s to answer kept a settings save waiting for the
+    # engine's 30 s busy timeout, and the save failed. A new file has no id
+    # yet here, which is right for the forge lookup: it has no forge job.
     file_info_dict = _file_info_for(media_file)
     overrides = _load_subtitle_overrides(media_file, track_list)
     audio_lang_overrides = _load_audio_language_overrides(media_file, track_list)
@@ -1601,6 +1589,36 @@ def _process_file(
         has_packed_bframes=packed_divx_for(path, fmt_container, track_list),
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
+
+    # With the reads above. Only the count: the setting it is weighed against
+    # is read under the lock (see must_hold).
+    links = hard_links.link_count(path) if decision.should_process else None
+
+    # ── Write what was read ────────────────────────────────────────────────
+    # Ahead of the check for a running job below. A probed file's is then made
+    # with the write lock held, and the worker cannot claim its job after it.
+    if not from_record:
+        db.flush()  # ensure media_file.id is populated
+        replace_track_rows(db, media_file.id, track_list)
+        db.flush()
+
+    # ── Clear stale dry-run results ─────────────────────────────────────────
+    # This file is being re-evaluated right now (it changed, or its previous
+    # run was a dry run and we're re-checking it). Any earlier dry-run
+    # preview for it — reason text, planned actions, flagged subtitles — was
+    # computed against the OLD settings/file-state and is now superseded by
+    # the decision above (queue, skip, or manual review).
+    # Without this, a dry-run "would do X" entry sits in the Dry Run tab
+    # forever, even after a later real scan supersedes it.
+    stale_dry_run_items = (
+        db.query(QueueItem)
+        .filter(QueueItem.file_id == media_file.id, QueueItem.status == "dry_run")
+        .all()
+    )
+    for stale_item in stale_dry_run_items:
+        db.delete(stale_item)
+    if stale_dry_run_items:
+        db.flush()
 
     # A scan has no Sonarr/Radarr ID of its own; only a webhook brings one.
     # A file that came through a webhook before keeps its IDs on that older
@@ -1863,7 +1881,7 @@ def _process_file(
     # The setting as it is now, not as app_cfg has it. A scan or Retry All
     # reads that once for all its files, and an import before its probe. Held
     # after the setting had been turned off, a job stayed held until a scan.
-    held = must_hold(get_app_settings(db), path, dry_run)
+    held = must_hold(get_app_settings(db), path, dry_run, links)
     qi = QueueItem(
         file_id          = media_file.id,
         status           = "pending",

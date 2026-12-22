@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3745 tests across 164 test files, plus 1174 frontend tests under
+3758 tests across 165 test files, plus 1174 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -142,13 +142,17 @@ and the endpoint that lists excluded files, which a scan only counts.
 `test_crash_after_swap.py`,
 `test_clean_shutdown.py`, `test_background_tasks.py`,
 `test_retry_unreadable_file.py`, `test_retry_probes_first.py`, `test_ask_again.py`,
-`test_scan_during_job.py`, `test_encoding_review_rescan.py`.
+`test_scan_during_job.py`, `test_encoding_review_rescan.py`,
+`test_reads_before_writes.py`.
 `test_crash_after_swap.py` stops a real job with a crash after its swap,
 part-way through it and before it, then runs startup recovery: a job whose
 output was in place used to be failed, and the next scan forgot its answers.
 `test_encoding_review_rescan.py` follows an unanswered subtitle-encoding review
 through the scans that decide its file again: Re-check queued the extraction
 that had failed, and a gate's review replaced the question.
+`test_reads_before_writes.py` looks at the database's write lock at each read a
+scan makes of a file: the file was recorded first, so a disk slow to answer
+kept every other save waiting until it failed.
 `test_scan_during_job.py` runs a Re-check during a real job and over a waiting
 one: a review raised mid-job named the tracks as they were before the job, so
 an answer landed on another track, and a skip left a waiting job in the queue.
