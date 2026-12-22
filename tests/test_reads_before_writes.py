@@ -1,5 +1,6 @@
 """
-A file is read before anything about it is written.
+A file is read before anything about it is written, and nothing read about one
+file is read under a lock taken for another.
 
 SQLite lets one writer in at a time, and the first write of a transaction
 keeps every other out until its commit. _process_file wrote the file's record
@@ -24,6 +25,13 @@ Two stats are left under the lock and not covered here: whether an extracted
 subtitle that is still asked about is there (_upsert_language_flags), and, for
 those three, whether the file is still the one that was read.
 
+At the end of a scan, two passes remove the records of files that are gone or
+now excluded. Each reads the disk about one record after removing another, so
+each removal has a commit of its own (scanner._remove_record). Before, one file
+gone and a disk that took 35 s to answer for the next failed the same save.
+Nothing is locked while the disk is read there, so the record is compared with
+what was read, and its jobs looked at, once the lock is held.
+
 Verified by mutation, 13 applied, 13 killed. The first five ran first against the 91 test
 files that name the scanner or a route into it, as they stood, and survived:
 
@@ -43,6 +51,25 @@ the same files, run in two groups of four that touch nothing in common:
                                                         all three callers
   • used although the file has changed since          → that read's case of
                                                         the changed file
+
+Verified by mutation for the two passes, 10 applied, 10 killed. Each ran first
+against the five test files that reach _remove_record, as they stood. Six
+survived:
+
+  • one commit at the end of each pass                → the lock, both passes
+  • the lock kept when a record is left alone         → the running job, both
+  • the size not compared                             → the import, by size
+  • the date not compared                             → the import, by date
+  • the running job looked for before the lock        → the job claimed late
+  • an excluded record counted though it was left     → the running job,
+                                                        excluded
+
+Four were killed there already. A change since it was read ignored, the path
+not compared, and a deleted record counted though it was left are killed by
+test_a_job_that_finishes_during_the_cleanup_is_not_removed
+(test_scan_library.py), and the running job ignored by
+test_a_record_whose_job_is_running_is_left_for_a_later_scan
+(test_exclude_scan.py). All but the path are killed here as well.
 """
 import json
 import os
@@ -50,7 +77,7 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 import app.core.hard_links as hard_links
@@ -107,12 +134,13 @@ def lib(tmp_path, monkeypatch):
             db.commit()
 
     def film(name):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"\0" * 64)
         return str(root / name)
 
     def scan(**kwargs):
         with Session() as db:
-            scanner.scan_library(db, [str(root)], **kwargs)
+            return scanner.scan_library(db, [str(root)], **kwargs)
 
     def write_lock():
         """Whether another connection could write now: "free" or "held"."""
@@ -129,7 +157,7 @@ def lib(tmp_path, monkeypatch):
     settings(scan_paths=[str(root)], dry_run_mode=False, hold_hard_linked_files=True,
              keep_audio_languages=["eng"], keep_default_audio=False)
     return SimpleNamespace(Session=Session, settings=settings, film=film, scan=scan,
-                           write_lock=write_lock)
+                           write_lock=write_lock, root=str(root), engine=engine)
 
 
 def _watch(lib, monkeypatch, module, reader):
@@ -279,3 +307,148 @@ def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module
 
     assert decided[0].get(reader, now) == now
     assert held is False
+
+
+# ── Records a scan removes ───────────────────────────────────────────────────
+
+def _in_order(lib):
+    """The paths as a pass takes them, which is the order they were walked in
+    and so not one to rely on."""
+    with lib.Session() as db:
+        return [seen.path for seen in scanner._file_records(db)]
+
+
+def _two_deleted(lib):
+    """The first two of three films gone."""
+    for name in ("A", "B", "C"):
+        lib.film(f"{name}/{name}.mkv")
+        lib.film(f"{name}/{name}.nfo")   # an empty folder could be a share
+    lib.scan()
+    gone = _in_order(lib)[:2]
+    for path in gone:
+        os.unlink(path)
+    return gone
+
+
+def _two_excluded(lib):
+    """Two extras scanned before Skip Trailers and Extras was turned on. That
+    rule looks at the folders around each."""
+    lib.settings(skip_extras=False)
+    for name in ("A", "B"):
+        lib.film(f"{name}/{name}.mkv")
+        lib.film(f"{name}/Extras/Making of.mkv")
+    lib.scan()
+    lib.settings(skip_extras=True)
+    return [path for path in _in_order(lib) if "Extras" in path]
+
+
+EITHER_PASS = pytest.mark.parametrize("two_to_remove", [_two_deleted, _two_excluded],
+                                      ids=["deleted", "excluded"])
+
+
+def _watch_disk(lib, monkeypatch):
+    """The write lock's state each time the library is looked at, with
+    "decided" at each record a pass has finished with."""
+    seen = []
+
+    def watch(module, name):
+        real = getattr(module, name)
+
+        def look(path, *args):
+            if str(path).startswith(lib.root):
+                seen.append(lib.write_lock())
+            return real(path, *args)
+
+        monkeypatch.setattr(module, name, look)
+
+    watch(os.path, "exists")
+    watch(os, "listdir")
+    watch(os, "scandir")
+    real = scanner._remove_record
+
+    def remove(*args):
+        try:
+            return real(*args)
+        finally:
+            seen.append("decided")
+
+    monkeypatch.setattr(scanner, "_remove_record", remove)
+    return seen
+
+
+def _paths(lib):
+    with lib.Session() as db:
+        return {m.path for m in db.query(MediaFile)}
+
+
+@EITHER_PASS
+def test_no_disk_is_read_under_the_lock_of_a_removal(lib, monkeypatch, two_to_remove):
+    first, second = two_to_remove(lib)
+    seen = _watch_disk(lib, monkeypatch)
+
+    assert lib.scan().removed == 2
+
+    assert not {first, second} & _paths(lib)
+    assert "held" not in seen
+    assert "free" in seen[seen.index("decided"):], "nothing was read after the first removal"
+
+
+@EITHER_PASS
+def test_a_record_left_for_its_running_job_keeps_no_lock_and_is_not_counted(
+        lib, monkeypatch, two_to_remove):
+    first, second = two_to_remove(lib)
+    with lib.Session() as db:
+        media = db.query(MediaFile).filter(MediaFile.path == first).one()
+        db.query(QueueItem).filter(QueueItem.file_id == media.id).one().status = "processing"
+        db.commit()
+    seen = _watch_disk(lib, monkeypatch)
+
+    assert lib.scan().removed == 1
+
+    assert _paths(lib) & {first, second} == {first}
+    assert "held" not in seen
+    assert "free" in seen[seen.index("decided"):], "nothing was read after the first record"
+
+
+@pytest.mark.parametrize("changed", [{"size": 65}, {"mtime": 99.0}], ids=["size", "date"])
+def test_a_file_imported_while_the_disk_is_read_about_it_keeps_its_record(
+        lib, monkeypatch, changed):
+    """An upgrade under the same name: the old file is gone when it is looked
+    for, and the new one is recorded before the old one's record is removed."""
+    imported, _other = _two_deleted(lib)
+    real = scanner._deletion_is_shown
+
+    def shown(path, *args):
+        answer = real(path, *args)
+        if path == imported:
+            lib.film(os.path.relpath(path, lib.root))
+            with lib.Session() as db:
+                db.query(MediaFile).filter(MediaFile.path == path).update(changed)
+                db.commit()
+        return answer
+
+    monkeypatch.setattr(scanner, "_deletion_is_shown", shown)
+
+    assert lib.scan().removed == 1
+    assert imported in _paths(lib)
+
+
+def test_a_job_claimed_just_before_the_lock_is_seen(lib):
+    """The worker can claim the file's job at any moment until the lock is
+    taken, so it is looked for after that."""
+    path, _other = _two_deleted(lib)
+    claimed = []
+
+    @event.listens_for(lib.engine, "before_cursor_execute")
+    def claim(_conn, _cursor, statement, *_):
+        if statement.startswith(("UPDATE", "DELETE")) and not claimed:
+            claimed.append(statement)
+            with lib.Session() as db:
+                media = db.query(MediaFile).filter(MediaFile.path == path).one()
+                db.query(QueueItem).filter(QueueItem.file_id == media.id).one().status = "processing"
+                db.commit()
+
+    with lib.Session() as db:
+        assert scanner.cleanup_deleted_files(db, [lib.root]) == 1
+
+    assert claimed and path in _paths(lib)

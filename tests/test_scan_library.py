@@ -96,6 +96,13 @@ one that finished during the cleanup. A second mutant, dropping an
 up-front re-read of every row, was equivalent once the per-row re-read
 existed, so the up-front one was removed rather than kept untested.
 
+The re-read has since given way to a comparison: the pass reads each row's
+path, size and date from the database when it starts, and removes a record
+only if they are still the same once the write lock is held
+(scanner._remove_record). Leaving the comparison out, or the path out of it,
+is killed by the second of those two tests. The first still says what must
+happen, but no mutant of the comparison reaches it.
+
 Two more came when the walk's visited-folder set was shared across library
 paths, so that a folder two of them reach is walked once: /media and
 /media/tv both configured, or a symlink from one library into another.

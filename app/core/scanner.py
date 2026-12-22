@@ -25,7 +25,6 @@ from typing import NamedTuple
 from app.core.arr_lookup import original_languages
 from app.core.timeutil import utcnow
 
-from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
@@ -843,16 +842,69 @@ def _upsert_language_flags(db: Session, media_file: MediaFile, decision) -> None
         db.delete(flag)
 
 
+def _file_records(db: Session) -> list:
+    """Every file's id, path, size and date as they are now, for the two
+    passes below to work through."""
+    return db.query(MediaFile.id, MediaFile.path, MediaFile.size, MediaFile.mtime).all()
+
+
+def _remove_record(db: Session, seen) -> bool:
+    """
+    Remove one file's record and commit. Returns False, leaving it as it is,
+    if it has changed since `seen` (a row of _file_records) was read, or its
+    job is running.
+
+    One commit for each record, because both passes read the disk about the
+    next one, and the first delete takes SQLite's write lock until a commit.
+    With one commit for the whole pass, a single file gone and a disk slow to
+    answer for another made saving a setting fail after 30 s, and 5,667 files
+    gone out of 17,000 kept the lock for over 40 s on a disk that answers. A
+    pass that is cut short leaves the rest to the next one.
+
+    So nothing is locked while the disk is read, and what was read can be out
+    of date by the time it is acted on. A job that changes the container
+    renames its file and updates this row, and an import can put another file
+    at the same path; removing the record then takes a live file's history
+    with it and leaves its revert point unmatched. Both show in the row, and
+    are looked for once the lock is held, when neither can happen any more.
+    """
+    # An update that changes nothing, for its two effects: it takes the write
+    # lock, and it says in the same step whether the row is still as it was.
+    unchanged = (
+        db.query(MediaFile)
+        .filter(MediaFile.id == seen.id, MediaFile.path == seen.path,
+                MediaFile.size == seen.size, MediaFile.mtime == seen.mtime)
+        .update({MediaFile.path: seen.path}, synchronize_session=False)
+    )
+    # Deleting mid-job would cause confusing errors in the worker. The job
+    # fails naturally when its file is missing.
+    processing = (
+        db.query(QueueItem)
+        .filter(QueueItem.file_id == seen.id, QueueItem.status == "processing")
+        .first()
+    )
+    if not unchanged or processing:
+        logger.debug("Leaving the record of %s: %s", seen.path,
+                     f"job {processing.id} is still processing" if processing
+                     else "it has changed since the disk was read")
+        db.rollback()   # lets go of the lock
+        return False
+
+    _delete_media_file_and_related(db, db.get(MediaFile, seen.id))
+    db.commit()
+    return True
+
+
 def remove_excluded_files(db: Session, scan_paths: list[str], rules: ExcludeRules) -> int:
     """
     Remove the records of files the exclude settings now match.
 
     Done the way cleanup_deleted_files removes a file that has left the
-    disk: through _delete_media_file_and_related, so a waiting job and any
-    review go with the record and a revert point is detached rather than
-    deleted. A file whose job is running is left until a later scan, for
-    the same reason cleanup leaves one. The files themselves are not
-    touched. Scoped to scan_paths, as cleanup is.
+    disk: through _remove_record, so a waiting job and any review go with
+    the record and a revert point is detached rather than deleted. A file
+    whose job is running is left until a later scan, for the same reason
+    cleanup leaves one. The files themselves are not touched. Scoped to
+    scan_paths, as cleanup is.
 
     Returns the number of records removed.
     """
@@ -861,33 +913,15 @@ def remove_excluded_files(db: Session, scan_paths: list[str], rules: ExcludeRule
     prefixes = tuple(p if p.endswith(os.sep) else p + os.sep for p in scan_paths)
 
     removed = 0
-    for media in db.query(MediaFile).all():
-        if not media.path.startswith(prefixes) or not rules.excludes(media.path):
+    for seen in _file_records(db):
+        # The extras rule looks at the folders around the file.
+        if not seen.path.startswith(prefixes) or not rules.excludes(seen.path):
             continue
-        # Read afresh before acting, as cleanup_deleted_files does and for
-        # its reason: a job may have renamed the file and updated this row
-        # since this session first read it.
-        try:
-            db.refresh(media)
-        except InvalidRequestError:
-            continue
-        if not rules.excludes(media.path):
-            continue
-        processing = (
-            db.query(QueueItem)
-            .filter(QueueItem.file_id == media.id, QueueItem.status == "processing")
-            .first()
-        )
-        if processing:
-            logger.debug("Exclude: skipping %s — job %d is still processing",
-                         media.path, processing.id)
-            continue
-        logger.info("Exclude: removing %s from the database", media.path)
-        _delete_media_file_and_related(db, media)
-        removed += 1
+        if _remove_record(db, seen):
+            logger.info("Exclude: removed %s from the database", seen.path)
+            removed += 1
 
     if removed:
-        db.commit()
         logger.info("Exclude: removed %d excluded file(s) from the database", removed)
     return removed
 
@@ -946,60 +980,26 @@ def cleanup_deleted_files(db: Session, scan_paths: list[str]) -> int:
         for p in scan_paths
     )
 
-    # Fetch all MediaFile rows whose paths fall under our scan directories.
     # Python-level prefix check is fine here — the full table easily fits
     # in memory for any realistic media library.
-    all_media: list[MediaFile] = db.query(MediaFile).all()
-    candidates = [m for m in all_media if any(m.path.startswith(p) for p in prefixes)]
+    candidates = [seen for seen in _file_records(db) if seen.path.startswith(prefixes)]
 
     removed = 0
     listed: dict[str, bool] = {}
     kept_in: dict[str, int] = {}
-    for media in candidates:
-        if os.path.exists(media.path):
+    for seen in candidates:
+        if os.path.exists(seen.path):
             continue   # still on disk — leave it alone
-        # Read this row afresh before acting on it. The scan queues files as
-        # it walks and the worker runs those jobs meanwhile; a job that
-        # changes the container renames the file and updates its row. This
-        # session can still hold the old path — the walk read the row after
-        # queueing it, and a query does not overwrite what a session already
-        # holds — and a job can also finish while this loop runs. Acting on
-        # the old path deleted the live row: the file's history with it, and
-        # its revert point left unmatched. Only rows whose listed path is
-        # missing get here, so the extra read is rare.
-        try:
-            db.refresh(media)
-        except InvalidRequestError:
-            continue   # gone already — deleted by someone else meanwhile
-        if os.path.exists(media.path):
-            continue
 
-        root = next(p for p in prefixes if media.path.startswith(p))
-        shown, folder = _deletion_is_shown(media.path, root, listed)
+        root = next(p for p in prefixes if seen.path.startswith(p))
+        shown, folder = _deletion_is_shown(seen.path, root, listed)
         if not shown:
             kept_in[folder] = kept_in.get(folder, 0) + 1
             continue
 
-        # Skip files whose job is currently running — deleting mid-job would
-        # cause confusing errors in the worker.  The job will fail naturally.
-        processing = (
-            db.query(QueueItem)
-            .filter(
-                QueueItem.file_id == media.id,
-                QueueItem.status  == "processing",
-            )
-            .first()
-        )
-        if processing:
-            logger.debug(
-                "Cleanup: skipping %s — job %d is still processing",
-                media.path, processing.id,
-            )
-            continue
-
-        logger.info("Cleanup: removing deleted file from DB — %s", media.path)
-        _delete_media_file_and_related(db, media)
-        removed += 1
+        if _remove_record(db, seen):
+            logger.info("Cleanup: removed deleted file from DB — %s", seen.path)
+            removed += 1
 
     for folder, count in kept_in.items():
         logger.warning(
@@ -1009,7 +1009,6 @@ def cleanup_deleted_files(db: Session, scan_paths: list[str]) -> int:
         )
 
     if removed:
-        db.commit()
         logger.info("Cleanup: removed %d deleted file(s) from database", removed)
 
     return removed

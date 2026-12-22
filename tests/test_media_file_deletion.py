@@ -43,7 +43,13 @@ Two mutations initially survived for a real reason rather than an equivalent
 one: dropping db.commit() from either caller. The in-memory single-session
 fixture cannot see that, because uncommitted deletes are already invisible to
 the session that made them. The db_factory fixture and the two commit tests
-exist specifically to close that blind spot.
+exist specifically to close that blind spot. Cleanup's commit is now in
+_remove_record, one for each record, and dropping it there is killed too.
+
+test_a_file_with_a_running_job_is_left_for_the_worker could not fail for a
+while: its missing file was alone in its folder, and cleanup keeps such a
+record whether a job is running or not. With the check for a running job
+taken out it passed, and it is killed now that the folder holds another file.
 """
 import json
 import os
@@ -333,9 +339,9 @@ def test_another_files_rows_are_left_completely_alone(db):
 
 def test_deletion_does_not_commit_on_its_own(db):
     """
-    The caller owns the transaction — cleanup_deleted_files batches many
-    deletions into one commit. Committing here would make a partial pass
-    permanent if a later file raised.
+    The caller owns the transaction. A revert and a job delete the record
+    standing in their file's way together with their own changes, and
+    committing here would leave the deletion behind if those then failed.
     """
     from app.core.scanner import _delete_media_file_and_related
     from app.database.models import MediaFile
@@ -444,6 +450,8 @@ def test_a_file_with_a_running_job_is_left_for_the_worker(db, tmp_path):
     media = _media(db, str(tmp_path / "gone.mkv"))
     db.add(QueueItem(file_id=media.id, status="processing"))
     db.commit()
+    # Without it the record is kept because the folder is empty, job or not.
+    (tmp_path / "still-here.mkv").write_bytes(b"x")
 
     assert cleanup_deleted_files(db, [str(tmp_path)]) == 0
     assert db.query(MediaFile).count() == 1
