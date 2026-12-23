@@ -267,9 +267,24 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
 
     The title only where FFmpeg writes none: a TITLE that names its level,
     in a file with no title of its own (the segment's), which FFmpeg writes
-    otherwise. Only tags in no particular language (TagLanguage und, or
-    none): one in a language is a translation, which FFmpeg shows as
-    TITLE-eng.
+    otherwise. All of these only from tags in no particular language
+    (TagLanguage und, or none), as one in a language can be a translation.
+
+    Then the film's or episode's other tags (level 50) that FFmpeg shows
+    under more than their name, each written under the name alone:
+
+    - One naming its level. mkvmerge has written an MP4's comment as
+      MOVIE/COMMENT since its version 76, and a film that had been through
+      it was left alone over a comment the MP4 holds.
+    - One in a language, which FFmpeg shows as TITLE-eng, and as TITLE too
+      when it is marked the default for that language. Left out, the mark
+      means the same, and MKVToolNix leaves it out of all it writes, so both
+      are treated alike: a job or a revert turns the one into the other.
+
+    Not where the file has another value by that name: titles in two
+    languages, or one that differs from the file's own. One of them would
+    go, and FFmpeg may not even show which: it shows a TITLE tag in place of
+    the file's own title.
     """
     if info is None:
         return Mp4Tags({}, {})
@@ -303,6 +318,22 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
         kept_as.setdefault((_shown_as(tag), tag.value), (key, value))
     if series and episode is None:
         metadata["track"] = ""
+
+    values: dict[str, set[str]] = {"title": {info.title}} if info.title else {}
+    for tag in info.tags:
+        if not tag.aims - {"edition"}:
+            values.setdefault(tag.name.lower(), set()).add(tag.value)
+    for tag in info.tags:
+        key = tag.name.lower()
+        if tag.aims or tag.level != "50" or len(values[key]) > 1:
+            continue
+        shown = [_shown_as(tag)] if tag.type else []
+        if (tag.language or "und") != "und":
+            shown.append(f"{_shown_as(tag)}-{tag.language}".lower())
+        for name in shown:
+            if (name, tag.value) not in kept_as:
+                metadata.setdefault(key, tag.value)
+                kept_as[(name, tag.value)] = (key, tag.value)
     return Mp4Tags(metadata, kept_as)
 
 

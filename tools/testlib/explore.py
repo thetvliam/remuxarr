@@ -811,7 +811,9 @@ def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False,
     a Matroska stores them in capitals and an MP4 in lower case. With
     whole_seconds the date the file says it was made counts as kept in the
     same second, as an MP4 holds it in whole seconds. moved names a tag an
-    MP4 holds under its own name (mp4_tag_expectations): kept there.
+    MP4 holds under its own name (mp4_tag_expectations): kept there. In an
+    MP4 nor is one of _FILE_TAGS_NOT_COMPARED lost with its level before it,
+    as mkvmerge writes the encoder of an MP4 it was given (MOVIE/ENCODER).
 
     FFmpeg shows a Matroska's tag in a language under its name as well when
     the file spells out that it is the default for that language (TITLE and
@@ -823,6 +825,8 @@ def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False,
 
     def kept(name: str, value) -> bool:
         if now.get(name) == value:
+            return True
+        if is_mp4(after) and name.rpartition("/")[2] in _FILE_TAGS_NOT_COMPARED:
             return True
         to = (moved or {}).get((name, value))
         if to is not None and now.get(to[0]) == to[1]:
@@ -1192,23 +1196,37 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     number, the episode also the track number (none with a season and no
     episode); the date DATE_RELEASED at 50; and the title TITLE at 50 when
     it names its level (EPISODE) and the file has no title of its own.
+    Any other tag at 50 that names its level (MOVIE/COMMENT) or is in a
+    language (TITLE-eng) is held under the name alone, unless the file has
+    another value by that name, its own title included.
     Returns (MP4 key: value, None for none), and for each source tag held
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
     also comes as (level, name, value), for check 33.
     """
     root = _mkv_xml(path, "tags")
-    own = []
+    own, named, said = [], [], {"title": {own_title}} if own_title else {}
     for tag in [] if root is None else root.findall("Tag"):
         targets = tag.find("Targets")
-        if targets is not None and any(c.tag.endswith("UID") for c in targets):
+        aims = {c.tag for c in ([] if targets is None else targets) if c.tag.endswith("UID")}
+        # FFmpeg shows a tag aimed at an edition among the file's own.
+        if aims <= {"EditionUID"}:
+            for simple in tag.findall("Simple"):
+                said.setdefault((simple.findtext("Name") or "").lower(), set()).add(
+                    simple.findtext("String") or "")
+        if aims:
             continue
         level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
         kind = (targets.findtext("TargetType") if targets is not None else None) or None
         for simple in tag.findall("Simple"):
             value = simple.findtext("String") or ""
-            if (simple.find("Simple") is not None or not value.strip()
-                    or (simple.findtext("TagLanguage") or "und") != "und"):
+            language = simple.findtext("TagLanguage") or "und"
+            if level == "50":
+                name = (simple.findtext("Name") or "").lower()
+                full = f"{kind}/{name}".lower() if kind else name
+                named += [(full, name, value)] if kind else []
+                named += [(f"{full}-{language}".lower(), name, value)] if language != "und" else []
+            if simple.find("Simple") is not None or not value.strip() or language != "und":
                 continue
             own.append((level, kind, simple.findtext("Name") or "", value))
 
@@ -1237,6 +1255,9 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
         moved.setdefault((o[0], o[2], o[3]), (key, value))
     if series and episode is None:
         expected["track"] = None
+    for full, name, value in named:
+        if said[name] == {value}:
+            moved.setdefault((full, value), (name, value))
     return expected, moved
 
 

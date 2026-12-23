@@ -15,7 +15,9 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   level and aimed at a chapter, cover art ahead of a font, a series episode
   with English audio from Britain twice, series tags and chapters named in
   two languages, a Matroska that converts to MP4 with nothing dropped, one
-  with a font and no subtitle, an audio-only file and a zero-byte one.
+  with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
+  comment, one whose title and comment are in English, an audio-only file
+  and a zero-byte one.
   Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
   write what they hold, so building the library needs MKVToolNix as well. A
   folder layout of copies covers the extras rules, an existing sidecar and an
@@ -204,8 +206,11 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     which holds whole seconds. FFmpeg shows a Matroska's tag in a language
     twice, as `TITLE` and `TITLE-eng`, when the file spells out that it is
     the default for that language, which MKVToolNix leaves out of what it
-    writes; the first counts as kept where the second is. A conversion to MP4 under Tags an MP4 Can't
-    Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
+    writes; the first counts as kept where the second is. In an MP4 a tag
+    shown with its level (`MOVIE/COMMENT`) or a language counts as kept
+    under the plain name, unless the file has another value by that name,
+    and `MOVIE/ENCODER` is left out as `encoder` is (files 54 and 55). A
+    conversion to MP4 under Tags an MP4 Can't Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never
     `creation_time`. The worker makes the same comparison before a file is
     replaced, and this check is what shows it held. The same goes after

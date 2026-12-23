@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3890 tests across 169 test files, plus 1200 frontend tests under
+3913 tests across 170 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -274,7 +274,10 @@ plan is the same.
 `test_mp4_tag_loss.py` covers finding out, before any job runs, which of a
 file's own tags a job writing it as an MP4 would lose (issue #67), held against
 what real jobs are refused over, and that the check, which runs FFmpeg, never
-runs while a write is held.
+runs while a write is held. `test_mp4_tags_shown_twice.py` covers the tags
+FFmpeg shows with their level or a language (`MOVIE/COMMENT`, `TITLE-eng`),
+which an MP4 holds under the plain name: written there by real jobs, and still
+lost where the file has another value by that name.
 `test_mp4_tag_handling.py` covers Tags an MP4 Can't Hold: each of its three
 choices for a Matroska Prefer MP4 Container would convert, a file already MP4
 and one that would lose its date left as they are whatever it says, and a

@@ -822,7 +822,37 @@ f53() {  # File 52 with its default track French and tagged fra, which mkvmerge 
   two_cuts "$OUT/53 - editions written by ffmpeg.mkv"
 }
 
-for n in $(seq -w 1 53); do
+f54() {  # Matroska mkvmerge made of an MP4 with a comment: since its version 76 it writes the MP4's comment and encoder as tags naming their level (MOVIE/COMMENT and MOVIE/ENCODER to FFmpeg, which writes neither into an MP4), and such a file was left alone over tags an MP4 cannot hold. An English AAC 5.1, so AC3 Forge lists it.
+  local a=(); add a video_in "54 mp4 through mkvmerge"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac -ac:a:0 6 -metadata:s:a:0 language=eng \
+    -metadata "title=The Remuxed Film" -metadata "comment=From an MP4" "$A/f54.mp4"
+  "$MKVMERGE" -q --no-date -o "$OUT/54 - mp4 through mkvmerge.mkv" "$A/f54.mp4"
+}
+f55() {  # Matroska with tags FFmpeg shows twice: its own title and an English TITLE tag that says the same (title and TITLE-eng), and an English comment marked the default for its language (COMMENT and COMMENT-eng). An MP4 holds both under the plain names, and such a file was left alone. A revert or a job that stays Matroska leaves the mark out, and the comment is then shown as COMMENT-eng alone: check 14 holds that to the same plan. An English AAC 5.1 and a German stereo track to drop.
+  local a=(); add a video_in "55 tags shown twice"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f55.mkv"
+  cat > "$A/f55_tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets/><Simple><Name>TITLE</Name><String>The Film Named Twice</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+ <Tag><Targets/><Simple><Name>COMMENT</Name><String>Said once</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+</Tags>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/55 - tags shown twice.mkv" --title "The Film Named Twice" \
+    --global-tags "$A/f55_tags.xml" --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f55.mkv"
+  # The comment's TagDefault, put in as two_cuts puts it.
+  "$PYTHON" - "$OUT/55 - tags shown twice.mkv" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    data = f.read()
+    ietf, default = b"\x44\x7b\x82en", b"\x44\x84\x82\x00\x01"
+    assert data.count(ietf) == 2 and data.count(b"COMMENT") == 1, data.count(ietf)
+    f.seek(data.index(ietf, data.index(b"COMMENT")))
+    f.write(default)
+PY
+}
+
+for n in $(seq -w 1 55); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

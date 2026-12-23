@@ -73,4 +73,5 @@ state for a cycle in which nothing user-visible has changed yet.
 - A job or an AC3 Forge add on a Matroska no longer fails over a tag it keeps. Some files mark a tag in a language, such as an English title, as the default one, and Remuxarr took the mark going for the tag going.
 - Scans leave a file alone when its job failed for either reason, so press Retry on it in History. An AC3 Forge add can be queued again.
 - Reverting a Matroska that was converted to MP4 no longer leaves a few milliseconds of encoder padding at the start of its audio (23 ms for some AAC). It needs a revert point made from this version on.
+- With Prefer MP4 Container on, a Matroska is no longer left alone over tags an MP4 can hold: the comment and encoder MKVToolNix 76 and later writes when it is given an MP4, and a title or comment given in one language. A file already left alone for this is picked up by Force Full Rescan in Settings, not by an ordinary scan.
 - A Matroska that FFmpeg has to write, as when a track you keep is tagged `fra` or `deu`, no longer loses its regional languages, extra chapter editions and tags in a job.

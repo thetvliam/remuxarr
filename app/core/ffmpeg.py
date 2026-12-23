@@ -291,10 +291,11 @@ def build_ffmpeg_command(
     Return the full FFmpeg argv for this decision.
 
     mp4_tags are the MP4 metadata a Matroska's tags call for
-    (mkvtoolnix.mp4_tags: show, season, episode, title, date), which
-    _prepare_extra_streams hands over only for an MP4 output. chapter_titles
-    are the names chapters named in several languages get, by their place
-    among the chapters FFmpeg writes (mkvtoolnix.chapter_titles).
+    (mkvtoolnix.mp4_tags: show, season, episode, title, date, and others
+    that name their level), which _prepare_extra_streams hands over only for
+    an MP4 output. chapter_titles are the names chapters named in several
+    languages get, by their place among the chapters FFmpeg writes
+    (mkvtoolnix.chapter_titles).
 
     covers are Matroska cover images already copied out of the source by
     _prepare_extra_streams, which hands over none unless the output is Matroska.

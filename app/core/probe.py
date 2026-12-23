@@ -353,6 +353,15 @@ REWRITTEN_TAGS = frozenset({"major_brand", "minor_version", "compatible_brands",
                             "encoder", "software"})
 
 
+def _is_rewritten(name: str) -> bool:
+    """
+    Whether a tag, by the name ffprobe shows, is one of REWRITTEN_TAGS, its
+    level before it or not: mkvmerge writes the "encoder" of an MP4 it was
+    given as MOVIE/ENCODER, since its version 76.
+    """
+    return name.lower().rpartition("/")[2] in REWRITTEN_TAGS
+
+
 def lost_file_tags(source: dict | None, output: dict | None,
                    kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None) -> list[str]:
     """
@@ -381,8 +390,9 @@ def lost_file_tags(source: dict | None, output: dict | None,
 
     kept_as names, for a Matroska written as an MP4, each source tag the MP4
     holds under another name (mkvtoolnix.mp4_tags: the show's title, the
-    season, the episode, the release date), and the MP4 key and value it
-    comes back as: kept when the output has that.
+    season, the episode, the release date, a tag shown with its level or a
+    language), and the MP4 key and value it comes back as: kept when the
+    output has that.
 
     A Matroska's tag in a language that is marked as the default for it is
     shown twice, under its name and under its name with the language (TITLE
@@ -400,7 +410,7 @@ def lost_file_tags(source: dict | None, output: dict | None,
 
     def lost(key, value):
         name = key.lower()
-        if name in REWRITTEN_TAGS or kept.get(name) == value:
+        if _is_rewritten(name) or kept.get(name) == value:
             return False
         if any(other.startswith(f"{name}-") and shown == value and kept.get(other) == value
                for other, shown in own.items()):
@@ -451,14 +461,14 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
 
     path, given for a Matroska, adds what a job writes of its tags under
     the MP4's own names (mkvtoolnix.mp4_tags), as the job does, so a show,
-    season, episode or release date an MP4 holds keeps no file back.
+    season, episode, release date or comment an MP4 holds keeps no file back.
     """
     from app.core import mkvtoolnix
     from app.core.ffmpeg import output_muxer
 
     tags = ((probe_data or {}).get("format") or {}).get("tags") or {}
     own = {key: value for key, value in tags.items()
-           if key.lower() not in REWRITTEN_TAGS}
+           if not _is_rewritten(key)}
     if not own:
         return []
     if ffmpeg_bin is None:
