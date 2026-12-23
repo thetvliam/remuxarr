@@ -57,14 +57,17 @@ import json
 import logging
 import asyncio
 import os
+import shutil
 from dataclasses import dataclass
 
 from app.config import settings as app_settings
+from app.core import mkvtoolnix
 from app.core.ffmpeg import (
     RestoreUnsupported,
     _pick_temp_dir,
     build_restore_command,
     copy_cover_out,
+    lost_encoder_delays,
     restore_layout,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
@@ -543,6 +546,20 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
                 f"Could not copy the cover art {name} out of {held_in} to put it "
                 f"back: {problem}. Nothing was changed."))
 
+    # Audio whose encoder delay the MP4 lost, to be moved here and marked
+    # below. Not without the tools that mark it: the revert then goes on
+    # without, as it does without the rest of what they write.
+    encoder_delays: dict[int, int] = {}
+    if mkvtoolnix.available() and shutil.which(app_settings.MKVPROPEDIT_PATH):
+        sidecar = None
+        if any(s.get("codec_delay") and number == 1 for s, (number, _index) in layout.mapped):
+            try:
+                sidecar = await asyncio.get_running_loop().run_in_executor(
+                    None, probe_file, plan.sidecar_path, app_settings.FFPROBE_PATH)
+            except ProbeError:
+                pass
+        encoder_delays = lost_encoder_delays(layout, {0: processed, 1: sidecar})
+
     try:
         cmd = build_restore_command(
             plan.current_path, plan.sidecar_path, temp_output, plan.manifest,
@@ -551,6 +568,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             processed_start=None if processed is None else start_time(processed),
             stream_times=stream_times,
             cover_paths=cover_paths,
+            encoder_delays=encoder_delays,
         )
     except RestoreUnsupported as exc:
         _discard(cover_paths)
@@ -585,7 +603,8 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     # came back plain Spanish, and a Keep Subtitle Languages entry of es-419
     # then matched nothing, so the next job dropped the very track the first
     # one kept) and UID, the attachments' UIDs, the segment's title and
-    # UIDs, the chapters (one edition, flattened, came back) and the tags.
+    # UIDs, the chapters (one edition, flattened, came back) and the tags;
+    # and the encoder delays of the audio moved for them above.
     # The restored file holds the streams in the order the layout maps them,
     # so stream k is the k-th mapped; a cover attached again is found by its
     # name, size and type. Points recorded before each part was have none of
@@ -600,6 +619,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         info=record.get("info"),
         chapters=record.get("chapters"),
         tags=record.get("tags"),
+        codec_delays=encoder_delays,
     )
     anything = (to_write.languages or to_write.track_uids or record) and layout.out_fmt == "matroska"
 
@@ -607,8 +627,11 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         try:
             restored = await asyncio.get_running_loop().run_in_executor(
                 None, probe_file, temp_output, app_settings.FFPROBE_PATH)
-        except ProbeError:
-            return None
+        except ProbeError as exc:
+            # Nothing written, which only audio moved for a mark cannot do
+            # without.
+            return (f"The restored file could not be read to finish it: {exc}. "
+                    "Nothing was changed." if encoder_delays else None)
         problem = await asyncio.get_running_loop().run_in_executor(
             None, write_matroska_record, temp_output, restored, to_write)
         if problem:

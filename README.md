@@ -445,19 +445,19 @@ the order of attachments makes no difference to playback. In an MP4 with a timec
 track, the track comes back as the last one. And an MP4 whose Dolby Vision
 video is labelled `dvhe` comes back labelled `dvh1`, the other name for the
 same kind of stream, as FFmpeg cannot write `dvhe`. When a Matroska file was
-converted to MP4, an audio track that recorded its encoder delay, the
-start-up samples an encoder puts before the sound (FFmpeg records it for AAC,
-AC-3 and E-AC-3), comes back without that record: the MP4 kept it in a form
-FFmpeg doesn't carry back into Matroska. A player then plays those samples
-before the first frame of video, 23 ms of them for FFmpeg's AAC at 44.1 kHz
-and 6 ms for its AC-3 and E-AC-3, and the rest of the track is exactly where
-it was. A revert writes the file with FFmpeg, then writes back with MKVToolNix's
+converted to MP4, an MP3 or Opus track that marked padding to leave out at its
+end plays it after a revert (9 and 14 ms in the two measured), as the MP4 had
+already lost the mark. A revert writes the file with FFmpeg, then writes back with MKVToolNix's
 mkvpropedit what FFmpeg changed or dropped of a Matroska file: each track's
 region or script (en-GB, es-419), every chapter edition, nested chapters, a
 chapter's names in other languages and its language, tags at every level, the
-tracks' and attachments' IDs that tags point at, and the file's title. That
-needs a revert point made from this version on: one made by an earlier
-release recorded none of it.
+tracks' and attachments' IDs that tags point at, the file's title, and the
+start-up samples an audio track says to skip, its encoder delay, which going
+through an MP4 loses. That needs a revert point that recorded them. One made by
+an earlier release may hold none of it, or all but the encoder delay, and a
+player then plays those samples before the first frame: 23 ms of them for
+FFmpeg's AAC at 44.1 kHz and 6 ms for its AC-3 and E-AC-3, with the rest of the
+track exactly where it was.
 A file whose tracks mkvmerge numbers differently from ffprobe gets none of them
 back either, as an ID could land on the wrong track. A reverted Matroska file is
 written anew, so it is not the original byte for byte, and how it is written

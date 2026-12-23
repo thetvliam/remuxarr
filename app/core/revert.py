@@ -147,6 +147,11 @@ def build_manifest(probe_data: dict, *, original_path: str,
             # The track's UID, which its tags aim at: FFmpeg gives a
             # restored track a new one (mkvtoolnix.write_matroska_record).
             streams[-1]["uid"] = matroska["track_uids"][stream.get("index")]
+        if matroska and (matroska.get("codec_delays") or {}).get(stream.get("index")):
+            # The start-up samples a player is to skip, in nanoseconds, which
+            # an MP4 keeps in a form FFmpeg does not carry back into Matroska
+            # (ffmpeg.lost_encoder_delays).
+            streams[-1]["codec_delay"] = matroska["codec_delays"][stream.get("index")]
 
     manifest = {
         "version":   MANIFEST_VERSION,

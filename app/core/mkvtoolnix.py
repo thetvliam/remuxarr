@@ -54,7 +54,7 @@ import struct
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import NamedTuple, Sequence
+from typing import Mapping, NamedTuple, Sequence
 
 from app.config import settings as app_settings
 from app.core.decision import dropped_covers
@@ -436,6 +436,10 @@ class RecordToWrite(NamedTuple):
     UIDs; the chapters and the tags as mkvextract wrote them. None for a
     part the point did not record: points from before UIDs were recorded
     have languages, chapters and tags only.
+
+    codec_delays is the encoder delay to mark on each audio track the
+    restore has moved later by it (ffmpeg.lost_encoder_delays), by the
+    restored file's stream index, in nanoseconds. Only a revert has any.
     """
     languages: dict[int, str]
     track_uids: dict[int, int] | None
@@ -443,6 +447,7 @@ class RecordToWrite(NamedTuple):
     info: dict | None
     chapters: str | None
     tags: str | None
+    codec_delays: Mapping[int, int] | None = None
 
 
 # The segment's own properties, as mkvmerge -J names them and as
@@ -479,16 +484,19 @@ def write_matroska_record(path: str, probe_data: dict, record: RecordToWrite) ->
     None when written, or when nothing could be: no mkvpropedit or mkvmerge,
     or tracks mkvmerge numbers differently from ffprobe, where a UID or a
     language could land on the wrong track. Such a file keeps what FFmpeg
-    wrote. The message when mkvpropedit failed.
+    wrote. The message when mkvpropedit failed, and when nothing could be
+    written of a record with encoder delays: their tracks have been moved
+    already, and unmarked would play late by them.
     """
+    unwritten = "The audio's encoder delay could not be marked" if record.codec_delays else None
     if not shutil.which(app_settings.MKVPROPEDIT_PATH):
         logger.warning("No mkvpropedit, so %s keeps what FFmpeg wrote of its "
                        "Matroska properties", path)
-        return None
+        return unwritten
     identified = _identify(path)
     tracks = _tracks_as_probed(path, probe_data, identified)
     if tracks is None:
-        return None
+        return unwritten
 
     edits: list[str] = []
     for t in tracks:
@@ -500,6 +508,9 @@ def write_matroska_record(path: str, probe_data: dict, record: RecordToWrite) ->
         tag = record.languages.get(t["id"])
         if tag and properties.get("language_ietf") != tag:
             sets += ["--set", f"language-ietf={tag}"]
+        delay = (record.codec_delays or {}).get(t["id"])
+        if delay:
+            sets += ["--set", f"codec-delay={delay}"]
         if sets:
             edits += ["--edit", f"track:@{properties['number']}", *sets]
 
@@ -780,11 +791,12 @@ def matroska_record(path: str, probe_data: dict) -> dict | None:
     see (revert.build_manifest): each track's BCP 47 language
     (bcp47_languages), and the chapters and the tags as mkvextract writes
     them, verbatim, so they can be written back as they were; each track's
-    and attachment's UID, which tags aim at; and the segment's title and
+    and attachment's UID, which tags aim at; each track's encoder delay, in
+    nanoseconds (ffmpeg.lost_encoder_delays); and the segment's title and
     UIDs. A revert writes the file with FFmpeg, which keeps none of them,
     then writes them back (write_matroska_record). A part that could not be
-    read is None, and so are the languages and the track UIDs of tracks
-    mkvmerge numbers differently from ffprobe.
+    read is None, and so are the languages, the UIDs and the delays of
+    tracks mkvmerge numbers differently from ffprobe.
 
     None for a file that is not Matroska, or without MKVToolNix. A part
     that could not be read is None; chapters or tags the file does not
@@ -808,6 +820,8 @@ def matroska_record(path: str, probe_data: dict) -> dict | None:
         # write_matroska_record.
         "track_uids": None if tracks is None else {
             t["id"]: (t.get("properties") or {}).get("uid") for t in tracks},
+        "codec_delays": None if tracks is None else {
+            t["id"]: (t.get("properties") or {}).get("codec_delay") for t in tracks},
         "attachments": None if identified is None else [
             {"uid": (a.get("properties") or {}).get("uid"), "name": a.get("file_name"),
              "size": a.get("size"), "type": a.get("content_type")}

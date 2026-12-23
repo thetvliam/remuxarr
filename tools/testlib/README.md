@@ -185,7 +185,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     what a stream holds, not when it plays, and packet times alone miss two
     cases: the first packets of an AVI's MPEG-4 video with B-frames carry no
     time, and a decoder leaves out an audio track's start-up samples only
-    when the container records how many there are. A revert that placed an
+    when the container records how many there are. A revert of a Matroska
+    that had gone through an MP4 lost that, and played them, 23 ms of the
+    library's AAC. A revert that placed an
     AVI by its first timed packet brought the video back 80 ms late with
     every packet the same. No AVI here loses a track, as FFmpeg cannot tag
     an AVI track's language and Remuxarr drops no audio from a file whose
@@ -431,10 +433,7 @@ revert, a job goes ahead without a revert point when capture reports one
 unavailable and Require Revert Point is off, an answer for a track a
 revert brings back from the sidecar is asked again, a job whose audio
 cannot be copied fails and leaves the file as it was, since nothing is
-re-encoded to get past it, a revert of a Matroska file converted to MP4
-gives an audio track back without the encoder delay it recorded (check 29
-accepts that only when playing those samples, as many as the restored
-track's `initial_padding` lost, is all that moved), a revert of an MP4
+re-encoded to get past it, a revert of an MP4
 whose chapters were only a Nero `chpl` atom gains a QuickTime chapter track
 (check 11 accepts that one track, as FFmpeg writes both forms), and a job or a Forge
 run whose output would lose some of the file's own tags is refused and

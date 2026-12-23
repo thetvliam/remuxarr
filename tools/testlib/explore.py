@@ -676,7 +676,6 @@ def dovi_difference(before: dict, after: dict, when: str) -> str | None:
 # each stream starts.
 START_TOLERANCE = 0.002
 START_WINDOW = 30
-_ENCODER_DELAY = "README, Reverting a processed file: Limitations worth knowing"
 
 
 def stream_starts(path: str) -> dict[int, float] | None:
@@ -784,32 +783,6 @@ def moved_finding(ref: dict, moved: list[tuple[dict, dict, float]],
         for s, _, shift in moved)
     return (f"against {ref.get('codec_type')} stream {ref['index']} "
             f"({ref.get('codec_name')}), {names} {when} than {was}")
-
-
-def lost_encoder_delay(before: dict, after: dict, shift: float) -> int | None:
-    """
-    Check 29's accepted loss after a revert: how many start-up samples an
-    audio stream of the original marked as its encoder delay (what FFmpeg
-    reports as initial_padding) and the restored stream does not, when
-    playing those samples is all its move is. None otherwise.
-
-    A Matroska says how many there are in the track; an MP4 holds them in
-    its edit list, which FFmpeg reads as samples to skip rather than as the
-    stream's padding, so going back to Matroska after a conversion to MP4
-    the track says none and a decoder plays them, ahead of the same samples
-    at the same times as before. The library's AAC (1024 samples at
-    44.1 kHz) moves 23 ms and its AC-3 and E-AC-3 (256) 6 ms.
-    """
-    if before.get("codec_type") != "audio":
-        return None
-    try:
-        lost = int(before.get("initial_padding") or 0) - int(after.get("initial_padding") or 0)
-        rate = int(before.get("sample_rate") or 0)
-    except ValueError:
-        return None
-    if lost <= 0 or rate <= 0:
-        return None
-    return lost if abs(shift + lost / rate) <= START_TOLERANCE else None
 
 
 # Check 30. A file's own tags no job or revert is held to: an MP4's file
@@ -2500,27 +2473,15 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         dovi = dovi_difference(original, info, "after the revert")
         if dovi:
             find(27, source, dovi)
-        # 29. And where each stream starts against the video. Audio whose
-        # encoder delay did not come back is listed instead, as long as
-        # playing the samples it marked is the whole of its move.
+        # 29. And where each stream starts against the video.
         was_at, now_at = starts_before(rel(source)), stream_starts(restored)
         if was_at is None or now_at is None:
             find(29, source, "could not read where the streams of the "
                              f"{'original' if was_at is None else 'restored file'} start")
             was_at = now_at = {}
         ref, moved = moved_starts(original["streams"], info["streams"], was_at, now_at)
-        unexplained = []
-        for s, t, shift in moved:
-            delay = lost_encoder_delay(s, t, shift)
-            if delay is None:
-                unexplained.append((s, t, shift))
-                continue
-            known.append({"file": rel(source),
-                          "lost": f"audio stream {s['index']}'s encoder delay "
-                                  f"({delay} samples)",
-                          "why": _ENCODER_DELAY})
-        if unexplained:
-            find(29, source, moved_finding(ref, unexplained, "after the revert",
+        if moved:
+            find(29, source, moved_finding(ref, moved, "after the revert",
                                            "in the original"))
         # 31 to 33. And what only MKVToolNix reads of a Matroska original.
         was = meta_before(rel(source))

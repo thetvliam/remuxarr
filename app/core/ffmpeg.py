@@ -1073,6 +1073,41 @@ def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = (),
                          [p for p in pairs if is_matroska_cover(p[0])])
 
 
+def lost_encoder_delays(layout: RestoreLayout,
+                        probes: Mapping[int, dict | None]) -> dict[int, int]:
+    """
+    The encoder delay to give back to each stream a restore maps whose own
+    has been lost, by output index, in nanoseconds. probes is ffprobe's
+    output for each input, by its number, None for one not probed.
+
+    An encoder puts start-up samples before the sound, and a Matroska track
+    says how long they last (CodecDelay), for a player to skip them. An MP4
+    says it in its edit list, which FFmpeg reads as samples to skip in the
+    first packet and not as the stream's own padding, and its Matroska muxer
+    writes only the padding. So audio that went through an MP4 came back with
+    nothing marked: a player played 23 ms of FFmpeg's AAC at 44.1 kHz before
+    the film, 6 ms of its AC-3, and the whole file was stored that much
+    later, as Matroska holds no time below zero.
+
+    The restore moves such a stream later by its delay (build_restore_command)
+    and mkvpropedit then marks it (mkvtoolnix.write_matroska_record), which
+    is how FFmpeg itself writes one. Both or neither: moved and not marked it
+    would play late.
+
+    Not a stream that still has padding: the file a job left Matroska, a
+    sidecar cut from one, and Opus, whose MP4 form FFmpeg reads as padding.
+    Both files are looked at, as a later job cuts its sidecar from the MP4.
+    Nothing for a stream whose file could not be probed, and nothing for a
+    point from before the delay was recorded, or for any original but a
+    Matroska, which are never given one (revert.build_manifest).
+    """
+    padded = {(number, s.get("index")) for number, probe in probes.items()
+              for s in (probe or {}).get("streams") or [] if s.get("initial_padding")}
+    return {out_index: stream["codec_delay"]
+            for out_index, (stream, where) in enumerate(layout.mapped)
+            if stream.get("codec_delay") and probes.get(where[0]) and where not in padded}
+
+
 def build_restore_command(
     processed_path: str,
     sidecar_path: str | None,
@@ -1083,6 +1118,7 @@ def build_restore_command(
     processed_start: float | None = None,
     stream_times: Mapping[tuple[int, int], float] | None = None,
     cover_paths: Sequence[str] = (),
+    encoder_delays: Mapping[int, int] | None = None,
 ) -> list[str]:
     """
     Return the FFmpeg argv to rebuild the original file from the processed
@@ -1104,6 +1140,8 @@ def build_restore_command(
     time of each stream of the two files, keyed (input number, stream
     index) (probe.first_packet_times), which with the times the manifest
     recorded puts every stream back where it was (alignment_offsets).
+    encoder_delays are the streams to move later by a delay that is marked
+    on them afterwards (lost_encoder_delays).
 
     Input 0 is the processed file, input 1 the sidecar, which a point that
     stores no tracks does not have (sidecar_path None): every stream then
@@ -1238,6 +1276,8 @@ def build_restore_command(
     cmd += maps
     # Base codec first, per-stream overrides after — later options win.
     cmd += ["-c", "copy"] + codecs
+    for out_index, delay in (encoder_delays or {}).items():
+        cmd += [f"-bsf:{out_index}", f"setts=ts=TS+round({delay}/1000000000/TB)"]
     # Dolby Vision on its way back. A job writes Profile 5 into an MP4 as
     # dvh1 (build_ffmpeg_command), and FFmpeg will not copy a dvh1 stream
     # into Matroska: its Matroska muxer checks codec tags against the AVI

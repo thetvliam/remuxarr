@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3875 tests across 168 test files, plus 1200 frontend tests under
+3890 tests across 169 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -506,6 +506,9 @@ with a dropped track's language was taken for the dropped one, the sidecar
 stored the wrong track, and a revert gave back the kept track's content twice.
 It compares every restored stream's packets, since the metadata is right
 either way.
+`test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
+compares what is heard: the start-up samples its audio said to skip are marked
+again, not played.
 `test_revert_timing.py` compares every restored stream's packet times with
 the original's, relative to the video. A restore, and a later job's capture,
 read streams from two files of one timeline, and FFmpeg moved each file back

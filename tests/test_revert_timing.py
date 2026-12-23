@@ -60,11 +60,9 @@ video and audio, every packet of a subtitle or data stream. The test of a
 TS whose removed track started first also checks that the restored file
 begins where the original did, which a comparison relative to the video
 cannot see. The MP4 originals here keep their AAC's encoder delay in the
-edit list of the MP4 they are restored to. No test takes a Matroska
-original through an MP4 and back: there the delay recorded in the
-Matroska (CodecDelay) is lost, and every stream of the restored file
-moves by it (21 ms for AAC), a question of its own that recording start
-times does not touch.
+edit list of the MP4 they are restored to. No test here takes a Matroska
+original through an MP4 and back, where the delay recorded in the
+Matroska (CodecDelay) is lost: test_revert_encoder_delay.py does.
 
 Three of the tests from before the third case fail against the code
 before them, each with the stream off by the amount described: the
