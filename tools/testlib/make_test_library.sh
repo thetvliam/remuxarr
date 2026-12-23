@@ -745,8 +745,30 @@ f50() {  # Matroska whose cover is a video track, before the film: a JPEG mapped
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -disposition:a:1 0 "${MKV[@]}" "$A/f50_film.mkv"
   "${FF[@]}" -i "$A/cover.jpg" -i "$A/f50_film.mkv" -map 0 -map 1 -c copy "${MKV[@]}" "$OUT/50 - cover as a video track.mkv"
 }
+f51() {  # Matroska holding two cuts of a film as ordered chapters (EditionFlagOrdered): the first and default edition skips the middle, the second plays it all. An MP4 plays straight through whatever its chapters say, so Prefer MP4 Container leaves it Matroska. An English AAC 5.1, so AC3 Forge lists it, and a German stereo track to drop.
+  local a=(); add a video_in "51 ordered chapters"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f51.mkv"
+  local third two end; third="$(hms $(( DUR / 3 )))"; two="$(hms $(( DUR * 2 / 3 )))"; end="$(hms "$DUR")"
+  cat > "$A/f51_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionFlagDefault>1</EditionFlagDefault><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>511</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${third}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+  <ChapterAtom><ChapterUID>512</ChapterUID><ChapterTimeStart>${two}</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>513</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Extended cut</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/51 - ordered chapters.mkv" --chapters "$A/f51_chapters.xml" \
+    --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f51.mkv"
+}
 
-for n in $(seq -w 1 50); do
+for n in $(seq -w 1 51); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

@@ -35,7 +35,7 @@ from app.core.hard_links import must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
-from app.core.mkvtoolnix import bcp47_languages, with_bcp47
+from app.core.mkvtoolnix import bcp47_languages, has_ordered_chapters, with_bcp47
 from app.core.probe import (
     ProbeError,
     extract_format_info,
@@ -85,6 +85,7 @@ class Probed(NamedTuple):
     folder_entries: list[str] | None = None
     faststart: bool | None = None
     packed_bframes: bool | None = None
+    ordered_chapters: bool | None = None
     links: int | None = None
 
 
@@ -106,7 +107,7 @@ def probe_ahead(path: str) -> Probed | None:
     47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
     _process_file reads itself before its first write when nobody has
     written yet: the names beside the file, fast start, packed B-frames,
-    which runs FFmpeg too, and the hard links.
+    which runs FFmpeg too, ordered chapters and the hard links.
     """
     try:
         st = os.stat(path)
@@ -121,6 +122,7 @@ def probe_ahead(path: str) -> Probed | None:
                   bcp47_languages(path, result), _folder_entries(path),
                   is_faststart_mp4(path) if container == "mp4" else None,
                   packed_divx_for(path, container, extract_tracks(result)),
+                  ordered_chapters_for(path, container),
                   hard_links.link_count(path))
 
 
@@ -1538,11 +1540,11 @@ def _process_file(
 
     # ── What the decision needs from the disk ──────────────────────────────
     # Before anything is written: the folder's names, whether an MP4 has fast
-    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, and
-    # the hard links. The first write takes SQLite's write lock, held to this
-    # file's commit. While these were read under it, an AVI on a disk that took
-    # 35 s to answer kept a settings save waiting for the engine's 30 s busy
-    # timeout, and the save failed.
+    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, a
+    # Matroska's chapters and the hard links. The first write takes SQLite's
+    # write lock, held to this file's commit. While these were read under it,
+    # an AVI on a disk that took 35 s to answer kept a settings save waiting
+    # for the engine's 30 s busy timeout, and the save failed.
     folder_entries = probed.folder_entries if ahead else _folder_entries(path)
     # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
     # ffprobe needed. None for non-MP4 containers or on I/O error.
@@ -1553,6 +1555,8 @@ def _process_file(
     )
     packed = (probed.packed_bframes if ahead
               else packed_divx_for(path, fmt_container, track_list))
+    ordered = (probed.ordered_chapters if ahead
+               else ordered_chapters_for(path, fmt_container))
     # Only the count: the setting it is weighed against is read under the lock
     # (see must_hold).
     links = probed.links if ahead else hard_links.link_count(path)
@@ -1642,6 +1646,7 @@ def _process_file(
         subtitle_language_overrides=subtitle_lang_overrides,
         has_faststart=faststart,
         has_packed_bframes=packed,
+        has_ordered_chapters=ordered,
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
 
@@ -2368,6 +2373,19 @@ def packed_divx_for(path: str, container: str | None, tracks: list[dict]) -> boo
     return is_packed_divx(path, app_settings.FFMPEG_PATH)
 
 
+def ordered_chapters_for(path: str, container: str | None) -> bool | None:
+    """
+    Whether a Matroska file's chapters set the order it plays in
+    (mkvtoolnix.has_ordered_chapters), for analyze_file's
+    has_ordered_chapters. Read from the file wherever a decision is made,
+    as packed_divx_for is, so nothing stored has to be brought up to date:
+    a few short reads of its header. None for any other container.
+    """
+    if (container or "").lower() != "mkv":
+        return None
+    return has_ordered_chapters(path)
+
+
 def _file_info_for(media_file: MediaFile, folder_entries: list[str] | None = None) -> dict:
     """
     The file-level input to analyze_file(), from the stored row.
@@ -2578,6 +2596,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile):
         subtitle_language_overrides=_load_subtitle_language_overrides(media, tracks),
         has_faststart=faststart,
         has_packed_bframes=packed_divx_for(media.path, media.container, tracks),
+        has_ordered_chapters=ordered_chapters_for(media.path, media.container),
         forged_ac3_audio_index=_get_forged_ac3_audio_index(db, media.id),
     )
     return file_info, tracks, kwargs

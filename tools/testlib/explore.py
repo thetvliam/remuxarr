@@ -2913,6 +2913,10 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
                     t[1] == "file" and not t[4] and (t[0], t[2], t[3]) in moved)]}
             _matroska_checks(find, known, Path(source).relative_to(lib).as_posix(), source,
                              was, now, why, kept, f"in {Path(output).name}", retagged)
+            # 41. Chapters that set the order a file plays in stay Matroska.
+            if not matroska_out and any(e["ordered"] for e in was["chapters"]):
+                find(41, source, f"{Path(output).name} plays straight through, though the "
+                                 "original's chapters set the order it plays in")
             # 34. The tool that wrote a Matroska output is the one it should
             # have been.
             if matroska_out:

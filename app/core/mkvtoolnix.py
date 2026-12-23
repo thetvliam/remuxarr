@@ -966,7 +966,9 @@ _HEADER_READ = 1 << 20
 
 
 class DateUnreadable(Exception):
-    """The file's Info, or a DateUTC in it, could not be found or read."""
+    """The file's Info, or a DateUTC in it, could not be found or read. Also
+    what _vint and _element raise for bytes that are not EBML, whatever is
+    being read."""
 
 
 def _vint(data: bytes, pos: int, keep_marker: bool) -> tuple[int, int, bool]:
@@ -1046,3 +1048,116 @@ def write_date_utc(path: str, value: int) -> None:
         f.write(struct.pack(">q", value))
     if read_date_utc(path) != value:
         raise DateUnreadable("the date did not read back")
+
+
+# ── Chapters that set the order a file plays in ──────────────────────────────
+#
+# An edition with EditionFlagOrdered set does not only name parts of the
+# film: it says which parts play, and in which order. One file can hold two
+# cuts of a film that way, and an episode can play an opening kept in a file
+# of its own (a chapter that names another segment occurs only in such an
+# edition, by the Matroska specification). Nothing in ffprobe's output says
+# so, and mkvmerge -J only counts chapters. mkvextract does, but took 19 ms a
+# file where this takes well under one, and it is asked of every Matroska
+# file whenever one is decided: on 600 files it added 11 s to a re-check of
+# 2.8 s. The two agreed on 95 files of 96, the other cut off inside its
+# header.
+
+_SEEK_HEAD, _SEEK, _SEEK_ID, _SEEK_POSITION = 0x114D9B74, 0x4DBB, 0x53AB, 0x53AC
+_CLUSTER, _CHAPTERS, _EDITION, _ORDERED = 0x1F43B675, 0x1043A770, 0x45B9, 0x45DD
+# An element's id and size take at most 4 and 8 bytes.
+_ELEMENT_HEAD = 12
+# Far beyond any real file's chapters, and no more than this is read for a
+# size that is not one.
+_CHAPTERS_READ = 1 << 24
+
+
+def _children(data: bytes, start: int, end: int):
+    """(id, start of its data, end of it) of each element from start to end."""
+    while start < end:
+        eid, at, size, _ = _element(data, start)
+        start = at + size
+        yield eid, at, start
+
+
+def _chapters(f) -> bytes | None:
+    """
+    The data of an open Matroska file's Chapters, or None when it has none.
+    Muxers put them before the first cluster. mkvpropedit puts them at the
+    end of a file with no room for them there, and the SeekHead then says
+    where, or names another SeekHead at the end that does.
+    """
+    def element_at(position: int) -> tuple[int, int, int]:
+        """(id, start of its data, size) of the element at position."""
+        f.seek(position)
+        eid, start, size, _ = _element(f.read(_ELEMENT_HEAD), 0)
+        return eid, position + start, size
+
+    def data_at(start: int, size: int) -> bytes:
+        f.seek(start)
+        data = f.read(min(size, _CHAPTERS_READ))
+        if len(data) != size:
+            raise DateUnreadable("an element is not as long as it says")
+        return data
+
+    def places_named_by(seek_head: bytes) -> list[int]:
+        found = []
+        for eid, start, end in _children(seek_head, 0, len(seek_head)):
+            if eid != _SEEK:
+                continue
+            entry = {child: seek_head[a:b]
+                     for child, a, b in _children(seek_head, start, end)}
+            if int.from_bytes(entry.get(_SEEK_ID, b"")) in (_CHAPTERS, _SEEK_HEAD):
+                found.append(segment + int.from_bytes(entry.get(_SEEK_POSITION, b"")))
+        return found
+
+    _, start, size = element_at(0)      # the EBML header
+    eid, segment, _ = element_at(start + size)
+    if eid != _SEGMENT:
+        raise DateUnreadable("no segment after the EBML header")
+    end_of_file = f.seek(0, os.SEEK_END)
+    named: list[int] = []
+    position = segment
+    while position < end_of_file:
+        eid, start, size = element_at(position)
+        if eid == _CLUSTER:
+            break
+        if eid == _CHAPTERS:
+            return data_at(start, size)
+        if eid == _SEEK_HEAD:
+            named += places_named_by(data_at(start, size))
+        position = start + size
+    # Grows as a SeekHead names another; each place is read once, so two
+    # that name each other end.
+    for n, position in enumerate(named):
+        if position in named[:n]:
+            continue
+        eid, start, size = element_at(position)
+        if eid == _CHAPTERS:
+            return data_at(start, size)
+        if eid == _SEEK_HEAD:
+            named += places_named_by(data_at(start, size))
+    return None
+
+
+def has_ordered_chapters(path: str) -> bool | None:
+    """
+    Whether a Matroska file has an edition whose chapters set the order it
+    plays in. Any edition, not only the default one: the others are what a
+    player offers to choose between. None when it could not be read, with
+    the reason in the log.
+    """
+    try:
+        with open(path, "rb") as f:
+            chapters = _chapters(f)
+        return chapters is not None and any(
+            child == _ORDERED and int.from_bytes(chapters[a:b]) == 1
+            for eid, start, end in _children(chapters, 0, len(chapters)) if eid == _EDITION
+            for child, a, b in _children(chapters, start, end))
+    except (OSError, DateUnreadable) as exc:
+        # The text rather than the exception: a log record that is kept keeps
+        # its arguments, and through the traceback the scan that called this
+        # and its rows, which SQLAlchemy then warned about.
+        logger.warning("Could not read whether the chapters of %s set the order it "
+                       "plays in: %s", path, str(exc))
+        return None

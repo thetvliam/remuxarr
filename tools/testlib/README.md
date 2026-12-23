@@ -286,6 +286,11 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     changes the path back, reported under this number too.
 40. With Remove Cover Art on, no processed file with video still holds a
     cover; with it off, no job plans to remove one.
+41. A Matroska with an edition of ordered chapters (EditionFlagOrdered) is
+    never written as an MP4, which plays straight through whatever its
+    chapters say. File 51 is one, holding two cuts of a film. Checks 31 to
+    33 would list what an MP4 loses of it as an accepted loss, as they do
+    for any other chapters.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its

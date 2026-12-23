@@ -501,6 +501,7 @@ def analyze_file(
     has_faststart: bool | None = None,
     forged_ac3_audio_index: int | None = None,
     has_packed_bframes: bool | None = None,
+    has_ordered_chapters: bool | None = None,
 ) -> ProcessingDecision:
     """
     Analyse a media file and return a ProcessingDecision.
@@ -546,6 +547,11 @@ def analyze_file(
         (scanner.packed_divx_for, read from the file like has_faststart).
         True keeps the file out of MP4; None means not read, as for any
         file but an AVI with such video.
+    has_ordered_chapters : bool | None
+        Whether a Matroska file's chapters set the order it plays in
+        (scanner.ordered_chapters_for, read from the file likewise). True
+        keeps the file out of MP4; None means not read, as for any other
+        container.
     forged_ac3_audio_index : int | None
         Set when a completed (or undo-in-progress/undo-failed)
         Ac3ForgeJob exists for this file — i.e.
@@ -1533,6 +1539,16 @@ def analyze_file(
     dolby_vision = file_info.get("dolby_vision") or ""
     dv_held = bool(dolby_vision) and not convert_dv and current_container != "mp4"
 
+    # Chapters that set the order a file plays in (EditionFlagOrdered: two
+    # cuts of a film in one file, or an opening kept in a file of its own)
+    # keep it Matroska. An MP4 plays straight through whatever its chapters
+    # say, so a conversion changed what was seen: a file playing its last
+    # ten seconds and then its first ten became one of all thirty in file
+    # order, with the first chapter's name on the wrong part. No setting, as
+    # for packed B-frames: such files are few, and what an MP4 would lose is
+    # the film as it was cut.
+    order_held = bool(has_ordered_chapters)
+
     # The file's own tags an MP4 cannot hold (MediaFile.mp4_lost_tags,
     # probe.mp4_lost_tags), and what the user wants done about them
     # (mp4_lost_tag_handling). "keep_container" holds the file here, as
@@ -1557,7 +1573,8 @@ def analyze_file(
     # Informational, like audio_language_mismatch: it changes no action and
     # no outcome here. Computed from the same conditions the container
     # decision below uses, so the two cannot disagree.
-    mp4_blocked_beyond_subtitles = not video_audio_ok or not prefer_mp4 or dv_held or tags_held
+    mp4_blocked_beyond_subtitles = (not video_audio_ok or not prefer_mp4 or dv_held
+                                    or tags_held or order_held)
 
     # Any kept subtitle holds a file that is not already an MP4 where it is.
     # The pipeline copies the subtitles it keeps (the kept_subs block in
@@ -1587,16 +1604,22 @@ def analyze_file(
 
     packed_holds_container = (packed_holds_container and prefer_mp4
                               and current_container != "mp4" and not subs_block_mp4)
+    # Whether the chapters held a conversion the tracks allowed. Ahead of
+    # the two below, whose reasons name a setting: with these chapters,
+    # changing it would convert nothing.
+    order_holds_container = (order_held and prefer_mp4 and video_audio_ok
+                             and not subs_block_mp4)
     # Whether Dolby Vision alone held a conversion that would otherwise
     # have happened, for the reasons given below, as for packed B-frames.
-    dv_holds_container = dv_held and prefer_mp4 and video_audio_ok and not subs_block_mp4
+    dv_holds_container = (dv_held and prefer_mp4 and video_audio_ok and not subs_block_mp4
+                          and not order_held)
     # The same for the tags an MP4 cannot hold, under "keep_container".
     tags_hold_container = (tags_held and prefer_mp4 and video_audio_ok
-                           and not subs_block_mp4 and not dv_held)
+                           and not subs_block_mp4 and not dv_held and not order_held)
 
     dropped_tags: list[str] = []
     if (prefer_mp4 and current_container != "mp4" and video_audio_ok and not subs_block_mp4
-            and not dv_held and not tags_held):
+            and not dv_held and not tags_held and not order_held):
         target_container = "mp4"
         if lost_in_mp4 and lost_tag_handling == "drop_tags":
             dropped_tags = list(lost_in_mp4)
@@ -1941,7 +1964,8 @@ def analyze_file(
             reason=_unchanged_reason(target_container, prefer_mp4,
                                      packed_holds_container, tag_unwritten,
                                      dolby_vision if dv_holds_container else "",
-                                     lost_in_mp4 if tags_hold_container else ()),
+                                     lost_in_mp4 if tags_hold_container else (),
+                                     order_holds_container),
             actions=[],
             audio_language_mismatch=audio_language_mismatch,
             undefined_audio_flags=undefined_audio_flags,
@@ -2188,19 +2212,23 @@ def _apply_language_override_pass(
 
 def _unchanged_reason(target_container: str, prefer_mp4: bool,
                       packed: bool, tag_unwritten: bool, dolby_vision: str = "",
-                      held_tags=()) -> str:
+                      held_tags=(), ordered_chapters: bool = False) -> str:
     """
     The reason given when a file is left as it is: what kept it from MP4,
     and a language tag its container could not keep, when either is so.
     dolby_vision is MediaFile.dolby_vision's profiles when Dolby Vision
     alone kept it from MP4, "" otherwise. held_tags are the file's own tags
     an MP4 cannot hold, when they alone kept it from MP4 under
-    mp4_lost_tag_handling "keep_container".
+    mp4_lost_tag_handling "keep_container". ordered_chapters is whether
+    chapters that set the order it plays in kept it from MP4.
     """
-    if not (packed or tag_unwritten or dolby_vision or held_tags):
+    if not (packed or tag_unwritten or dolby_vision or held_tags or ordered_chapters):
         return "File already meets all configured criteria — no changes needed."
     name = target_container.upper()
     parts = []
+    if ordered_chapters:
+        parts.append("Its chapters set the order it plays in, which an MP4 cannot hold, "
+                     f"so it stays {name}.")
     if held_tags:
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
                      f"an MP4, so it stays {name}, as "

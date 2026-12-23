@@ -64,6 +64,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 - Language answers on the Review page now wait until you press Apply. SET LANGUAGE and CONFIRM CORRECT used to act at once, one language at a time; now they mark the tracks, and one Apply carries out every answer in both language lists, so a file with several untagged tracks is processed once.
 - Leaving the Review page with something you have not applied, a language answer or a choice on a subtitle card, now asks first, as Settings does. Those choices used to be dropped without a word.
+- With Prefer MP4 Container on, a Matroska whose chapters set the order it plays in (ordered chapters, as when one file holds two cuts of a film) now stays Matroska. It used to become an MP4, which plays straight through from start to end. A file already converted can be reverted if it has a revert point.
 
 ## Fixed
 
