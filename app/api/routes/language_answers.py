@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes import audio_language, subtitle_language
 from app.api.routes._language_review import (
-    IgnoreRequest, apply_answers, checked_language, row_stamp,
+    IgnoreRequest, answer_for, apply_answers, checked_language, row_stamp,
 )
 from app.database.models import MediaFile
 from app.database.session import get_db
@@ -71,17 +71,17 @@ def apply_both(body: AnswersRequest, db: Session = Depends(get_db)):
          subtitle_language.ignore_flags),
     )
     # Every code first, so that a bad one is refused with nothing written.
-    checked = [(kind, answer, checked_language(answer.language, "language"))
-               for kind, given, _ in lists for answer in given.languages]
+    checked = [(kind, given_for, checked_language(given_for.language, "language"))
+               for kind, given, _ in lists for given_for in given.languages]
 
     gone = 0
     answers = []
-    for kind, answer, lang in checked:
-        flag = db.get(kind.flag_model, answer.flag_id)
-        if flag is None or row_stamp(flag) != answer.flagged_at:
+    for kind, given_for, lang in checked:
+        answer = answer_for(db, kind, given_for.flag_id, lang)
+        if answer is None or answer.flagged_at != given_for.flagged_at:
             gone += 1
             continue
-        answers.append((kind, flag, lang))
+        answers.append(answer)
     results = apply_answers(db, answers)
 
     # After the answers, which clear the switch a confirmation sets: a file
@@ -101,4 +101,4 @@ def apply_both(body: AnswersRequest, db: Session = Depends(get_db)):
             elif asked.file_id not in failed:
                 file_ids.append(asked.file_id)
         confirmed += ignore_flags(IgnoreRequest(file_ids=file_ids), db)["ignored"]
-    return {**results, "confirmed": confirmed, "gone": gone}
+    return {**results, "confirmed": confirmed, "gone": results["gone"] + gone}

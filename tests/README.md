@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3800 tests across 166 test files, plus 1200 frontend tests under
+3807 tests across 166 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -473,7 +473,8 @@ answer has its own switch, kept apart from the one for a wrong language.
 `test_language_answers_together.py` covers the route that takes both lists'
 answers in one request: a file gets one job whatever its languages, and an
 answer held while its film was deleted does not reach the film that takes over
-its ids.
+its ids. A question that goes while the request runs is passed over, and the
+files after it are still answered.
 
 **Revert to original** — `test_revert_manifest.py`, `test_revert_capture.py`,
 `test_revert_restore.py`, `test_revert_execution.py`,

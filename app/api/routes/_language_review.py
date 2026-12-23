@@ -36,6 +36,7 @@ import os
 import re
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -399,16 +400,57 @@ def checked_language(value: str, field: str) -> str:
     return canonical(lang)
 
 
-def _slugs(answers) -> str:
-    """Which lists these answers are from, for a log line."""
-    return " and ".join(dict.fromkeys(kind.slug for kind, _, _ in answers))
+class Answer(NamedTuple):
+    """A language for one question: which question, of which file, asked when
+    (row_stamp), and the code it was given (checked_language)."""
+
+    kind: LanguageReviewKind
+    flag_id: int
+    file_id: int
+    flagged_at: str | None
+    language: str
 
 
-def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, str]]) -> dict:
+def answer_for(db: Session, kind: LanguageReviewKind, flag_id: int, language: str) -> Answer | None:
+    """
+    An answer for the question that has this id now, or None when there is
+    none. Reads two columns and not the row: apply_answers reads that at its
+    file's turn, which can be long after.
+    """
+    Flag = kind.flag_model
+    found = db.query(Flag.file_id, Flag.created_at).filter(Flag.id == flag_id).first()
+    if found is None:
+        return None
+    return Answer(kind, flag_id, found.file_id, row_stamp(found), language)
+
+
+def _question(db: Session, answer: Answer):
+    """
+    The row an answer is for, as it is now, or None when it has gone or its id
+    has been given to another question.
+
+    Out of the session: every commit makes a session's rows be read again at
+    their next use, and one deleted in between raises ObjectDeletedError
+    there. What a file's turn does with the row, it does with what it was when
+    the turn began.
+    """
+    Flag = answer.kind.flag_model
+    flag = db.query(Flag).filter(Flag.id == answer.flag_id).first()
+    if flag is None or row_stamp(flag) != answer.flagged_at:
+        return None
+    db.expunge(flag)
+    return flag
+
+
+def _slugs(kinds) -> str:
+    """Which lists these are, for a log line."""
+    return " and ".join(dict.fromkeys(kind.slug for kind in kinds))
+
+
+def apply_answers(db: Session, answers: list[Answer]) -> dict:
     """
     Store these language answers, settle their questions and queue the files
-    again: each answer a flag, the kind of review it belongs to and the
-    language it was given (checked_language).
+    again.
 
     Shared by the apply route of each list and by the one that takes both
     lists' answers together (language_answers.py). Each file is handled once,
@@ -431,13 +473,17 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
     # so: it deletes a file, which a rename never did. Audio has no sidecars,
     # so nothing is ever listed for it.
     results["removed"] = []
+    # Questions that went before their file's turn came: settled by another
+    # tab, a scan or a finished job. Not errors, as there is nothing left to
+    # answer.
+    results["gone"] = 0
     # New files this leaves with nothing to change them, or with a job
     # that is held, for Plex once everything is committed. See queue.left_alone_after_review.
     left_alone: list[str] = []
 
     # Group the flags by file before doing anything.
     #
-    # The request is a list of flags, but almost everything below is
+    # The request is a list of questions, but almost everything below is
     # per-FILE work: one override blob for each list, one queue-item cleanup,
     # one reprocess. Iterating flags directly did all of it once per flag,
     # so three undefined subtitles in one file meant three ffprobes and
@@ -452,12 +498,11 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
     #
     # Insertion order is preserved so errors still surface in the order
     # the user's selection implied.
-    by_file: dict[int, list[tuple[LanguageReviewKind, object, str]]] = {}
-    for kind, flag, lang in answers:
-        by_file.setdefault(flag.file_id, []).append((kind, flag, lang))
+    by_file: dict[int, list[Answer]] = {}
+    for answer in answers:
+        by_file.setdefault(answer.file_id, []).append(answer)
 
-    for file_id, asked in by_file.items():
-        flags = [flag for _, flag, _ in asked]
+    for file_id, given in by_file.items():
         media = db.get(MediaFile, file_id)
         if not media:
             results["errors"].append({"file_id": file_id, "error": "File not found"})
@@ -465,6 +510,22 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
         if not os.path.exists(media.path):
             results["errors"].append({"file_id": file_id, "error": "File no longer exists on disk"})
             continue
+
+        # Each question as it is now, and not as it was when the request came
+        # in. They were all read at the start, and a request over a season
+        # takes a while: one settled meanwhile failed the whole request at its
+        # file's turn. Measured with the real app, 60 files and another tab
+        # confirming one of them: a 500, with 40 done and 19 never reached.
+        asked = []
+        for answer in given:
+            flag = _question(db, answer)
+            if flag is None:
+                results["gone"] += 1
+            else:
+                asked.append((answer.kind, flag, answer.language))
+        if not asked:
+            continue
+        flags = [flag for _, flag, _ in asked]
 
         # Persist the override and commit it on its own, separately from
         # the reprocess attempt below. The user's language CHOICE should
@@ -611,9 +672,9 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
             # whose sidecar still exists are deliberately kept now,
             # because the track itself is gone from the file and only the
             # filename is still correctable.
-            for flag in flags:
+            for kind, flag, _ in asked:
                 if flag not in not_renamed and flag not in not_removed:
-                    db.delete(flag)
+                    db.query(kind.flag_model).filter(kind.flag_model.id == flag.id).delete()
             db.commit()
             if not_removed:
                 names = ", ".join(os.path.basename(f.extracted_path)
@@ -829,7 +890,7 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
             # file still selected behind it — defeating the per-file error
             # collection this endpoint is otherwise built around.
             logger.exception("Failed to apply %s language to %s",
-                             _slugs(asked), media.path)
+                             _slugs(kind for kind, _, _ in asked), media.path)
             results["errors"].append({"file_id": file_id, "error": str(exc)})
             # Only undoes the delete-old-item step above plus whatever
             # _process_file started before raising — the override commit
@@ -838,7 +899,7 @@ def apply_answers(db: Session, answers: list[tuple[LanguageReviewKind, object, s
 
     db.commit()
     refresh_in_background(app_cfg, left_alone,
-                          f"{_slugs(answers)} language answers")
+                          f"{_slugs(a.kind for a in answers)} language answers")
     return results
 
 
@@ -1001,16 +1062,14 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
     @router.post("/apply", description=kind.apply_description)
     def apply_language(body: ApplyRequest, db: Session = Depends(get_db)):
         lang = checked_language(body.target_language, "target_language")
-        answers = []
-        for flag_id in body.flag_ids:
-            flag = db.get(Flag, flag_id)
-            if not flag:
-                # Already answered, or answered by another client. Not an
-                # error worth surfacing: the row is gone because the
-                # question it asked has been settled.
-                continue
-            answers.append((kind, flag, lang))
+        # An id with no question is one already answered, or answered by
+        # another client. Not an error worth surfacing: the row is gone
+        # because the question it asked has been settled. The same goes for
+        # one that goes while this runs.
+        answers = [answer for flag_id in body.flag_ids
+                   if (answer := answer_for(db, kind, flag_id, lang))]
         results = apply_answers(db, answers)
+        del results["gone"]
         if kind.slug != "subtitle":
             del results["removed"]
         return results

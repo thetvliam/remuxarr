@@ -15,7 +15,14 @@ can come to mean another film: measured with the real app, a held answer was
 stored for the next film added. An answer therefore says when its question
 was asked, and a confirmed file when it was added.
 
-These run a real scan against an in-memory database with ffprobe replaced,
+A question can also go while the request runs, which over a season takes
+seconds: another tab settles it, or a scan or a finished job does. They were
+all read at the start, and one gone by its file's turn failed the request with
+the files after it never reached. The tests of that act from a session of
+their own, on a connection of its own, at a point of the request where nothing
+is uncommitted, as another tab's request would.
+
+These run a real scan against a database in a file with ffprobe replaced,
 and go through HTTP: the lists give the rows, and the rows give the request,
 as on the page. Applying a language in general, the running job, the rename
 and the removal are covered where each list's own route is.
@@ -44,23 +51,41 @@ In the new route, which only these tests call:
   * the route not registered in the app
 
 Three more were already covered by older tests: the audio reply listing
-"removed", only a file's first answer used, and the code stored as typed.
+"removed", only a file's first answer used, and the code stored as typed. All
+of these but the last were run again, and killed here, once a question was
+read at its file's turn.
+
+For that change, 9 applied, 9 killed, each surviving first the tests above and
+the older files that reach the code:
+
+  * every question read at the start again
+  * its stamp not compared at its file's turn, or the row left in the session
+    (two)
+  * one passed over not counted, in all or by the new route's reply (two)
+  * a file skipped when one of its questions has gone, or processed with none
+    left (two)
+  * an answered question deleted from the file's first list, whichever it is in
+  * a file that fails logged without its lists
+
+Three more were covered: the count in the replies of the lists' own routes, an
+answered question not deleted, and every question of the list deleted.
 """
 import json
 import os
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import create_engine
 
 import app.api.routes._language_review as lr
 import app.core.scanner as scanner
 from app.core.scanner import scan_library
 from app.database.models import (
-    AppSetting, Base, MediaFile, PlannedAction, QueueItem,
+    AppSetting, AudioLanguageFlag, Base, MediaFile, PlannedAction, QueueItem,
     SubtitleLanguageFlag,
 )
 from app.database.session import get_db
-from tests.conftest import memory_engine
+from tests.engine_disposal import dispose_after_test
 
 ROUTE = "/api/language-review/apply"
 
@@ -92,7 +117,9 @@ def review(tmp_path, monkeypatch):
 
     from app.api.routes import audio_language, language_answers, subtitle_language
 
-    engine = memory_engine()
+    # In a file, for the tests that need a second connection to it.
+    engine = dispose_after_test(create_engine(
+        f"sqlite:///{tmp_path}/remuxarr.db", connect_args={"check_same_thread": False}))
     Base.metadata.create_all(engine)
     # As the app's own sessions are.
     db = sessionmaker(bind=engine, autoflush=False)()
@@ -135,6 +162,7 @@ def review(tmp_path, monkeypatch):
 
     case = SimpleNamespace(
         db=db, root=root, probes=probes, add=add, rows=rows, media=media,
+        client=client, session=sessionmaker(bind=engine, autoflush=False),
         scan=lambda **kw: scan_library(db, [str(root)], **kw),
         post=lambda **body: client.post(ROUTE, json=body),
         send=lambda **body: client.post(ROUTE, json=body).json(),
@@ -323,6 +351,163 @@ def test_a_file_whose_answer_failed_keeps_its_questions(review):
     assert "fre" in error["error"] and "spa" in error["error"]
     assert reply["confirmed"] == 0
     assert len(review.rows("subtitle", "Alpha.mkv")) == 2
+
+
+def _meanwhile(case, monkeypatch, action, step="probe_ahead"):
+    """Have `action` done by another tab the first time a request gets to this
+    step: its first file's probe, unless said otherwise. It is given a session
+    of its own."""
+    real = getattr(lr, step)
+    done = []
+
+    def then(*args, **kwargs):
+        if not done:
+            done.append(True)
+            with case.session() as other:
+                action(other)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(lr, step, then)
+    return done
+
+
+def _confirms(file_id):
+    """Another tab pressing Confirm Correct on this file's audio."""
+    from app.api.routes.audio_language import ignore_flags
+    return lambda other: ignore_flags(lr.IgnoreRequest(file_ids=[file_id]), other)
+
+
+def test_a_question_settled_meanwhile_is_passed_over(review, monkeypatch):
+    """Beta's is settled while Alpha is answered. Gamma, after it, still gets
+    its answer, and what the other tab said of Beta stands."""
+    review.add("Gamma.mkv", audio=1, subtitles=0)
+    review.scan()
+    a1, a2 = review.rows("audio", "Alpha.mkv")
+    [b1], [g1] = review.rows("audio", "Beta.mkv"), review.rows("audio", "Gamma.mkv")
+    looks = []
+    process = lr._process_file
+    monkeypatch.setattr(lr, "_process_file", lambda db, path, *a, **k: (
+        looks.append(os.path.basename(path)), process(db, path, *a, **k)))
+    done = _meanwhile(review, monkeypatch, _confirms(b1["file_id"]))
+
+    reply = review.post(audio={"languages": _answers(
+        (a1, "eng"), (a2, "ger"), (b1, "ita"), (g1, "ita"))})
+
+    assert done and reply.status_code == 200
+    assert reply.json() == {"applied": 2, "errors": [], "deferred": [], "removed": [],
+                            "dry_run": False, "confirmed": 0, "gone": 1}
+    assert looks == ["Alpha.mkv", "Gamma.mkv"], "a file with no question left was processed"
+    assert _planned(review, "Gamma.mkv") == [{1: "ita"}]
+    beta = review.media("Beta.mkv")
+    assert beta.audio_language_overrides is None
+    assert beta.und_audio_threshold_acknowledged is True
+
+
+def test_a_lists_own_route_passes_it_over_too(review, monkeypatch):
+    """With the reply it has always given."""
+    a1, _a2 = review.rows("audio", "Alpha.mkv")
+    [b1] = review.rows("audio", "Beta.mkv")
+    done = _meanwhile(review, monkeypatch, _confirms(b1["file_id"]))
+    reply = review.client.post("/api/audio-language-review/apply", json={
+        "flag_ids": [a1["id"], b1["id"]], "target_language": "eng"})
+    assert done and reply.status_code == 200
+    assert reply.json() == {"applied": 1, "errors": [], "deferred": [], "dry_run": False}
+
+
+def test_a_files_other_answer_is_still_given(review, monkeypatch):
+    """Beta's audio question goes; its subtitle's does not."""
+    a1, _a2 = review.rows("audio", "Alpha.mkv")
+    [b1], [b2] = review.rows("audio", "Beta.mkv"), review.rows("subtitle", "Beta.mkv")
+    done = _meanwhile(review, monkeypatch, _confirms(b1["file_id"]))
+    reply = review.send(audio={"languages": _answers((a1, "eng"), (b1, "ita"))},
+                        subtitle={"languages": _answers((b2, "ger"))})
+    assert done and (reply["applied"], reply["gone"]) == (2, 1)
+    assert _planned(review, "Beta.mkv") == [{2: "ger"}]
+    assert review.rows("subtitle", "Beta.mkv") == []
+
+
+def test_a_question_that_takes_its_id_meanwhile_is_not_answered(review, monkeypatch):
+    """Beta's question, the newest, is settled and the next film imported while
+    Alpha is answered: SQLite gives the new question the same id."""
+    a1, _a2 = review.rows("audio", "Alpha.mkv")
+    [b1] = review.rows("audio", "Beta.mkv")
+    ids = []
+
+    def settled_and_imported(other):
+        _confirms(b1["file_id"])(other)
+        gamma = MediaFile(path=str(review.root / "Gamma.mkv"), filename="Gamma.mkv",
+                          directory=str(review.root), size=1, mtime=1.0)
+        other.add(gamma)
+        other.flush()
+        question = AudioLanguageFlag(file_id=gamma.id, stream_index=1,
+                                     detected_language="und", origin="undefined")
+        other.add(question)
+        other.commit()
+        ids.append(question.id)
+
+    _meanwhile(review, monkeypatch, settled_and_imported)
+    reply = review.send(audio={"languages": _answers((a1, "eng"), (b1, "ita"))})
+
+    assert ids == [b1["id"]], "the id was not given again, so this proves nothing"
+    assert (reply["applied"], reply["gone"]) == (1, 1)
+    assert len(review.rows("audio", "Gamma.mkv")) == 1, "the new question was settled"
+    assert review.media("Beta.mkv").audio_language_overrides is None
+
+
+def test_a_question_that_goes_in_its_files_own_turn_is_still_answered(review, monkeypatch):
+    """Settled after it was read and before its sidecar is renamed. The turn
+    goes by what it read, so both sidecars get their names."""
+    _extracted(review, "Alpha.und.srt", "Alpha.2.und.srt")
+    by_name = {os.path.basename(r["extracted_path"]): r
+               for r in review.rows("subtitle", "Alpha.mkv")}
+    ids = [r["id"] for r in by_name.values()]
+
+    def settled(other):
+        other.query(SubtitleLanguageFlag).filter(SubtitleLanguageFlag.id.in_(ids)).delete()
+        other.commit()
+
+    done = _meanwhile(review, monkeypatch, settled, step="_remove_if_not_kept")
+    reply = review.post(subtitle={"languages": _answers(
+        (by_name["Alpha.und.srt"], "fre"), (by_name["Alpha.2.und.srt"], "spa"))})
+    assert done and reply.status_code == 200
+    assert (reply.json()["applied"], reply.json()["errors"]) == (1, [])
+    assert _sidecars(review) == ["Alpha.2.es.srt", "Alpha.fr.srt"]
+
+
+def test_both_questions_of_a_file_being_processed_are_settled(review):
+    """Its answers are kept for when the job ends, and nothing looks at the
+    file until then, so what settles its questions is the request alone. The
+    two lists count their ids apart, and here the two are the same."""
+    [b1], [b2] = review.rows("audio", "Beta.mkv"), review.rows("subtitle", "Beta.mkv")
+    assert b1["id"] == b2["id"]
+    job = review.db.query(QueueItem).filter(QueueItem.file_id == b1["file_id"]).one()
+    job.status = "processing"
+    review.db.commit()
+
+    reply = review.send(audio={"languages": _answers((b1, "ita"))},
+                        subtitle={"languages": _answers((b2, "ger"))})
+
+    assert (reply["applied"], reply["deferred"]) == (0, [b1["file_id"]])
+    assert review.rows("audio", "Beta.mkv") == [] and review.rows("subtitle", "Beta.mkv") == []
+    assert len(review.rows("audio")) == 2 and len(review.rows("subtitle")) == 2
+
+
+def test_a_file_that_fails_is_logged_with_its_lists_and_the_rest_go_on(review, monkeypatch, caplog):
+    a1, _a2 = review.rows("audio", "Alpha.mkv")
+    [b1], [b2] = review.rows("audio", "Beta.mkv"), review.rows("subtitle", "Beta.mkv")
+    process = lr._process_file
+
+    def fails_on_beta(db, path, *args, **kwargs):
+        if path.endswith("Beta.mkv"):
+            raise ValueError("no container")
+        return process(db, path, *args, **kwargs)
+
+    monkeypatch.setattr(lr, "_process_file", fails_on_beta)
+    reply = review.send(audio={"languages": _answers((b1, "ita"), (a1, "eng"))},
+                        subtitle={"languages": _answers((b2, "ger"))})
+    assert reply["applied"] == 1
+    assert reply["errors"] == [{"file_id": b1["file_id"], "error": "no container"}]
+    assert "Failed to apply audio and subtitle language to" in caplog.text
 
 
 def test_the_app_serves_the_route():

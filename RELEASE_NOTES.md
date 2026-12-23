@@ -64,3 +64,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 - Language answers on the Review page now wait until you press Apply. SET LANGUAGE and CONFIRM CORRECT used to act at once, one language at a time; now they mark the tracks, and one Apply carries out every answer in both language lists, so a file with several untagged tracks is processed once.
 - Leaving the Review page with something you have not applied, a language answer or a choice on a subtitle card, now asks first, as Settings does. Those choices used to be dropped without a word.
+
+## Fixed
+
+- Setting languages for many files at once no longer stops partway when one of them is settled elsewhere meanwhile, in another tab for instance. The files after it used to be left undone, with an error.
