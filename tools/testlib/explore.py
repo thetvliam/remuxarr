@@ -839,14 +839,22 @@ def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False,
     whole_seconds the date the file says it was made counts as kept in the
     same second, as an MP4 holds it in whole seconds. moved names a tag an
     MP4 holds under its own name (mp4_tag_expectations): kept there.
+
+    FFmpeg shows a Matroska's tag in a language under its name as well when
+    the file spells out that it is the default for that language (TITLE and
+    TITLE-eng). MKVToolNix leaves that out of what it writes, as Matroska
+    takes it for granted, so the first is kept where the second is.
     """
     now = {k.lower(): v for k, v in own_tags(after).items()}
+    had = {k.lower(): v for k, v in own_tags(before).items()}
 
     def kept(name: str, value) -> bool:
         if now.get(name) == value:
             return True
         to = (moved or {}).get((name, value))
         if to is not None and now.get(to[0]) == to[1]:
+            return True
+        if any(had[k] == now.get(k) == value for k in had if k.startswith(f"{name}-")):
             return True
         return (whole_seconds and name == "creation_time"
                 and _to_the_second(value) is not None

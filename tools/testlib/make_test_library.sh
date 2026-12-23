@@ -795,8 +795,21 @@ XML
 XML
   "$MKVPROPEDIT" -q "$1" --chapters "$1.chapters.xml" --tags global:"$1.tags.xml" >/dev/null
   rm -- "$1.chapters.xml" "$1.tags.xml"
+  # Each title spelled out as the default for its language (TagDefault 1), as
+  # a real file had it, which FFmpeg then shows twice (TITLE and TITLE-eng).
+  # MKVToolNix writes no TagDefault, so it goes in over the TagLanguageBCP47
+  # of "en" beside it, which is as long.
+  "$PYTHON" - "$1" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    data = f.read()
+    ietf, default = b"\x44\x7b\x82en", b"\x44\x84\x82\x00\x01"
+    assert data.count(ietf) == 2, data.count(ietf)
+    f.seek(0)
+    f.write(data.replace(ietf, default))
+PY
 }
-f52() {  # Matroska written by FFmpeg, with two editions, one of ordered chapters, each with a title of its own (a TITLE tag aimed at the edition). mkvmerge gives the editions of a file it did not write new UIDs and drops those tags, and a job on one was refused over them. An English AAC 5.1 (so AC3 Forge lists it) and a German stereo track to drop.
+f52() {  # Matroska written by FFmpeg, with two editions, one of ordered chapters, each with a title of its own (a TITLE tag aimed at the edition and marked the default for its language). mkvmerge gives the editions of a file it did not write new UIDs and drops those tags, and a job on one was refused over them. An English AAC 5.1 (so AC3 Forge lists it) and a German stereo track to drop.
   local a=(); add a video_in "52 titled editions"; add a tone_in 440; add a tone_in 550
   "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 "${MKV[@]}" "$OUT/52 - titled editions.mkv"

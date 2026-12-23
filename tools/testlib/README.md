@@ -197,7 +197,10 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     brand (`major_brand`, `minor_version`, `compatible_brands`) and
     `encoder` and `software`, which muxers write for themselves, are left
     out, and `creation_time` counts as kept in the same second in an MP4,
-    which holds whole seconds. A conversion to MP4 under Tags an MP4 Can't
+    which holds whole seconds. FFmpeg shows a Matroska's tag in a language
+    twice, as `TITLE` and `TITLE-eng`, when the file spells out that it is
+    the default for that language, which MKVToolNix leaves out of what it
+    writes; the first counts as kept where the second is. A conversion to MP4 under Tags an MP4 Can't
     Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never
     `creation_time`. The worker makes the same comparison before a file is
@@ -235,9 +238,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     of those losses as an accepted loss. Anything else is a finding: a
     chapter that moved, one shown under a name it never had, a tag or a
     region that appeared, and any other loss in a file that stays Matroska.
-    File 52 has titles on its two editions, which mkvmerge drops with the
-    editions' UIDs in a file it did not write, and file 53 a track tagged
-    `fra`, which keeps it with FFmpeg. The same checks run after each revert, where every loss is a
+    File 52 has titles on its two editions, spelled out as above, which
+    mkvmerge drops with the editions' UIDs in a file it did not write, and
+    file 53 a track tagged `fra`, which keeps it with FFmpeg. The same checks run after each revert, where every loss is a
     finding: a revert writes the regions, the chapters and the tags back
     with mkvpropedit from its point, unless mkvmerge numbers the original's
     tracks differently from ffprobe, where it writes none. They run too

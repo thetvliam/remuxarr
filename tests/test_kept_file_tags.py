@@ -64,6 +64,18 @@ it stood (2833 tests) first:
   • compared to the minute                  → another second
   • rounded to the nearest second           → .5 and .999999
   • every tag compared to the second        → only the creation date
+
+A tag a Matroska marks as the default for its language is shown twice, and
+once after MKVToolNix has written it. Verified by mutation, 5 applied, 5
+killed, each surviving the whole suite as it stood (3865 tests) first:
+
+  • the rule left out, or the source's names
+    not matched whatever their case         → shown twice, and the real
+                                              files in
+                                              test_matroska_put_back.py
+  • the source's own value not compared     → swapped
+  • the output's not compared               → changed, gone
+  • any longer name taken for a language's  → another name
 """
 import asyncio
 import hashlib
@@ -108,6 +120,28 @@ def test_names_match_ignoring_case():
     assert lost_file_tags(_tags(TITLE="A Film"), _tags(title="A Film")) == []
     assert lost_file_tags(_tags(title="A Film"), _tags(TITLE="A Film")) == []
     assert lost_file_tags(_tags(TITLE="A Film"), _tags(title="a film")) == ["TITLE"]
+
+
+def test_a_tag_shown_twice_is_kept_where_it_is_still_shown_once():
+    """FFmpeg shows a tag marked the default for its language under its name
+    as well, and MKVToolNix writes no such mark."""
+    marked = _tags(**{"TITLE": "Presentation", "TITLE-eng": "Presentation"})
+
+    assert lost_file_tags(marked, _tags(**{"TITLE-eng": "Presentation"})) == []
+    # An MP4 holds a title in no language, so this is still what it loses.
+    assert lost_file_tags(marked, _tags(title="Presentation")) == ["TITLE-eng"]
+
+
+@pytest.mark.parametrize("source, output, lost", [
+    ({"TITLE": "A Film", "TITLE-eng": "A Film"}, {"TITLE-eng": "Another"}, ["TITLE", "TITLE-eng"]),
+    ({"TITLE": "A Film", "TITLE-eng": "A Film"}, {}, ["TITLE", "TITLE-eng"]),
+    # Two tags, not one shown twice.
+    ({"TITLE": "A Film", "TITLE-eng": "The Cut"}, {"TITLE-eng": "The Cut"}, ["TITLE"]),
+    ({"TITLE": "A Film", "TITLE-eng": "The Cut"}, {"TITLE-eng": "A Film"}, ["TITLE", "TITLE-eng"]),
+    ({"TITLE": "A Film", "TITLESORT": "A Film"}, {"TITLESORT": "A Film"}, ["TITLE"]),
+], ids=["changed", "gone", "another tag's value", "swapped", "another name"])
+def test_and_only_there(source, output, lost):
+    assert lost_file_tags(_tags(**source), _tags(**output)) == lost
 
 
 def test_a_tag_only_the_output_has_is_no_concern():

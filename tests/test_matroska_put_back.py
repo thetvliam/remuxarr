@@ -51,6 +51,7 @@ import pytest
 
 from app.config import settings as app_settings
 from app.core import mkvtoolnix as mkv
+from app.core.probe import probe_file
 from tests import test_forge_matroska_metadata as _fm
 from tests import test_kept_file_tags as _kt
 
@@ -126,6 +127,25 @@ def _film(folder, *, language, ordered=1, subtitle=False):
     for made in (font, srt, chapters, tags):
         made.unlink()
     return film
+
+
+def _mark_default(film, tags):
+    """
+    Mark this many tags as the default for their language (TagDefault 1), as
+    the user's file has its titles. Left out it means the same, so
+    MKVToolNix never writes it: it goes in over the TagLanguageBCP47 of "en"
+    beside it, which is as long. FFmpeg then shows each tag twice.
+    """
+    ietf, default = b"\x44\x7b\x82en", b"\x44\x84\x82\x00\x01"
+    data = film.read_bytes()
+    assert data.count(ietf) == tags
+    film.write_bytes(data.replace(ietf, default))
+
+
+def _shown(path):
+    """The file's own tags as ffprobe shows them."""
+    return {name: value for name, value in probe_file(str(path))["format"]["tags"].items()
+            if name.lower() not in ("encoder", "creation_time")}
 
 
 def _state(path):
@@ -205,6 +225,48 @@ def test_titles_on_the_editions_do_not_stop_a_job(rig):
     # mkvmerge writes a BCP 47 language beside every old one.
     assert [t[3] for t in after.pop("tracks")] == [t[3] for t in wanted.pop("tracks")]
     assert after == wanted
+
+
+@pytest.mark.parametrize("language, writer", [("eng", "mkvmerge"), ("fra", "Lavf")])
+def test_titles_marked_default_for_their_language_do_not_stop_one_either(rig, language, writer):
+    """The user's file as it is: refused over TITLE once the titles were
+    being put back, though they all were."""
+    _kt._set(rig, keep_audio_languages=["eng", "fre"])
+    film = _film(rig.library, language=language)
+    _mark_default(film, 2)
+    before = _state(film)
+    assert _shown(film)["TITLE"] == _shown(film)["TITLE-eng"] == "Presentation"
+
+    jobs, _ = _kt._scan_and_run(rig)
+
+    assert jobs == [("success", None)]
+    assert _writer(film).startswith(writer)
+    assert _state(film)["tags"] == _without_track(before, 2)["tags"]
+    assert (_shown(film)["TITLE"], _shown(film)["TITLE-eng"]) == ("The Collection", "Presentation")
+
+
+@pytest.mark.parametrize("how", ["job", "Forge"])
+def test_nor_does_such_a_tag_on_an_ordinary_film(rig, tmp_path, how):
+    """One English credit, no chapters. mkvmerge writes the job, for the
+    kept track's region."""
+    film = _fm._streams(rig.library / "Film.mkv", tmp_path, subtitle=False)
+    (tmp_path / "tags.xml").write_text(
+        "<Tags><Tag><Targets/><Simple><Name>DIRECTOR</Name><String>A. Person</String>"
+        "<TagLanguage>eng</TagLanguage></Simple></Tag></Tags>")
+    _fm._run("mkvpropedit", film, "--edit", "track:a1", "--set", "language-ietf=en-GB",
+             "--edit", "track:a2", "--set", "language=ger",
+             "--tags", f"global:{tmp_path / 'tags.xml'}")
+    _mark_default(film, 1)
+    assert _shown(film) == {"DIRECTOR": "A. Person", "DIRECTOR-eng": "A. Person"}
+
+    if how == "job":
+        assert _kt._scan_and_run(rig)[0] == [("success", None)]
+        assert _writer(film).startswith("mkvmerge")
+    else:
+        _kt._set(rig, keep_audio_languages=["eng", "ger"])
+        assert _fm._forge(rig, film, undo=True) == ("success", "undone")
+
+    assert _shown(film) == {"DIRECTOR-eng": "A. Person"}
 
 
 # ── Where nothing can be put back ────────────────────────────────────────────

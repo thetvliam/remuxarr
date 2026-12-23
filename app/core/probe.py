@@ -383,14 +383,27 @@ def lost_file_tags(source: dict | None, output: dict | None,
     holds under another name (mkvtoolnix.mp4_tags: the show's title, the
     season, the episode, the release date), and the MP4 key and value it
     comes back as: kept when the output has that.
+
+    A Matroska's tag in a language that is marked as the default for it is
+    shown twice, under its name and under its name with the language (TITLE
+    and TITLE-eng), and one with no such mark once, under the second. Left
+    out, the mark means the same, and MKVToolNix 104 leaves it out of all it
+    writes: a real file with a title on each of its editions was refused
+    every job as losing TITLE, and an ordinary film with one such tag every
+    AC3 Forge add. So a tag counts as kept when the source shows its value
+    with a language too, and the output still has that one.
     """
     def tags(probe_data):
         return ((probe_data or {}).get("format") or {}).get("tags") or {}
     kept = {key.lower(): value for key, value in tags(output).items()}
+    own = {key.lower(): value for key, value in tags(source).items()}
 
     def lost(key, value):
         name = key.lower()
         if name in REWRITTEN_TAGS or kept.get(name) == value:
+            return False
+        if any(other.startswith(f"{name}-") and shown == value and kept.get(other) == value
+               for other, shown in own.items()):
             return False
         moved = (kept_as or {}).get((name, value))
         if moved is not None and kept.get(moved[0]) == moved[1]:

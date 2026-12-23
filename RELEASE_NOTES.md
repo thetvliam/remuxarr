@@ -69,5 +69,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - Setting languages for many files at once no longer stops partway when one of them is settled elsewhere meanwhile, in another tab for instance. The files after it used to be left undone, with an error.
-- A job on a Matroska with titles on its chapter editions, as a film holding two named cuts can have, no longer fails saying it would lose tags. It depended on which program had made the file. Scans leave one that failed before alone, so press Retry on it in History.
+- A job on a Matroska with titles on its chapter editions, as a film holding two named cuts can have, no longer fails saying it would lose tags. It depended on which program had made the file.
+- A job or an AC3 Forge add on a Matroska no longer fails over a tag it keeps. Some files mark a tag in a language, such as an English title, as the default one, and Remuxarr took the mark going for the tag going.
+- Scans leave a file alone when its job failed for either reason, so press Retry on it in History. An AC3 Forge add can be queued again.
 - A Matroska that FFmpeg has to write, as when a track you keep is tagged `fra` or `deu`, no longer loses its regional languages, extra chapter editions and tags in a job.
