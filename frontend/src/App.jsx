@@ -30,7 +30,13 @@ import { ReleaseNotesModal } from "./components/ReleaseNotesModal";
 const PAGE_SCROLLER = { flex: 1, overflowY: "auto", scrollbarGutter: "stable" };
 
 /* ── Unsaved-changes navigation guard modal ─────────────────────────────── */
-const UnsavedChangesModal = ({ onKeep, onDiscard }) => {
+/* What each page that can be left with something unsaved says is lost. */
+const UNSAVED = {
+  settings: "You have unsaved settings changes. Leave without saving? Your changes will be lost.",
+  review: "You have answers you have not applied. Leave without applying? They will be lost.",
+};
+
+const UnsavedChangesModal = ({ page, onKeep, onDiscard }) => {
   const { palette, type, space, radius, surface } = useTheme();
   const panelRef = useRef(null);
 
@@ -113,7 +119,7 @@ const UnsavedChangesModal = ({ onKeep, onDiscard }) => {
     UNSAVED CHANGES
     </div>
     <div style={{ color: palette.text, fontSize: type.size.lg, lineHeight: type.leading.normal, marginBottom: space.xxl }}>
-    You have unsaved settings changes. Leave without saving? Your changes will be lost.
+    {UNSAVED[page]}
     </div>
     <div style={{ display: "flex", gap: space.md, justifyContent: "flex-end" }}>
     <button
@@ -181,8 +187,10 @@ export default function App() {
   } = useActions(data);
 
   /* ── Unsaved-changes navigation guard ─────────────────────────────────────
-   *  SettingsPage reports whether it has unsaved edits via onDirtyChange.
-   *  Two ways out of a dirty Settings page, both guarded:
+   *  SettingsPage and ReviewPage report whether they hold anything unsaved
+   *  via onDirtyChange (useUnsavedChanges), and report false as they unmount,
+   *  so `unsaved` is always about the page being shown.
+   *  Two ways out of a page with something unsaved, both guarded:
    *
    *  • Nav tab click → requestPage declines to route and opens the confirm
    *    modal instead.
@@ -191,17 +199,16 @@ export default function App() {
    *
    *  Switching CATEGORIES inside Settings doesn't route (edits are kept in
    *  state), so it isn't guarded. Refresh and tab close are a document unload,
-   *  which neither of these sees, and stay with the beforeunload handler
-   *  inside SettingsPage.
+   *  which neither of these sees, and stay with that hook's beforeunload
+   *  handler.
    *
    *  pendingNav records which kind is waiting, because discarding resolves
    *  them differently: a tab click still has to be performed, whereas a Back
    *  has to be re-issued so the entry it was heading for is the one reached. */
-  const [settingsDirty, setSettingsDirty] = useState(false);
-  const [pendingNav,    setPendingNav]    = useState(null);
+  const [unsaved,    setUnsaved]    = useState(false);
+  const [pendingNav, setPendingNav] = useState(null);
 
-  const wouldLoseEdits = (target) =>
-  page === "settings" && settingsDirty && target !== "settings";
+  const wouldLoseEdits = (target) => unsaved && target !== page;
 
   const requestPage = (target) => {
     if (wouldLoseEdits(target)) {
@@ -212,7 +219,7 @@ export default function App() {
   };
 
   /* Registered as an effect, not called inline: the predicate closes over
-   * `page` and `settingsDirty`, so it has to be replaced whenever either
+   * `page` and `unsaved`, so it has to be replaced whenever either
    * changes or Back would be answered using a stale reading of both. */
   useEffect(() => registerNavGuard((target) => {
     if (!wouldLoseEdits(target)) return false;
@@ -222,7 +229,6 @@ export default function App() {
 
   const discardAndLeave = () => {
     const nav = pendingNav;
-    setSettingsDirty(false);
     setPendingNav(null);
     if (nav?.kind === "page") setPage(nav.page);
     else if (nav?.kind === "back") leaveGuarded();
@@ -365,7 +371,7 @@ export default function App() {
             toast={toast}
             isMobile={isMobile}
             revertRefreshKey={revertRefreshKey}
-            onDirtyChange={setSettingsDirty}
+            onDirtyChange={setUnsaved}
             /* Two places in Settings delete rows the dashboard is still
                holding: Clear Database empties the queue, history, forge and
                revert tables, and removing orphaned entries deletes the same
@@ -390,7 +396,7 @@ export default function App() {
 
           {page === "review" && (
             <div style={PAGE_SCROLLER}>
-            <ReviewPage api={api} toast={toast} reviewRefreshKey={reviewRefreshKey} onReviewResolved={refreshAfterReviewResolved} />
+            <ReviewPage api={api} toast={toast} reviewRefreshKey={reviewRefreshKey} onReviewResolved={refreshAfterReviewResolved} onDirtyChange={setUnsaved} />
             </div>
           )}
 
@@ -415,11 +421,10 @@ export default function App() {
                 * densest page for theming: headers, inputs, selects,
                 * toggles, buttons, borders and badges all on one screen.
                 *
-                * onDirtyChange is a no-op rather than setSettingsDirty. The
-                * unsaved-changes guard keys off `page === "settings"`, so a
-                * preview instance reporting dirty would arm a guard that
-                * this route can never disarm, and leaving the editor would
-                * prompt about settings the user never opened.
+                * onDirtyChange is a no-op rather than setUnsaved. A preview
+                * instance reporting dirty would arm the unsaved-changes
+                * guard for this page, and leaving the editor would prompt
+                * about settings the user never opened.
                 *
                 * It loads real settings from the API. Without a backend
                 * running it renders its own error state, which is still
@@ -473,6 +478,7 @@ export default function App() {
     <Toasts items={toasts} isMobile={isMobile} />
             {pendingNav && (
               <UnsavedChangesModal
+              page={page}
               onKeep={() => setPendingNav(null)}
               onDiscard={discardAndLeave}
               />

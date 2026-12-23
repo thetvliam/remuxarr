@@ -5,6 +5,7 @@ import { EmptyState } from "../atoms/EmptyState";
 import { ReviewCard } from "./ReviewCard";
 import { LanguageReviews } from "./LanguageReviews";
 import { AcknowledgedSection } from "./AcknowledgedSection";
+import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * MANUAL REVIEW PAGE
@@ -77,6 +78,13 @@ const isDecided = (group, staged) =>
         return (group.tracks || []).every((_t, slot) =>
             (own[slot] ?? staged?.answers?.[slot]) !== undefined);
     });
+
+/* Whether anything has been chosen on a card, decided or not: a skip, or an
+ * answer for one track, the card's or a single file's. */
+const hasChoices = staged =>
+    !!staged && (staged.skipped
+        || [staged.answers, ...Object.values(staged.files)]
+            .some(answers => Object.keys(answers).length > 0));
 
 /* What a card's outcome line was worked out for, besides its answers: which
  * files, their stream numbers, and each file as last probed. A file replaced
@@ -211,7 +219,8 @@ const withRefusals = (group, line, errors) => {
         + `The others: ${line}`;
 };
 
-export const ReviewPage = ({ api, toast, reviewRefreshKey = 0, onReviewResolved }) => {
+export const ReviewPage = ({ api, toast, reviewRefreshKey = 0, onReviewResolved,
+                             onDirtyChange }) => {
     const { palette, type, space, radius } = useTheme();
 
     /* The languages both lists' boxes offer, loaded once for the two. Without
@@ -494,6 +503,13 @@ export const ReviewPage = ({ api, toast, reviewRefreshKey = 0, onReviewResolved 
     const decidedFiles = decidedCards.reduce((n, g) => n + g.files.length, 0);
     const skippedFiles = skippedCards.reduce((n, g) => n + g.files.length, 0);
 
+    /* What leaving the page would lose: choices on the cards shown, and the
+     * language lists' answers. Not what a running Apply has taken, as
+     * LanguageReviews says of its own. */
+    const [languagesWaiting, setLanguagesWaiting] = useState(false);
+    const cardsWaiting = !applying && groups.some(g => hasChoices(staged[g.key]));
+    useUnsavedChanges(cardsWaiting || languagesWaiting, onDirtyChange);
+
     const apply = async () => {
         setApplying(true);
         const body = {
@@ -643,7 +659,8 @@ export const ReviewPage = ({ api, toast, reviewRefreshKey = 0, onReviewResolved 
         )}
 
         <LanguageReviews api={api} toast={toast} reviewRefreshKey={reviewRefreshKey}
-        onReviewResolved={onReviewResolved} languageChoices={languageChoices} />
+        onReviewResolved={onReviewResolved} onWaitingChange={setLanguagesWaiting}
+        languageChoices={languageChoices} />
         {/* Last, and hidden when empty. It is a record of past decisions
           * rather than work waiting, so it must not push the two language
           * lists down the page on the libraries that have none. */}

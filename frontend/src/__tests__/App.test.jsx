@@ -623,3 +623,110 @@ describe("App — language answers applied on the Review page", () => {
     expect(await screen.findByText("Languages set on 1 file")).toBeTruthy();
   });
 });
+
+/* A page left with something unsaved is asked about first, by a nav tab and by
+ * Back: Settings' edits, and what is chosen on the Review page and not
+ * applied. What Review counts is ReviewPage.test.jsx's; this is the way from
+ * there to the question, and back out of it. With the browser's real history,
+ * as for the log's full screen above.
+ *
+ * Mutants recorded in useUnsavedChanges.test.js. */
+describe("App — leaving a page with something unsaved", () => {
+  const ROW = { id: 1, file_id: 7, filename: "ep7.mkv", path: "/tv/ep7.mkv", stream_index: 1,
+                detected_language: "und", flagged_at: "t1", file_added_at: "t7" };
+  const SCHEMA = [{ key: "skip_extras", type: "boolean", label: "Skip Extras", group: "Library", default: true }];
+  // Waits for what the page it opens loads.
+  const nav = name => act(async () => {
+    fireEvent.click(screen.getByRole("button", { name, exact: true }));
+  });
+  const back = () => act(async () => {
+    window.history.back();
+    await new Promise(r => setTimeout(r, 30));
+  });
+  const asked = () => screen.queryByRole("dialog");
+  const SETTINGS_WORDS = "You have unsaved settings changes. Leave without saving? Your changes will be lost.";
+  const REVIEW_WORDS = "You have answers you have not applied. Leave without applying? They will be lost.";
+
+  beforeEach(() => {
+    stubViewport(1280);
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true, status: 200,
+      json: async () => {
+        const u = String(url);
+        if (u.includes("/api/settings/schema")) return SCHEMA;
+        if (/\/api\/settings\/?$/.test(u)) return { skip_extras: true };
+        if (u.includes("/api/audio-language-review/")) return { total: 1, items: [{ ...ROW }] };
+        return emptyAnswer(url);
+      },
+    })));
+  });
+
+  /** From the dashboard to Review, with one answer marked there. */
+  const openReview = async ({ answered = true } = {}) => {
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("Queue is empty");
+    await nav("REVIEW");
+    const row = await screen.findByRole("checkbox", { name: /Stream 1/ });
+    if (!answered) return;
+    fireEvent.click(row);
+    fireEvent.click(screen.getAllByRole("button", { name: /^SET LANGUAGE/ })[0]);
+  };
+
+  it("asks on a tab, in Review's words; keeping stays, with the answer", async () => {
+    await openReview();
+    await nav("DASHBOARD");
+    expect(asked()).toHaveTextContent(REVIEW_WORDS);
+
+    fireEvent.click(screen.getByRole("button", { name: "KEEP EDITING" }));
+    expect(asked()).toBeNull();
+    expect(window.location.hash).toBe("#review");
+    expect(screen.getByRole("button", { name: "Apply: 1 set" })).toBeInTheDocument();
+  });
+
+  it("leaves when told to, and asks no more after that", async () => {
+    await openReview();
+    await nav("DASHBOARD");
+    fireEvent.click(screen.getByRole("button", { name: "DISCARD CHANGES" }));
+    expect(await screen.findByText("Queue is empty")).toBeTruthy();
+
+    await nav("FORGE");
+    expect(asked()).toBeNull();
+    expect(window.location.hash).toBe("#forge");
+  });
+
+  it("asks on Back, and goes back when told to", async () => {
+    await openReview();
+    await back();
+    expect(asked()).toHaveTextContent(REVIEW_WORDS);
+    expect(window.location.hash).toBe("#review");
+
+    fireEvent.click(screen.getByRole("button", { name: "DISCARD CHANGES" }));
+    expect(await screen.findByText("Queue is empty")).toBeTruthy();
+    expect(window.location.hash).toBe("#dashboard");
+  });
+
+  it("asks nothing when nothing is chosen", async () => {
+    await openReview({ answered: false });
+    await nav("DASHBOARD");
+    expect(asked()).toBeNull();
+    expect(await screen.findByText("Queue is empty")).toBeTruthy();
+  });
+
+  it("asks about settings in Settings' words", async () => {
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("Queue is empty");
+    await nav("SETTINGS");
+    fireEvent.click(await screen.findByRole("switch", { name: "Skip Extras" }));
+    await nav("DASHBOARD");
+    expect(asked()).toHaveTextContent(SETTINGS_WORDS);
+  });
+
+  it("asks nothing about the settings shown in the theme editor's preview", async () => {
+    window.history.replaceState(null, "", "/#themes");
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByRole("switch", { name: "Skip Extras" }));
+    await nav("DASHBOARD");
+    expect(asked()).toBeNull();
+    expect(window.location.hash).toBe("#dashboard");
+  });
+});

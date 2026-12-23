@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTheme, alpha, ALPHA } from "../../theme";
 import { Btn } from "../atoms/Btn";
 import { AudioLanguageReviewSection } from "./AudioLanguageReviewSection";
@@ -78,7 +78,7 @@ const outcome = (data, sentConfirmed) => {
 };
 
 export const LanguageReviews = ({ api, toast, reviewRefreshKey, onReviewResolved,
-                                  languageChoices }) => {
+                                  onWaitingChange, languageChoices }) => {
     const { palette, space } = useTheme();
     const [audio, setAudio] = useState(NO_ANSWERS);
     const [subtitle, setSubtitle] = useState(NO_ANSWERS);
@@ -87,6 +87,12 @@ export const LanguageReviews = ({ api, toast, reviewRefreshKey, onReviewResolved
     const count = which => Object.keys(audio[which]).length + Object.keys(subtitle[which]).length;
     const languages = count("languages");
     const confirmed = count("confirmed");
+
+    /* For ReviewPage, which asks before the page is left with answers in it.
+     * Not while Apply runs: they are on their way, and are carried out whether
+     * or not the page is still open. */
+    const waiting = languages + confirmed > 0 && !applying;
+    useEffect(() => { onWaitingChange?.(waiting); }, [waiting, onWaitingChange]);
 
     const discard = () => { setAudio(NO_ANSWERS); setSubtitle(NO_ANSWERS); };
 
