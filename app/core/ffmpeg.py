@@ -1425,7 +1425,8 @@ async def execute_ffmpeg(
     # Handed temp_output, not output_path — see execute_ffmpeg_combined's
     # identical wrapper for why the distinction matters on an in-place remux.
     async def _before_staging() -> str | None:
-        return await before_staging(temp_output)
+        await _put_back_after_ffmpeg(input_path, temp_output, decision, all_tracks, job_id)
+        return await before_staging(temp_output) if before_staging else None
 
     try:
         result = await run_staged_subprocess(
@@ -1434,7 +1435,7 @@ async def execute_ffmpeg(
             on_progress_line=on_progress_line,
             stderr_tail_lines=30,
             timeout_seconds=timeout_seconds,
-            before_staging=_before_staging if before_staging else None,
+            before_staging=_before_staging,
             on_staging_progress=_staging_progress(progress_callback),
             before_swap=before_swap,
             on_swap_ready=on_swap_ready,
@@ -1849,7 +1850,8 @@ async def execute_ffmpeg_combined(
     # (and for an in-place remux still holds the ORIGINAL, which is the
     # opposite of what a caller asking for "the output" wants).
     async def _before_staging() -> str | None:
-        return await before_staging(temp_main)
+        await _put_back_after_ffmpeg(input_path, temp_main, decision, all_tracks, job_id)
+        return await before_staging(temp_main) if before_staging else None
 
     try:
         result = await run_staged_subprocess(
@@ -1858,7 +1860,7 @@ async def execute_ffmpeg_combined(
             on_progress_line=on_progress_line,
             stderr_tail_lines=30,
             timeout_seconds=timeout_seconds,
-            before_staging=_before_staging if before_staging else None,
+            before_staging=_before_staging,
             on_staging_progress=_staging_progress(progress_callback),
             before_swap=before_swap,
             on_swap_ready=on_swap_ready,
@@ -1936,6 +1938,7 @@ class MkvmergePlan:
     date_utc: int | None        # the source's DateUTC as stored, None for none
     kept: list[int]
     retagged: dict[int, str]
+    input_path: str
     # The attachments the output holds, by mkvmerge's ids; None for all.
     attachments: list[int] | None = None
 
@@ -1984,7 +1987,7 @@ async def plan_mkvmerge(input_path: str, decision: ProcessingDecision,
                     job_id, "; ".join(reasons), "; ".join(stopped))
         return None
     logger.info("Job %d: remuxing with mkvmerge, which keeps %s", job_id, "; ".join(reasons))
-    return MkvmergePlan(reasons, info, probe, date_utc, kept, retagged, attachments)
+    return MkvmergePlan(reasons, info, probe, date_utc, kept, retagged, input_path, attachments)
 
 
 def _tracks_of(probe: dict) -> dict[int, dict]:
@@ -1993,12 +1996,46 @@ def _tracks_of(probe: dict) -> dict[int, dict]:
             and not (s.get("disposition") or {}).get("attached_pic")}
 
 
+async def _put_back_after_ffmpeg(input_path: str, produced: str, decision: ProcessingDecision,
+                                 all_tracks: list[dict], job_id: int) -> None:
+    """
+    After FFmpeg wrote a Matroska from a Matroska that mkvmerge would have
+    kept more of (mkvtoolnix.benefits), write that back with mkvpropedit
+    (mkvtoolnix.put_back_after_job). It stops no job by itself: with nothing
+    put back the output is as FFmpeg wrote it, with the reason in the log,
+    and the worker refuses the one loss that changes what plays
+    (worker.LOST_PLAY_ORDER).
+    """
+    if not (decision.source_container == decision.target_container == "mkv"
+            and mkvtoolnix.available()):
+        return
+
+    def put_back() -> tuple[list[str], str | None]:
+        info = mkvtoolnix.read_matroska(input_path)
+        if info is None:
+            return [], None
+        kept = mkvtoolnix.kept_track_ids(decision, all_tracks)
+        retagged = mkvtoolnix.retagged_languages(decision)
+        reasons = mkvtoolnix.benefits(info, kept, retagged)
+        return reasons, (mkvtoolnix.put_back_after_job(input_path, produced, kept, retagged)
+                         if reasons else None)
+
+    reasons, problem = await asyncio.get_running_loop().run_in_executor(None, put_back)
+    if problem:
+        logger.warning("Job %d: FFmpeg dropped %s, not put back: %s",
+                       job_id, "; ".join(reasons), problem)
+    elif reasons:
+        logger.info("Job %d: put back what FFmpeg drops: %s", job_id, "; ".join(reasons))
+
+
 def _finish_mkvmerge_output(plan: MkvmergePlan, produced: str) -> str | None:
     """
-    Put the source's date on mkvmerge's output, then check the output for
-    what mkvmerge could have written differently from FFmpeg. None when it
-    holds what the job planned; otherwise what is wrong, and the job runs
-    through FFmpeg instead. Synchronous: it probes, so run it off the loop.
+    Put the source's date on mkvmerge's output, and the tags it dropped
+    where any was aimed at an edition (mkvtoolnix.put_back_after_job), then
+    check the output for what mkvmerge could have written differently from
+    FFmpeg. None when it holds what the job planned; otherwise what is
+    wrong, and the job runs through FFmpeg instead. Synchronous: it probes,
+    so run it off the loop.
 
     Checked: the tracks the plan keeps, in its order, each with the
     language tag the source wrote (or the one the job gives it) and the
@@ -2006,6 +2043,14 @@ def _finish_mkvmerge_output(plan: MkvmergePlan, produced: str) -> str | None:
     kept track had, which is the point of using mkvmerge at all. The job's
     own checks of the file's tags and Dolby Vision follow in the worker.
     """
+    if any("edition" in tag.aims for tag in plan.info.tags):
+        problem = mkvtoolnix.put_back_after_job(plan.input_path, produced,
+                                                plan.kept, plan.retagged)
+        if problem:
+            # Not a reason to run FFmpeg, which would drop the editions as
+            # well. The job's own check of the tags refuses the output.
+            logger.warning("mkvmerge dropped tags aimed at chapter editions of %s, not "
+                           "put back: %s", plan.input_path, problem)
     try:
         if plan.date_utc is not None:
             mkvtoolnix.write_date_utc(produced, plan.date_utc)

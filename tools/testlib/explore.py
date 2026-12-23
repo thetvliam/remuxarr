@@ -272,6 +272,9 @@ _UNCOPYABLE_AUDIO = ("audio that cannot be copied is not re-encoded: README.md, 
 # A job or a Forge run whose output would lose some of the file's own tags
 # fails and leaves the file alone, rather than drop them. Not the date the
 # file says it was made, which is written back on purpose (_loses_its_date).
+# Nor on a file that stays Matroska, which holds any tag: a job on a file with
+# titles on its editions, and every scan after, was refused over what mkvmerge
+# had dropped, and listed here.
 _LOST_TAGS = ("a file's own tags are not dropped: app/core/worker.py, "
               "_lost_tags_error; app/core/probe.py, lost_file_tags")
 
@@ -883,12 +886,12 @@ _MKV_ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
 # Measured with FFmpeg n8.1.3: a Matroska it writes keeps each track's old
 # code and no BCP 47 one, the first edition's top-level chapters with one
 # name each (the last, or the TITLE of a tag aimed at the chapter) and no
-# chapter language, and no tag at another level.
-_FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file with no regional or script "
-                    "language, one chapter edition, no nested chapters, one name per "
-                    "chapter (a chapter's TITLE tag, if it has one), no chapter "
-                    "language and no tags at other levels (measured with n8.1.3): "
-                    "tools/testlib/README.md, checks 31 to 33")
+# chapter language, and no tag at another level. A job puts all of it back
+# (mkvtoolnix.put_back_after_job) when it lost any of it but the chapters'
+# languages, so those alone are what a job may still lose.
+_FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file's chapters with no language "
+                    "(measured with n8.1.3), and a job that lost nothing else puts "
+                    "nothing back: tools/testlib/README.md, checks 31 to 33")
 _MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
                    "levels, and FFmpeg writes no regional language into one: "
                    "README.md, Features, Container remuxing")
@@ -1356,7 +1359,9 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
                      retagged: Collection[int] = frozenset()) -> None:
     """Checks 31 to 33 between a Matroska original (was) and a file made
     from it (now): each kind of loss FFmpeg is known for is listed with
-    why, anything else is a finding (every loss, with why None). kept is
+    why, anything else is a finding (every loss, with why None, and every
+    one but the chapters' languages alone in a Matroska a job had FFmpeg
+    write). kept is
     the original's tracks the
     file should still hold, by id (None for all of them), and retagged those
     of them the plan gives another language."""
@@ -1367,7 +1372,8 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
                 value for _, aim, name, value, _ in was["tags"]
                 if name == "TITLE" and "chapter" in aim.split("+")))),
             (33, tag_losses(was["tags"], now["tags"]))):
-        if losses and why is None:
+        if losses and (why is None or (why == _FFMPEG_MATROSKA and any(
+                not loss.endswith(" chapter language(s)") for loss in losses))):
             find(check, source, f"lost {', '.join(losses)} {where}")
         elif losses:
             known.append({"file": rel_source, "lost": ", ".join(losses), "why": why})
@@ -1594,6 +1600,10 @@ def run_child(spec_path: str) -> None:
                                         "though which tags an MP4 would lose was known "
                                         f"before it ran: {', '.join(foreseen) or 'none'}")
                         continue
+                    if not wrote_mp4 and media.container == "mkv":
+                        find(1, source, f"job refused over its own tags ({lost.rstrip('.')}), "
+                                        "though a Matroska can hold them")
+                        continue
                     known.append({"file": rel(source), "lost": "job refused",
                                   "why": f"{_LOST_TAGS} ({lost})"})
                     entry["refused"] = True
@@ -1745,7 +1755,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
             job = db.get(Ac3ForgeJob, j["job"])
             # 20. Every add succeeds.
             if (job.status == "failed" and (job.error_message or "").startswith(worker.LOST_TAGS)
-                    and not _loses_its_date(job.error_message)):
+                    and not _loses_its_date(job.error_message) and j["pre_meta"] is None):
                 known.append({"file": rel(j["path"]), "lost": "Forge add refused",
                               "why": f"{_LOST_TAGS} "
                                      f"({job.error_message.split('It would lose: ')[-1]})"})

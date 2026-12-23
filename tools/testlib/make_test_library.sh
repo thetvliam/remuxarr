@@ -44,6 +44,7 @@ FFMPEG="${FFMPEG:-ffmpeg}"
 FFPROBE="${FFPROBE:-ffprobe}"
 PYTHON="${PYTHON:-python3}"
 MKVMERGE="${MKVMERGE:-mkvmerge}"
+MKVPROPEDIT="${MKVPROPEDIT:-mkvpropedit}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 FONT=""; PGS_IN=""; VOBSUB_IN=""; DUR=6; FORCE=0; OUT=""
@@ -71,6 +72,7 @@ command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
+command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
 for helper in make_pgs.py corrupt_aac.py make_chpl.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
@@ -767,8 +769,47 @@ XML
   "$MKVMERGE" -q --no-date -o "$OUT/51 - ordered chapters.mkv" --chapters "$A/f51_chapters.xml" \
     --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f51.mkv"
 }
+two_cuts() {   # two_cuts FILE.mkv: file 51's chapters, and a title on each edition, put with mkvpropedit into a file FFmpeg wrote
+  local half end; half="$(hms $(( DUR / 2 )))"; end="$(hms "$DUR")"
+  cat > "$1.chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionUID>5201</EditionUID><EditionFlagDefault>1</EditionFlagDefault><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>521</ChapterUID><ChapterTimeStart>${half}</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>The film</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry><EditionUID>5202</EditionUID>
+  <ChapterAtom><ChapterUID>522</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Everything</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  cat > "$1.tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue><EditionUID>5202</EditionUID></Targets>
+  <Simple><Name>TITLE</Name><String>Full Transfer</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue><EditionUID>5201</EditionUID></Targets>
+  <Simple><Name>TITLE</Name><String>Presentation</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+</Tags>
+XML
+  "$MKVPROPEDIT" -q "$1" --chapters "$1.chapters.xml" --tags global:"$1.tags.xml" >/dev/null
+  rm -- "$1.chapters.xml" "$1.tags.xml"
+}
+f52() {  # Matroska written by FFmpeg, with two editions, one of ordered chapters, each with a title of its own (a TITLE tag aimed at the edition). mkvmerge gives the editions of a file it did not write new UIDs and drops those tags, and a job on one was refused over them. An English AAC 5.1 (so AC3 Forge lists it) and a German stereo track to drop.
+  local a=(); add a video_in "52 titled editions"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 "${MKV[@]}" "$OUT/52 - titled editions.mkv"
+  two_cuts "$OUT/52 - titled editions.mkv"
+}
+f53() {  # File 52 with its default track French and tagged fra, which mkvmerge would write back as fre, so where it is kept FFmpeg writes the file. That dropped the second edition and the ordered flag, and the next re-check made the file an MP4.
+  local a=(); add a video_in "53 editions written by ffmpeg"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=fra -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 "${MKV[@]}" "$OUT/53 - editions written by ffmpeg.mkv"
+  two_cuts "$OUT/53 - editions written by ffmpeg.mkv"
+}
 
-for n in $(seq -w 1 51); do
+for n in $(seq -w 1 53); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

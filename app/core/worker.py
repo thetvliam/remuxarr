@@ -902,14 +902,29 @@ LOST_DOLBY_VISION = (
 )
 
 
+# What the same run is recorded as failing with when its output would lose
+# the order its chapters play it in (mkvtoolnix.has_ordered_chapters).
+# mkvpropedit writes them back after FFmpeg drops them
+# (mkvtoolnix.put_back_after_job, put_back_after_forge), so this is met only
+# where that failed. Without it the file came out playing straight through,
+# and the next re-check, finding no ordered chapters, made it an MP4. A scan
+# does not queue it again unchanged, as for LOST_TAGS: the same run would
+# fail the same way.
+LOST_PLAY_ORDER = (
+    "Writing this file would lose the order its chapters play it in, and "
+    "Remuxarr does not drop it. The file has been left as it was."
+)
+
+
 async def _lost_tags_error(input_path: str, produced_path: str,
                            dropped=()) -> str | None:
     """
     None when the finished output keeps every one of the source's own tags,
-    and every video stream's Dolby Vision record, or else the error that
-    stops the run before the source is touched (probe.lost_file_tags,
-    probe.lost_dolby_vision). Run in the staging hook, where both files
-    exist and nothing has been written over.
+    every video stream's Dolby Vision record, and the order a Matroska's
+    chapters play it in, or else the error that stops the run before the
+    source is touched (probe.lost_file_tags, probe.lost_dolby_vision,
+    mkvtoolnix.has_ordered_chapters). Run in the staging hook, where both
+    files exist and nothing has been written over.
 
     dropped are tags the job may lose, a conversion to MP4 under
     mp4_lost_tag_handling "drop_tags" (ProcessingDecision.dropped_tags):
@@ -930,10 +945,15 @@ async def _lost_tags_error(input_path: str, produced_path: str,
     lost = lost_dolby_vision(source, output)
     if lost:
         return f"{LOST_DOLBY_VISION} It would lose: {', '.join(lost)}."
+    from_matroska = "matroska" in ((source.get("format") or {}).get("format_name") or "")
+    if from_matroska and await loop.run_in_executor(
+            None, mkvtoolnix.has_ordered_chapters, input_path):
+        if not await loop.run_in_executor(None, mkvtoolnix.has_ordered_chapters, produced_path):
+            return LOST_PLAY_ORDER
     # A Matroska written as an MP4 holds some of its tags under the MP4's
     # names (mkvtoolnix.mp4_tags), which the job wrote there.
     kept_as = {}
-    if ("matroska" in ((source.get("format") or {}).get("format_name") or "")
+    if (from_matroska
             and "mp4" in ((output.get("format") or {}).get("format_name") or "")):
         kept_as = (await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)).kept_as
     lost = [tag for tag in lost_file_tags(source, output, kept_as) if tag not in dropped]

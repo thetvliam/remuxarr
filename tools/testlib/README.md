@@ -125,7 +125,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
    wrote an MP4 and the tags an MP4 would lose were known before it ran
    (the file's `mp4_lost_tags` column holds a list, not null): Tags an MP4
    Can't Hold decides about those, so a job should never meet them, and
-   the refusal is left to stop only what could not be found out.
+   the refusal is left to stop only what could not be found out. And it is
+   a finding when the file stays Matroska, which can hold any tag. A job
+   refused as losing the order its chapters play it in is a finding too.
 2. Every output probes, and its video and audio decode without an error.
 3. Every input stream is in the output, dropped by a planned action or
    extracted to a sidecar, and the chapters survive. Every stream the job
@@ -226,12 +228,16 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     edition's top-level chapters with one name each (the last, or the TITLE
     of a tag aimed at that chapter, which it shows as the chapter's name)
     and no chapter language, and no tag at another level. A job whose
-    output FFmpeg wrote (check 34 says when that is right) lists each of
-    those losses as an accepted loss, as does a conversion to MP4, which
-    holds a flat list of chapters and no tag levels. Anything else is a
-    finding: a chapter that moved, one shown under a name it never had, a
-    tag or a region that appeared, and any loss at all in a file mkvmerge
-    wrote. The same checks run after each revert, where every loss is a
+    output FFmpeg wrote (check 34 says when that is right) writes all of it
+    back with mkvpropedit when it lost any of it but the chapters'
+    languages, so those alone are an accepted loss there. A conversion to
+    MP4, which holds a flat list of chapters and no tag levels, lists each
+    of those losses as an accepted loss. Anything else is a finding: a
+    chapter that moved, one shown under a name it never had, a tag or a
+    region that appeared, and any other loss in a file that stays Matroska.
+    File 52 has titles on its two editions, which mkvmerge drops with the
+    editions' UIDs in a file it did not write, and file 53 a track tagged
+    `fra`, which keeps it with FFmpeg. The same checks run after each revert, where every loss is a
     finding: a revert writes the regions, the chapters and the tags back
     with mkvpropedit from its point, unless mkvmerge numbers the original's
     tracks differently from ffprobe, where it writes none. They run too
@@ -311,7 +317,8 @@ route function, and the worker runs the Forge jobs:
 
 20. Every add succeeds, and nothing logs an exception. An add refused over
     the file's own tags is an accepted loss, as in check 1, unless one of
-    them is `creation_time`, which Forge writes back too.
+    them is `creation_time`, which Forge writes back too, or the file is a
+    Matroska.
 21. The file gains exactly one AC3 5.1 track carrying Forge's marker, placed
     after the last audio track, and every other stream is as it was (the
     same comparison as check 11, with every packet checksum equal: an add
@@ -432,10 +439,10 @@ leaves the file as it was, except over its creation date, which both write
 back. A job finds the tags an MP4 would lose before it runs and does what
 Tags an MP4 Can't Hold says, so the refusal is accepted only where they
 could not be found out, or where the job kept a container other than MP4
-(check 1), and a conversion under `drop_tags` that loses tags found that
-way, and no others, is listed too (check 30). What FFmpeg drops from a
-Matroska file and an MP4 cannot hold (checks 31 to 33) is listed too, as
-the root README says for a conversion and a revert. These are listed
+and Matroska (check 1), and a conversion under `drop_tags` that loses tags found that
+way, and no others, is listed too (check 30). What an MP4 cannot hold of a
+Matroska file (checks 31 to 33) is listed too, as the root README says for
+a conversion and a revert. These are listed
 under "Accepted losses" with where each decision is recorded, and do not
 count as findings. Add to
 `KNOWN_LOSSES` in `explore.py` only when the decision is written down

@@ -14,9 +14,10 @@ FFmpeg n8.1.3, a remux that removed one track lost:
   • every tag at a level other than the film's (a collection's TITLE at 70)
     and every tag aimed at a chapter.
 
-mkvmerge 104.0 kept all of it. It is not used for every Matroska job,
-because it also changes what FFmpeg leaves alone, measured over the
-generated test library and files built for these cases:
+mkvmerge 104.0 kept all of it, and drops only a tag aimed at an edition, in a
+file it did not write itself (put_back_after_job). It is not used for every
+Matroska job, because it also changes what FFmpeg leaves alone, measured over
+the generated test library and files built for these cases:
 
   • it writes back its own reading of a track's old language code: en as
     eng, fra as fre, deu as ger, undefined as und;
@@ -27,7 +28,8 @@ generated test library and files built for these cases:
     mkvpropedit, the obvious way to put the date back, drops its fraction;
   • it copies an HEVC stream's parameter sets into its keyframes (the
     decoded frames are bit for bit the same), adds a BCP 47 tag beside every
-    old code, and gives chapters new UIDs.
+    old code, and gives the chapters and editions of a file it did not write
+    itself new UIDs.
 
 So a file goes to mkvmerge only when it holds something FFmpeg would drop
 that the job keeps (benefits) and none of the measured changes can reach it
@@ -37,8 +39,9 @@ benefits counts on its own.
 
 This module decides and builds the command; ffmpeg.plan_mkvmerge and
 _run_mkvmerge put it in a job's path, with FFmpeg behind it. It also puts a
-reverted file's Matroska properties back with mkvpropedit
-(write_matroska_record), which edits the headers in place.
+file's Matroska properties back with mkvpropedit, which edits the headers in
+place (write_matroska_record): after a revert, after an AC3 Forge run, and
+after a job, where FFmpeg wrote it all the same (put_back_after_job).
 """
 from __future__ import annotations
 
@@ -687,6 +690,58 @@ def put_back_after_forge(input_path: str, produced_path: str, *,
     return write_matroska_record(produced_path, after, RecordToWrite(
         languages=languages, track_uids=uids or None, attachments=record["attachments"],
         info=record["info"], chapters=record["chapters"], tags=tags))
+
+
+def put_back_after_job(input_path: str, produced_path: str, kept: Sequence[int],
+                       retagged: dict[int, str]) -> str | None:
+    """
+    Put back into a job's Matroska output what the tool that wrote it dropped
+    of the Matroska it was made from, as put_back_after_forge does for AC3
+    Forge: the tracks' BCP 47 languages and UIDs, the attachments' UIDs, the
+    segment's title and UIDs, the chapters and the tags. kept is the source's
+    tracks the job keeps, in the output's order (kept_track_ids), and
+    retagged those it gives another language (retagged_languages), which do
+    not get their old one back. Tags aimed at a track the job drops go with
+    it.
+
+    For a file FFmpeg wrote though mkvmerge would have kept more (blockers,
+    or its attempt thrown away): one with ordered chapters lost them, its
+    next re-check found none, and the file became an MP4. And for one
+    mkvmerge wrote with tags aimed at an edition, a cut's own title. mkvmerge
+    104.0 gives editions new UIDs, and drops the tags aimed at them, in every
+    file whose writing application does not name it, so the job was refused
+    over the lost title (worker._lost_tags_error).
+
+    None when written; otherwise the reason nothing, or not everything, was.
+    """
+    from app.core.probe import ProbeError, probe_file
+
+    if not shutil.which(app_settings.MKVPROPEDIT_PATH):
+        return "mkvpropedit was not found"
+    try:
+        before = probe_file(input_path, app_settings.FFPROBE_PATH)
+        after = probe_file(produced_path, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"it could not be read: {exc}"
+    record = matroska_record(input_path, before)
+    if record is None or record["languages"] is None or record["track_uids"] is None:
+        return "mkvmerge could not read its tracks, or numbers them differently from ffprobe"
+    now = [s["index"] for s in after.get("streams", [])
+           if s.get("codec_type") in ("video", "audio", "subtitle")
+           and not (s.get("disposition") or {}).get("attached_pic")]
+    if len(now) != len(kept):
+        return "its tracks do not pair with the output's"
+    to = dict(zip(kept, now))
+    tags = record["tags"]
+    gone = {uid for index, uid in record["track_uids"].items() if uid and index not in to}
+    if tags and gone:
+        tags = _forge_tags(tags, [], gone)
+    return write_matroska_record(produced_path, after, RecordToWrite(
+        languages={to[k]: v for k, v in record["languages"].items()
+                   if v and k in to and k not in retagged},
+        track_uids={to[k]: v for k, v in record["track_uids"].items() if v and k in to},
+        attachments=record["attachments"], info=record["info"],
+        chapters=record["chapters"], tags=tags))
 
 
 def _aimed_at(tag: ET.Element) -> set[int]:

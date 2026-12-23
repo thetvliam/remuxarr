@@ -66,7 +66,7 @@ class ScanStats:
     errors:        int = 0
     removed:       int = 0   # records removed: file gone from disk, or now excluded
     excluded:      int = 0   # files the exclude settings passed over this scan
-    held:          int = 0   # not queued again: audio cannot be copied, or tags would be lost (_held_back)
+    held:          int = 0   # not queued again: a job on it was refused and would be again (_held_back)
     cancelled:     bool = False   # True if the scan was stopped early by the user
 
 
@@ -1299,7 +1299,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     """
     Whether a scan leaves this file unqueued: its newest job failed because
     its audio cannot be copied, or because the output would have lost some
-    of the file's own tags, and the plan now is the plan that job ran.
+    of the file's own tags or the order its chapters play it in, and the
+    plan now is the plan that job ran.
 
     The caller has already checked that the file's size is unchanged on
     disk and that the call is a scan's. Its date is not asked: Sonarr and
@@ -1311,7 +1312,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     (worker._explain_failure), and the job fails again, at the cost of an
     FFmpeg run and another failed entry in History, on every such scan.
     Nor for lost tags: the same plan writes the same container, which can
-    hold the same tags as before (worker._lost_tags_error).
+    hold the same tags as before (worker._lost_tags_error), nor for a lost
+    playing order, from the same check.
 
     Any change is worth another try, so it is queued after one: a new file,
     one whose size differs (the caller's check), or a plan that differs, such as a keep list that
@@ -1324,7 +1326,7 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     the failure is no longer what the file last did.
     """
     # worker imports this module, so its messages are fetched when asked for.
-    from app.core.worker import LOST_TAGS, UNCOPYABLE_AUDIO
+    from app.core.worker import LOST_PLAY_ORDER, LOST_TAGS, UNCOPYABLE_AUDIO
 
     newest = (
         db.query(QueueItem)
@@ -1333,7 +1335,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
         .first()
     )
     if (newest is None or newest.status != "failed"
-            or not (newest.error_message or "").startswith((UNCOPYABLE_AUDIO, LOST_TAGS))):
+            or not (newest.error_message or "").startswith(
+                (UNCOPYABLE_AUDIO, LOST_TAGS, LOST_PLAY_ORDER))):
         return False
     return _plan_key(newest.planned_actions) == _plan_key(decision.actions)
 

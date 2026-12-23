@@ -307,13 +307,16 @@ def test_a_job_that_also_extracts_a_subtitle_writes_them_too(rig):
 
 def test_a_matroska_ffmpeg_writes_takes_the_name_kept_too(rig, monkeypatch):
     """mkvmerge keeps every name, but a Matroska it cannot write goes to
-    FFmpeg, which took the last."""
+    FFmpeg, which took the last. mkvpropedit then writes every name back
+    (test_matroska_put_back.py), so this is what a file has without it."""
+    from app.config import settings as app_settings
     from app.core import ffmpeg
 
     async def no_mkvmerge(*args, **kwargs):
         return None
 
     monkeypatch.setattr(ffmpeg, "plan_mkvmerge", no_mkvmerge)
+    monkeypatch.setattr(app_settings, "MKVPROPEDIT_PATH", str(rig.library / "gone"))
     _kt._set(rig, prefer_mp4_container=False)
     _episode(rig)
     jobs, _ = _kt._scan_and_run(rig)
