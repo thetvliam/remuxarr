@@ -156,7 +156,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     language is check 4's, and `DURATION` and `ENCODER` are the muxer's own.
     A Matroska track's other tags going in a conversion to MP4, which has no
     place for them, is listed as an accepted loss, not a finding: Remuxarr
-    does not refuse a conversion over one. The same goes after each AC3
+    does not refuse a conversion over one. mkvmerge's statistics (a track's
+    bitrate, bytes and frames) are not listed: they describe the Matroska
+    file it wrote, not the MP4. The same goes after each AC3
     Forge add and its undo, compared with the file before the add and
     leaving out the AC3 the add makes, reported under this number too:
     there every lost tag is a finding, as Forge copies each track into the

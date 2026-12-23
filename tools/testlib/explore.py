@@ -884,10 +884,15 @@ _REVERT_UNNUMBERED = ("mkvmerge numbers the original's tracks differently from f
                       "so the revert writes none of these back: README, Reverting a "
                       "processed file: Limitations worth knowing")
 
-# Tags every muxer rewrites, left out of check 33 as checks 26 and 30 leave
-# them out.
+# Tags a muxer writes for itself, left out of check 33. mkvmerge's statistics
+# say what a track's bitrate and counts were in the Matroska file it wrote, so
+# check 26 does not list them as lost to an MP4 either.
 _MKV_STATISTICS = frozenset({"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES",
                              "ENCODER"})
+
+
+def _is_mkv_statistic(name: str) -> bool:
+    return name in _MKV_STATISTICS or name.startswith("_STATISTICS")
 
 
 def _mkv_xml(path: str, what: str):
@@ -970,7 +975,7 @@ def matroska_meta(path: str) -> dict | None:
                        if c.tag.endswith("UID")})
         for simple in tag.findall("Simple"):
             name = simple.findtext("Name") or ""
-            if name in _MKV_STATISTICS or name.startswith("_STATISTICS"):
+            if _is_mkv_statistic(name):
                 continue
             nested = simple.find("Simple") is not None
             if level != "50" or set(aims) - {"track"} or nested:
@@ -2790,12 +2795,13 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
             if not lost:
                 continue
             to_mp4 = is_mp4(info_after) and not is_mp4(info_before)
+            own = [name for name in lost if not _is_mkv_statistic(name.upper())]
             if "title" in lost or not to_mp4:
                 find(26, source, f"{k} stream {s['index']} lost or changed "
                                  f"its tag(s): {', '.join(lost)}")
-            else:
+            elif own:
                 known.append({"file": Path(source).relative_to(lib).as_posix(),
-                              "lost": f"track tag(s) {', '.join(lost)}",
+                              "lost": f"track tag(s) {', '.join(own)}",
                               "why": _TRACK_TAGS_MP4})
 
     # 27. Every kept video stream keeps its Dolby Vision record.
