@@ -15,7 +15,10 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   level and aimed at a chapter, cover art ahead of a font, a series episode
   with English audio from Britain twice, series tags and chapters named in
   two languages, a Matroska that converts to MP4 with nothing dropped, one
-  with a font and no subtitle, an audio-only file and a zero-byte one.
+  with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
+  comment, one whose title and comment are in English, one whose German AC3
+  is like the track AC3 Forge makes of the English one, an audio-only file
+  and a zero-byte one.
   Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
   write what they hold, so building the library needs MKVToolNix as well. A
   folder layout of copies covers the extras rules, an existing sidecar and an
@@ -125,7 +128,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
    wrote an MP4 and the tags an MP4 would lose were known before it ran
    (the file's `mp4_lost_tags` column holds a list, not null): Tags an MP4
    Can't Hold decides about those, so a job should never meet them, and
-   the refusal is left to stop only what could not be found out.
+   the refusal is left to stop only what could not be found out. And it is
+   a finding when the file stays Matroska, which can hold any tag. A job
+   refused as losing the order its chapters play it in is a finding too.
 2. Every output probes, and its video and audio decode without an error.
 3. Every input stream is in the output, dropped by a planned action or
    extracted to a sidecar, and the chapters survive. Every stream the job
@@ -154,7 +159,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     language is check 4's, and `DURATION` and `ENCODER` are the muxer's own.
     A Matroska track's other tags going in a conversion to MP4, which has no
     place for them, is listed as an accepted loss, not a finding: Remuxarr
-    does not refuse a conversion over one. The same goes after each AC3
+    does not refuse a conversion over one. mkvmerge's statistics (a track's
+    bitrate, bytes and frames) are not listed: they describe the Matroska
+    file it wrote, not the MP4. The same goes after each AC3
     Forge add and its undo, compared with the file before the add and
     leaving out the AC3 the add makes, reported under this number too:
     there every lost tag is a finding, as Forge copies each track into the
@@ -183,7 +190,9 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     what a stream holds, not when it plays, and packet times alone miss two
     cases: the first packets of an AVI's MPEG-4 video with B-frames carry no
     time, and a decoder leaves out an audio track's start-up samples only
-    when the container records how many there are. A revert that placed an
+    when the container records how many there are. A revert of a Matroska
+    that had gone through an MP4 lost that, and played them, 23 ms of the
+    library's AAC. A revert that placed an
     AVI by its first timed packet brought the video back 80 ms late with
     every packet the same. No AVI here loses a track, as FFmpeg cannot tag
     an AVI track's language and Remuxarr drops no audio from a file whose
@@ -195,8 +204,14 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     brand (`major_brand`, `minor_version`, `compatible_brands`) and
     `encoder` and `software`, which muxers write for themselves, are left
     out, and `creation_time` counts as kept in the same second in an MP4,
-    which holds whole seconds. A conversion to MP4 under Tags an MP4 Can't
-    Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
+    which holds whole seconds. FFmpeg shows a Matroska's tag in a language
+    twice, as `TITLE` and `TITLE-eng`, when the file spells out that it is
+    the default for that language, which MKVToolNix leaves out of what it
+    writes; the first counts as kept where the second is. In an MP4 a tag
+    shown with its level (`MOVIE/COMMENT`) or a language counts as kept
+    under the plain name, unless the file has another value by that name,
+    and `MOVIE/ENCODER` is left out as `encoder` is (files 54 and 55). A
+    conversion to MP4 under Tags an MP4 Can't Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never
     `creation_time`. The worker makes the same comparison before a file is
     replaced, and this check is what shows it held. The same goes after
@@ -226,12 +241,16 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     edition's top-level chapters with one name each (the last, or the TITLE
     of a tag aimed at that chapter, which it shows as the chapter's name)
     and no chapter language, and no tag at another level. A job whose
-    output FFmpeg wrote (check 34 says when that is right) lists each of
-    those losses as an accepted loss, as does a conversion to MP4, which
-    holds a flat list of chapters and no tag levels. Anything else is a
-    finding: a chapter that moved, one shown under a name it never had, a
-    tag or a region that appeared, and any loss at all in a file mkvmerge
-    wrote. The same checks run after each revert, where every loss is a
+    output FFmpeg wrote (check 34 says when that is right) writes all of it
+    back with mkvpropedit when it lost any of it but the chapters'
+    languages, so those alone are an accepted loss there. A conversion to
+    MP4, which holds a flat list of chapters and no tag levels, lists each
+    of those losses as an accepted loss. Anything else is a finding: a
+    chapter that moved, one shown under a name it never had, a tag or a
+    region that appeared, and any other loss in a file that stays Matroska.
+    File 52 has titles on its two editions, spelled out as above, which
+    mkvmerge drops with the editions' UIDs in a file it did not write, and
+    file 53 a track tagged `fra`, which keeps it with FFmpeg. The same checks run after each revert, where every loss is a
     finding: a revert writes the regions, the chapters and the tags back
     with mkvpropedit from its point, unless mkvmerge numbers the original's
     tracks differently from ffprobe, where it writes none. They run too
@@ -286,6 +305,11 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     changes the path back, reported under this number too.
 40. With Remove Cover Art on, no processed file with video still holds a
     cover; with it off, no job plans to remove one.
+41. A Matroska with an edition of ordered chapters (EditionFlagOrdered) is
+    never written as an MP4, which plays straight through whatever its
+    chapters say. File 51 is one, holding two cuts of a film. Checks 31 to
+    33 would list what an MP4 loses of it as an accepted loss, as they do
+    for any other chapters.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -306,7 +330,8 @@ route function, and the worker runs the Forge jobs:
 
 20. Every add succeeds, and nothing logs an exception. An add refused over
     the file's own tags is an accepted loss, as in check 1, unless one of
-    them is `creation_time`, which Forge writes back too.
+    them is `creation_time`, which Forge writes back too, or the file is a
+    Matroska.
 21. The file gains exactly one AC3 5.1 track carrying Forge's marker, placed
     after the last audio track, and every other stream is as it was (the
     same comparison as check 11, with every packet checksum equal: an add
@@ -416,10 +441,7 @@ revert, a job goes ahead without a revert point when capture reports one
 unavailable and Require Revert Point is off, an answer for a track a
 revert brings back from the sidecar is asked again, a job whose audio
 cannot be copied fails and leaves the file as it was, since nothing is
-re-encoded to get past it, a revert of a Matroska file converted to MP4
-gives an audio track back without the encoder delay it recorded (check 29
-accepts that only when playing those samples, as many as the restored
-track's `initial_padding` lost, is all that moved), a revert of an MP4
+re-encoded to get past it, a revert of an MP4
 whose chapters were only a Nero `chpl` atom gains a QuickTime chapter track
 (check 11 accepts that one track, as FFmpeg writes both forms), and a job or a Forge
 run whose output would lose some of the file's own tags is refused and
@@ -427,10 +449,10 @@ leaves the file as it was, except over its creation date, which both write
 back. A job finds the tags an MP4 would lose before it runs and does what
 Tags an MP4 Can't Hold says, so the refusal is accepted only where they
 could not be found out, or where the job kept a container other than MP4
-(check 1), and a conversion under `drop_tags` that loses tags found that
-way, and no others, is listed too (check 30). What FFmpeg drops from a
-Matroska file and an MP4 cannot hold (checks 31 to 33) is listed too, as
-the root README says for a conversion and a revert. These are listed
+and Matroska (check 1), and a conversion under `drop_tags` that loses tags found that
+way, and no others, is listed too (check 30). What an MP4 cannot hold of a
+Matroska file (checks 31 to 33) is listed too, as the root README says for
+a conversion and a revert. These are listed
 under "Accepted losses" with where each decision is recorded, and do not
 count as findings. Add to
 `KNOWN_LOSSES` in `explore.py` only when the decision is written down

@@ -353,6 +353,20 @@ REWRITTEN_TAGS = frozenset({"major_brand", "minor_version", "compatible_brands",
                             "encoder", "software"})
 
 
+# One line break of a tag, in the forms MKVToolNix writes back as a line feed
+# (lost_file_tags).
+_LINE_BREAK = re.compile(r"\r*\n|\r")
+
+
+def _is_rewritten(name: str) -> bool:
+    """
+    Whether a tag, by the name ffprobe shows, is one of REWRITTEN_TAGS, its
+    level before it or not: mkvmerge writes the "encoder" of an MP4 it was
+    given as MOVIE/ENCODER, since its version 76.
+    """
+    return name.lower().rpartition("/")[2] in REWRITTEN_TAGS
+
+
 def lost_file_tags(source: dict | None, output: dict | None,
                    kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None) -> list[str]:
     """
@@ -381,16 +395,41 @@ def lost_file_tags(source: dict | None, output: dict | None,
 
     kept_as names, for a Matroska written as an MP4, each source tag the MP4
     holds under another name (mkvtoolnix.mp4_tags: the show's title, the
-    season, the episode, the release date), and the MP4 key and value it
-    comes back as: kept when the output has that.
+    season, the episode, the release date, a tag shown with its level or a
+    language), and the MP4 key and value it comes back as: kept when the
+    output has that.
+
+    A Matroska's tag in a language that is marked as the default for it is
+    shown twice, under its name and under its name with the language (TITLE
+    and TITLE-eng), and one with no such mark once, under the second. Left
+    out, the mark means the same, and MKVToolNix 104 leaves it out of all it
+    writes: a real file with a title on each of its editions was refused
+    every job as losing TITLE, and an ordinary film with one such tag every
+    AC3 Forge add. So a tag counts as kept when the source shows its value
+    with a language too, and the output still has that one.
+
+    Line breaks are compared as breaks, whichever characters make them, and a
+    tag that holds nothing but blanks is not looked for. Putting a Matroska's
+    tags back with MKVToolNix (mkvtoolnix.write_matroska_record) changes both:
+    measured with 104.0, a Windows line break (CR LF) came back as a line
+    feed, and so did CR CR LF and a CR alone, and a tag of one space came back
+    empty. Every AC3 Forge add on a film with such a comment was refused as
+    losing it, and so was a job that puts the tags back, though its text was
+    all there. An empty tag no MP4 holds either, and a Matroska with one was
+    kept from becoming an MP4 over it.
     """
     def tags(probe_data):
-        return ((probe_data or {}).get("format") or {}).get("tags") or {}
+        shown = ((probe_data or {}).get("format") or {}).get("tags") or {}
+        return {key: _LINE_BREAK.sub("\n", value) for key, value in shown.items() if value.strip()}
     kept = {key.lower(): value for key, value in tags(output).items()}
+    own = {key.lower(): value for key, value in tags(source).items()}
 
     def lost(key, value):
         name = key.lower()
-        if name in REWRITTEN_TAGS or kept.get(name) == value:
+        if _is_rewritten(name) or kept.get(name) == value:
+            return False
+        if any(other.startswith(f"{name}-") and shown == value and kept.get(other) == value
+               for other, shown in own.items()):
             return False
         moved = (kept_as or {}).get((name, value))
         if moved is not None and kept.get(moved[0]) == moved[1]:
@@ -438,14 +477,14 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
 
     path, given for a Matroska, adds what a job writes of its tags under
     the MP4's own names (mkvtoolnix.mp4_tags), as the job does, so a show,
-    season, episode or release date an MP4 holds keeps no file back.
+    season, episode, release date or comment an MP4 holds keeps no file back.
     """
     from app.core import mkvtoolnix
     from app.core.ffmpeg import output_muxer
 
     tags = ((probe_data or {}).get("format") or {}).get("tags") or {}
     own = {key: value for key, value in tags.items()
-           if key.lower() not in REWRITTEN_TAGS}
+           if not _is_rewritten(key)}
     if not own:
         return []
     if ffmpeg_bin is None:

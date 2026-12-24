@@ -14,9 +14,10 @@ FFmpeg n8.1.3, a remux that removed one track lost:
   • every tag at a level other than the film's (a collection's TITLE at 70)
     and every tag aimed at a chapter.
 
-mkvmerge 104.0 kept all of it. It is not used for every Matroska job,
-because it also changes what FFmpeg leaves alone, measured over the
-generated test library and files built for these cases:
+mkvmerge 104.0 kept all of it, and drops only a tag aimed at an edition, in a
+file it did not write itself (put_back_after_job). It is not used for every
+Matroska job, because it also changes what FFmpeg leaves alone, measured over
+the generated test library and files built for these cases:
 
   • it writes back its own reading of a track's old language code: en as
     eng, fra as fre, deu as ger, undefined as und;
@@ -27,7 +28,8 @@ generated test library and files built for these cases:
     mkvpropedit, the obvious way to put the date back, drops its fraction;
   • it copies an HEVC stream's parameter sets into its keyframes (the
     decoded frames are bit for bit the same), adds a BCP 47 tag beside every
-    old code, and gives chapters new UIDs.
+    old code, and gives the chapters and editions of a file it did not write
+    itself new UIDs.
 
 So a file goes to mkvmerge only when it holds something FFmpeg would drop
 that the job keeps (benefits) and none of the measured changes can reach it
@@ -37,8 +39,9 @@ benefits counts on its own.
 
 This module decides and builds the command; ffmpeg.plan_mkvmerge and
 _run_mkvmerge put it in a job's path, with FFmpeg behind it. It also puts a
-reverted file's Matroska properties back with mkvpropedit
-(write_matroska_record), which edits the headers in place.
+file's Matroska properties back with mkvpropedit, which edits the headers in
+place (write_matroska_record): after a revert, after an AC3 Forge run, and
+after a job, where FFmpeg wrote it all the same (put_back_after_job).
 """
 from __future__ import annotations
 
@@ -51,7 +54,7 @@ import struct
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import NamedTuple, Sequence
+from typing import Mapping, NamedTuple, Sequence
 
 from app.config import settings as app_settings
 from app.core.decision import dropped_covers
@@ -264,9 +267,24 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
 
     The title only where FFmpeg writes none: a TITLE that names its level,
     in a file with no title of its own (the segment's), which FFmpeg writes
-    otherwise. Only tags in no particular language (TagLanguage und, or
-    none): one in a language is a translation, which FFmpeg shows as
-    TITLE-eng.
+    otherwise. All of these only from tags in no particular language
+    (TagLanguage und, or none), as one in a language can be a translation.
+
+    Then the film's or episode's other tags (level 50) that FFmpeg shows
+    under more than their name, each written under the name alone:
+
+    - One naming its level. mkvmerge has written an MP4's comment as
+      MOVIE/COMMENT since its version 76, and a film that had been through
+      it was left alone over a comment the MP4 holds.
+    - One in a language, which FFmpeg shows as TITLE-eng, and as TITLE too
+      when it is marked the default for that language. Left out, the mark
+      means the same, and MKVToolNix leaves it out of all it writes, so both
+      are treated alike: a job or a revert turns the one into the other.
+
+    Not where the file has another value by that name: titles in two
+    languages, or one that differs from the file's own. One of them would
+    go, and FFmpeg may not even show which: it shows a TITLE tag in place of
+    the file's own title.
     """
     if info is None:
         return Mp4Tags({}, {})
@@ -300,6 +318,22 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
         kept_as.setdefault((_shown_as(tag), tag.value), (key, value))
     if series and episode is None:
         metadata["track"] = ""
+
+    values: dict[str, set[str]] = {"title": {info.title}} if info.title else {}
+    for tag in info.tags:
+        if not tag.aims - {"edition"}:
+            values.setdefault(tag.name.lower(), set()).add(tag.value)
+    for tag in info.tags:
+        key = tag.name.lower()
+        if tag.aims or tag.level != "50" or len(values[key]) > 1:
+            continue
+        shown = [_shown_as(tag)] if tag.type else []
+        if (tag.language or "und") != "und":
+            shown.append(f"{_shown_as(tag)}-{tag.language}".lower())
+        for name in shown:
+            if (name, tag.value) not in kept_as:
+                metadata.setdefault(key, tag.value)
+                kept_as[(name, tag.value)] = (key, tag.value)
     return Mp4Tags(metadata, kept_as)
 
 
@@ -433,6 +467,10 @@ class RecordToWrite(NamedTuple):
     UIDs; the chapters and the tags as mkvextract wrote them. None for a
     part the point did not record: points from before UIDs were recorded
     have languages, chapters and tags only.
+
+    codec_delays is the encoder delay to mark on each audio track the
+    restore has moved later by it (ffmpeg.lost_encoder_delays), by the
+    restored file's stream index, in nanoseconds. Only a revert has any.
     """
     languages: dict[int, str]
     track_uids: dict[int, int] | None
@@ -440,6 +478,7 @@ class RecordToWrite(NamedTuple):
     info: dict | None
     chapters: str | None
     tags: str | None
+    codec_delays: Mapping[int, int] | None = None
 
 
 # The segment's own properties, as mkvmerge -J names them and as
@@ -476,16 +515,19 @@ def write_matroska_record(path: str, probe_data: dict, record: RecordToWrite) ->
     None when written, or when nothing could be: no mkvpropedit or mkvmerge,
     or tracks mkvmerge numbers differently from ffprobe, where a UID or a
     language could land on the wrong track. Such a file keeps what FFmpeg
-    wrote. The message when mkvpropedit failed.
+    wrote. The message when mkvpropedit failed, and when nothing could be
+    written of a record with encoder delays: their tracks have been moved
+    already, and unmarked would play late by them.
     """
+    unwritten = "The audio's encoder delay could not be marked" if record.codec_delays else None
     if not shutil.which(app_settings.MKVPROPEDIT_PATH):
         logger.warning("No mkvpropedit, so %s keeps what FFmpeg wrote of its "
                        "Matroska properties", path)
-        return None
+        return unwritten
     identified = _identify(path)
     tracks = _tracks_as_probed(path, probe_data, identified)
     if tracks is None:
-        return None
+        return unwritten
 
     edits: list[str] = []
     for t in tracks:
@@ -497,6 +539,9 @@ def write_matroska_record(path: str, probe_data: dict, record: RecordToWrite) ->
         tag = record.languages.get(t["id"])
         if tag and properties.get("language_ietf") != tag:
             sets += ["--set", f"language-ietf={tag}"]
+        delay = (record.codec_delays or {}).get(t["id"])
+        if delay:
+            sets += ["--set", f"codec-delay={delay}"]
         if sets:
             edits += ["--edit", f"track:@{properties['number']}", *sets]
 
@@ -689,6 +734,58 @@ def put_back_after_forge(input_path: str, produced_path: str, *,
         info=record["info"], chapters=record["chapters"], tags=tags))
 
 
+def put_back_after_job(input_path: str, produced_path: str, kept: Sequence[int],
+                       retagged: dict[int, str]) -> str | None:
+    """
+    Put back into a job's Matroska output what the tool that wrote it dropped
+    of the Matroska it was made from, as put_back_after_forge does for AC3
+    Forge: the tracks' BCP 47 languages and UIDs, the attachments' UIDs, the
+    segment's title and UIDs, the chapters and the tags. kept is the source's
+    tracks the job keeps, in the output's order (kept_track_ids), and
+    retagged those it gives another language (retagged_languages), which do
+    not get their old one back. Tags aimed at a track the job drops go with
+    it.
+
+    For a file FFmpeg wrote though mkvmerge would have kept more (blockers,
+    or its attempt thrown away): one with ordered chapters lost them, its
+    next re-check found none, and the file became an MP4. And for one
+    mkvmerge wrote with tags aimed at an edition, a cut's own title. mkvmerge
+    104.0 gives editions new UIDs, and drops the tags aimed at them, in every
+    file whose writing application does not name it, so the job was refused
+    over the lost title (worker._lost_tags_error).
+
+    None when written; otherwise the reason nothing, or not everything, was.
+    """
+    from app.core.probe import ProbeError, probe_file
+
+    if not shutil.which(app_settings.MKVPROPEDIT_PATH):
+        return "mkvpropedit was not found"
+    try:
+        before = probe_file(input_path, app_settings.FFPROBE_PATH)
+        after = probe_file(produced_path, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"it could not be read: {exc}"
+    record = matroska_record(input_path, before)
+    if record is None or record["languages"] is None or record["track_uids"] is None:
+        return "mkvmerge could not read its tracks, or numbers them differently from ffprobe"
+    now = [s["index"] for s in after.get("streams", [])
+           if s.get("codec_type") in ("video", "audio", "subtitle")
+           and not (s.get("disposition") or {}).get("attached_pic")]
+    if len(now) != len(kept):
+        return "its tracks do not pair with the output's"
+    to = dict(zip(kept, now))
+    tags = record["tags"]
+    gone = {uid for index, uid in record["track_uids"].items() if uid and index not in to}
+    if tags and gone:
+        tags = _forge_tags(tags, [], gone)
+    return write_matroska_record(produced_path, after, RecordToWrite(
+        languages={to[k]: v for k, v in record["languages"].items()
+                   if v and k in to and k not in retagged},
+        track_uids={to[k]: v for k, v in record["track_uids"].items() if v and k in to},
+        attachments=record["attachments"], info=record["info"],
+        chapters=record["chapters"], tags=tags))
+
+
 def _aimed_at(tag: ET.Element) -> set[int]:
     """The track UIDs a tag's Targets name."""
     return {int(e.text) for e in tag.findall("Targets/TrackUID") if (e.text or "").strip()}
@@ -725,11 +822,12 @@ def matroska_record(path: str, probe_data: dict) -> dict | None:
     see (revert.build_manifest): each track's BCP 47 language
     (bcp47_languages), and the chapters and the tags as mkvextract writes
     them, verbatim, so they can be written back as they were; each track's
-    and attachment's UID, which tags aim at; and the segment's title and
+    and attachment's UID, which tags aim at; each track's encoder delay, in
+    nanoseconds (ffmpeg.lost_encoder_delays); and the segment's title and
     UIDs. A revert writes the file with FFmpeg, which keeps none of them,
     then writes them back (write_matroska_record). A part that could not be
-    read is None, and so are the languages and the track UIDs of tracks
-    mkvmerge numbers differently from ffprobe.
+    read is None, and so are the languages, the UIDs and the delays of
+    tracks mkvmerge numbers differently from ffprobe.
 
     None for a file that is not Matroska, or without MKVToolNix. A part
     that could not be read is None; chapters or tags the file does not
@@ -753,6 +851,8 @@ def matroska_record(path: str, probe_data: dict) -> dict | None:
         # write_matroska_record.
         "track_uids": None if tracks is None else {
             t["id"]: (t.get("properties") or {}).get("uid") for t in tracks},
+        "codec_delays": None if tracks is None else {
+            t["id"]: (t.get("properties") or {}).get("codec_delay") for t in tracks},
         "attachments": None if identified is None else [
             {"uid": (a.get("properties") or {}).get("uid"), "name": a.get("file_name"),
              "size": a.get("size"), "type": a.get("content_type")}
@@ -966,7 +1066,9 @@ _HEADER_READ = 1 << 20
 
 
 class DateUnreadable(Exception):
-    """The file's Info, or a DateUTC in it, could not be found or read."""
+    """The file's Info, or a DateUTC in it, could not be found or read. Also
+    what _vint and _element raise for bytes that are not EBML, whatever is
+    being read."""
 
 
 def _vint(data: bytes, pos: int, keep_marker: bool) -> tuple[int, int, bool]:
@@ -1046,3 +1148,116 @@ def write_date_utc(path: str, value: int) -> None:
         f.write(struct.pack(">q", value))
     if read_date_utc(path) != value:
         raise DateUnreadable("the date did not read back")
+
+
+# ── Chapters that set the order a file plays in ──────────────────────────────
+#
+# An edition with EditionFlagOrdered set does not only name parts of the
+# film: it says which parts play, and in which order. One file can hold two
+# cuts of a film that way, and an episode can play an opening kept in a file
+# of its own (a chapter that names another segment occurs only in such an
+# edition, by the Matroska specification). Nothing in ffprobe's output says
+# so, and mkvmerge -J only counts chapters. mkvextract does, but took 19 ms a
+# file where this takes well under one, and it is asked of every Matroska
+# file whenever one is decided: on 600 files it added 11 s to a re-check of
+# 2.8 s. The two agreed on 95 files of 96, the other cut off inside its
+# header.
+
+_SEEK_HEAD, _SEEK, _SEEK_ID, _SEEK_POSITION = 0x114D9B74, 0x4DBB, 0x53AB, 0x53AC
+_CLUSTER, _CHAPTERS, _EDITION, _ORDERED = 0x1F43B675, 0x1043A770, 0x45B9, 0x45DD
+# An element's id and size take at most 4 and 8 bytes.
+_ELEMENT_HEAD = 12
+# Far beyond any real file's chapters, and no more than this is read for a
+# size that is not one.
+_CHAPTERS_READ = 1 << 24
+
+
+def _children(data: bytes, start: int, end: int):
+    """(id, start of its data, end of it) of each element from start to end."""
+    while start < end:
+        eid, at, size, _ = _element(data, start)
+        start = at + size
+        yield eid, at, start
+
+
+def _chapters(f) -> bytes | None:
+    """
+    The data of an open Matroska file's Chapters, or None when it has none.
+    Muxers put them before the first cluster. mkvpropedit puts them at the
+    end of a file with no room for them there, and the SeekHead then says
+    where, or names another SeekHead at the end that does.
+    """
+    def element_at(position: int) -> tuple[int, int, int]:
+        """(id, start of its data, size) of the element at position."""
+        f.seek(position)
+        eid, start, size, _ = _element(f.read(_ELEMENT_HEAD), 0)
+        return eid, position + start, size
+
+    def data_at(start: int, size: int) -> bytes:
+        f.seek(start)
+        data = f.read(min(size, _CHAPTERS_READ))
+        if len(data) != size:
+            raise DateUnreadable("an element is not as long as it says")
+        return data
+
+    def places_named_by(seek_head: bytes) -> list[int]:
+        found = []
+        for eid, start, end in _children(seek_head, 0, len(seek_head)):
+            if eid != _SEEK:
+                continue
+            entry = {child: seek_head[a:b]
+                     for child, a, b in _children(seek_head, start, end)}
+            if int.from_bytes(entry.get(_SEEK_ID, b"")) in (_CHAPTERS, _SEEK_HEAD):
+                found.append(segment + int.from_bytes(entry.get(_SEEK_POSITION, b"")))
+        return found
+
+    _, start, size = element_at(0)      # the EBML header
+    eid, segment, _ = element_at(start + size)
+    if eid != _SEGMENT:
+        raise DateUnreadable("no segment after the EBML header")
+    end_of_file = f.seek(0, os.SEEK_END)
+    named: list[int] = []
+    position = segment
+    while position < end_of_file:
+        eid, start, size = element_at(position)
+        if eid == _CLUSTER:
+            break
+        if eid == _CHAPTERS:
+            return data_at(start, size)
+        if eid == _SEEK_HEAD:
+            named += places_named_by(data_at(start, size))
+        position = start + size
+    # Grows as a SeekHead names another; each place is read once, so two
+    # that name each other end.
+    for n, position in enumerate(named):
+        if position in named[:n]:
+            continue
+        eid, start, size = element_at(position)
+        if eid == _CHAPTERS:
+            return data_at(start, size)
+        if eid == _SEEK_HEAD:
+            named += places_named_by(data_at(start, size))
+    return None
+
+
+def has_ordered_chapters(path: str) -> bool | None:
+    """
+    Whether a Matroska file has an edition whose chapters set the order it
+    plays in. Any edition, not only the default one: the others are what a
+    player offers to choose between. None when it could not be read, with
+    the reason in the log.
+    """
+    try:
+        with open(path, "rb") as f:
+            chapters = _chapters(f)
+        return chapters is not None and any(
+            child == _ORDERED and int.from_bytes(chapters[a:b]) == 1
+            for eid, start, end in _children(chapters, 0, len(chapters)) if eid == _EDITION
+            for child, a, b in _children(chapters, start, end))
+    except (OSError, DateUnreadable) as exc:
+        # The text rather than the exception: a log record that is kept keeps
+        # its arguments, and through the traceback the scan that called this
+        # and its rows, which SQLAlchemy then warned about.
+        logger.warning("Could not read whether the chapters of %s set the order it "
+                       "plays in: %s", path, str(exc))
+        return None

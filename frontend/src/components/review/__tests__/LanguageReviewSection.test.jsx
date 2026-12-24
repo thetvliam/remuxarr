@@ -1,13 +1,13 @@
 /**
- * LanguageReviewSection — resolving flagged language tags.
+ * LanguageReviewSection — marking answers on flagged language tags.
  *
  * WHAT THIS PAGE GETS WRONG QUIETLY
  * ---------------------------------
  * A file can have several undefined subtitle tracks, each extracted to its
  * own .srt carrying the language in its filename. Answering is therefore
- * per TRACK, while ignoring is per FILE — "stop asking me about this one"
- * is a decision about the file. Those two go to the same button bar over
- * the same selection, so it is easy for one of them to send the other's
+ * per TRACK, while confirming is per FILE — "stop asking me about this one"
+ * is a decision about the file. Those two are buttons in the same bar over
+ * the same selection, so it is easy for one of them to hold the other's
  * ids and for nothing to look wrong: the request succeeds, the list
  * refreshes, and either one track was silenced when the whole file should
  * have been, or a whole file was renamed when one track was meant.
@@ -15,42 +15,48 @@
  * The component had no tests at all, which is how it acquired a selection
  * keyed on file_id while the rows it rendered were per track.
  *
- * Verified by mutation, 11 applied, 11 killed:
+ * The list sent its answers itself until LanguageReviews got the one Apply
+ * for both lists. What a request held is what the list holds now (`held`
+ * below), and the tests of the messages moved to LanguageReviews.test.jsx.
  *
- *   • Apply sending file ids instead of flag ids        → killed
- *   • Selection keyed on the file, so two tracks of one
- *     file could not be told apart                       → killed
- *   • Ignore sending flag ids, silencing one track       → killed
- *   • Grouping collapsing every file into one            → killed
- *   • Grouping keyed on adjacency, so one file split in two → killed
- *   • Confirm counting tracks instead of files           → killed
- *   • Apply counting files instead of tracks             → killed
- *   • The confirm label replaced wholesale               → killed
- *   • The apply label replaced wholesale                 → killed
- *   • The confirm button naming the wrong unit           → killed
- *   • Permanence dropped from the explanation            → killed
+ * Verified by mutation. When the answers were made to wait, the mutants
+ * recorded here before were aimed at the new code, 15 applied, 15 killed:
  *
- * This header read "4 applied, 4 killed" above a list of FIVE. The list is
- * taken as authoritative and the six below were added to it; the original
- * five were NOT re-run, because reconstructing each from its one-line
- * description would risk writing a different mutant and reporting it as
- * verification of the old one.
+ *   • an answer holding the file's id, or a confirmation the flag's (two)
+ *   • ticks keyed on the file, so two of its tracks could not be told apart
+ *   • Confirm counting tracks, Set Language counting files, and Confirm
+ *     naming the wrong unit (three)
+ *   • how long a confirmation lasts dropped from the explanation
+ *   • the ticks cleared by a refresh, kept on a search, or kept on a filter
+ *     (three)
+ *   • either button enabled by a tick whose track has gone (two)
+ *   • Set Language usable while the box names no one language
+ *   • a repeated row not dropped, or counted in SELECT ALL LOADED (two)
  *
- * The first four of the six are re-runs of the pre-existing baseline, not
- * new ground: all four already died before this change. They were run
- * again AFTER the labels moved, because updating the assertions that named
- * the old strings is exactly where coverage gets dropped without anyone
- * noticing. They still die.
+ * and 17 for what is new, all killed, each surviving first the tests brought
+ * up to the new behaviour unless said:
  *
- * An earlier run of that same suite reported 4/4 against a component with
- * no tests: `vitest run <path>` exits non-zero when it finds no test
- * files, which reads as every mutation dying. The numbers below are from
- * the suite that actually exists.
+ *   • × clearing another row's language, every row's, or every
+ *     confirmation (three)
+ *   • select all taking the answered rows, or staying usable with none left
+ *     (two)
+ *   • confirming a file dropping other languages, or keeping the ticked
+ *     track's own (two)
+ *   • a confirmation kept once every track has a language, or judged by the
+ *     ticked rows alone (two)
+ *   • an answer, or a confirmation, shown by its id alone (two)
+ *   • an answer, or a confirmation, held without its stamp (two; the tests
+ *     of what is held killed these already)
+ *   • the ticks kept once used (killed already, likewise)
+ *   • the language's code shown for its name
+ *   • the list not told to refresh, or given no languages to offer (two,
+ *     killed already)
  *
- * Two tests pin the setting names this section shows: the dry-run toast
- * marks Dry Run Mode, so the toast draws it as a chip, and the subtitle
- * blurb names Fix Undefined Subtitle Language Tags as one. Each, unmarked,
- * survived the unchanged 830-test suite and is killed by its own test.
+ * Two tests pin the setting names this section shows: the subtitle blurb
+ * names Fix Undefined Subtitle Language Tags as a chip, and
+ * LanguageReviews.test.jsx has the one in the dry-run message. Each,
+ * unmarked, survived the unchanged 830-test suite and is killed by its own
+ * test.
  *
  * Three more pin what the audio list's blurb says it holds. It described
  * only a defined tag outside Keep Audio Languages, while the list also
@@ -66,19 +72,15 @@
  *                                                       name went with it)
  *   • the old empty message, "No audio language
  *     mismatches found"                               → the empty test
- *
- * The toast that says how many extracted subtitles an answer removed
- * (Subtitle Language Review deletes one answered in a language Keep
- * Subtitle Languages does not keep): never shown survived the unchanged
- * 841-test suite and is killed by the removed-subtitles test. The backend
- * half is recorded in tests/test_answered_sidecar_removal.py.
  */
+import { useState } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SubtitleLanguageReviewSection } from "../SubtitleLanguageReviewSection";
 import { AudioLanguageReviewSection } from "../AudioLanguageReviewSection";
+import { NO_ANSWERS, toSend } from "../languageAnswers";
 import { ThemeProvider } from "../../../theme";
 import CHOICES from "../../settings/__tests__/fixtures/languageChoices.json";
 
@@ -87,30 +89,33 @@ const API = "http://backend";
 /* One file, three undefined subtitles — the reported shape. */
 const ITEMS = [
   { id: 11, file_id: 7, filename: "Show.mkv", path: "/m/Show.mkv",
-    stream_index: 2, detected_language: "und",
+    stream_index: 2, detected_language: "und", flagged_at: "t11", file_added_at: "t7",
     extracted_path: "/m/Show.und.forced.srt" },
 { id: 12, file_id: 7, filename: "Show.mkv", path: "/m/Show.mkv",
-  stream_index: 3, detected_language: "und",
+  stream_index: 3, detected_language: "und", flagged_at: "t12", file_added_at: "t7",
   extracted_path: "/m/Show.dubtitle.und.srt" },
 { id: 13, file_id: 7, filename: "Show.mkv", path: "/m/Show.mkv",
-  stream_index: 4, detected_language: "und",
+  stream_index: 4, detected_language: "und", flagged_at: "t13", file_added_at: "t7",
   extracted_path: "/m/Show.und.sdh.srt" },
 ];
 
-let calls;
-/** Toast calls made during a test, as [message, tone] pairs. */
-let toasts;
+/** What the list has been told to hold, as LanguageReviews would send it. */
+let held;
 
-const setup = (items = ITEMS, reviewRefreshKey = 0,
-               postJson = { applied: 1, ignored: 1 }) => {
+/* The subtitle list with its answers held, as LanguageReviews holds them. */
+const Subtitles = (props) => {
+  const [answers, setAnswers] = useState(NO_ANSWERS);
+  held = toSend(answers);
+  return <SubtitleLanguageReviewSection {...props} answers={answers} setAnswers={setAnswers} />;
+};
+
+let calls;
+
+const setup = (items = ITEMS, reviewRefreshKey = 0) => {
   calls = [];
-  toasts = [];
   global.fetch = vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), method: options.method || "GET",
       body: options.body });
-    if ((options.method || "GET") !== "GET") {
-      return { ok: true, json: async () => postJson };
-    }
     return {
       ok: true,
       json: async () => ({ total: items.length, items,
@@ -120,10 +125,7 @@ const setup = (items = ITEMS, reviewRefreshKey = 0,
 
   return render(
     <ThemeProvider>
-    <SubtitleLanguageReviewSection api={API}
-                                   toast={(msg, tone) => toasts.push([msg, tone])}
-                                   reviewRefreshKey={reviewRefreshKey}
-                                   languageChoices={CHOICES} />
+    <Subtitles api={API} reviewRefreshKey={reviewRefreshKey} languageChoices={CHOICES} />
     </ThemeProvider>,
   );
 };
@@ -135,8 +137,10 @@ const filterBox = () => screen.getByRole("combobox", { name: /^Filter by/ });
 /** GET requests issued so far — one per list fetch. */
 const listFetches = () => calls.filter(c => c.method === "GET").length;
 
-const bodyOf = (fragment) =>
-JSON.parse(calls.find(c => c.url.includes(fragment) && c.method === "POST").body);
+/** The flags given a language, and the languages, in the order of the flags. */
+const languagesHeld = () => held.languages
+  .map(a => [a.flag_id, a.language]).sort(([a], [b]) => a - b);
+const filesHeld = () => held.confirmed.map(c => c.file_id);
 
 /* A second mock rather than a `total` parameter on the one above.
  *
@@ -156,9 +160,6 @@ const setupPaged = ({ total, page, holdAfter = Infinity }) => {
   global.fetch = vi.fn(async (url, options = {}) => {
     const u = String(url);
     calls.push({ url: u, method: options.method || "GET", body: options.body });
-    if ((options.method || "GET") !== "GET") {
-      return { ok: true, json: async () => ({ applied: 1, ignored: 1 }) };
-    }
     const offset = Number(new URL(u).searchParams.get("offset") || 0);
     const items = Array.from(
       { length: Math.max(0, Math.min(page, total - offset)) },
@@ -189,7 +190,7 @@ const setupPaged = ({ total, page, holdAfter = Infinity }) => {
 
   return render(
     <ThemeProvider>
-    <SubtitleLanguageReviewSection api={API} toast={vi.fn()} reviewRefreshKey={0} />
+    <Subtitles api={API} reviewRefreshKey={0} />
     </ThemeProvider>,
   );
 };
@@ -254,8 +255,10 @@ describe("per-track rows", () => {
   });
 });
 
-describe("applying", () => {
-  it("sends the selected flag ids", async () => {
+describe("setting a language", () => {
+  it("marks the selected track and sends nothing", async () => {
+    /* It used to send at once. The stamp goes with the id because ids are
+     * given again (languageAnswers.js). */
     setup();
     const user = userEvent.setup();
 
@@ -263,11 +266,12 @@ describe("applying", () => {
     await user.click(boxes[2]);            // the dub track, flag 12
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(calls.some(c => c.url.includes("/apply"))).toBe(true));
-    expect(bodyOf("/apply")).toEqual({ flag_ids: [12], target_language: "eng" });
+    expect(held).toEqual({
+      languages: [{ flag_id: 12, flagged_at: "t12", language: "eng" }], confirmed: [] });
+    expect(calls.every(c => c.method === "GET")).toBe(true);
   });
 
-  it("answers only the tracks that were selected", async () => {
+  it("marks only the tracks that were selected", async () => {
     setup();
     const user = userEvent.setup();
 
@@ -276,237 +280,16 @@ describe("applying", () => {
     await user.click(boxes[3]);
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(calls.some(c => c.url.includes("/apply"))).toBe(true));
-    expect(bodyOf("/apply").flag_ids.sort()).toEqual([11, 13]);
-  });
-
-  /* Mutation on the two toast tests below, 4 applied 4 killed. They pin the
-   * dry-run branch rather than showing it was once exposed, since the branch
-   * is new — but the success toast itself WAS unprotected before them:
-   * deleting it outright passed all 490 tests.
-   *
-   *   • The success toast deleted                  → killed
-   *   • The message ternary collapsed to success    → killed
-   *   • The tone ternary collapsed to success       → killed
-   *   • `preview` inverted                          → killed
-   *
-   * And 3 more on the nothing-to-do branch, 3 killed: the branch removed,
-   * the branch firing regardless of errors, and the success branch disabled
-   * so that everything fell through to it. Those pin new code; the baseline
-   * for that one is that the zero case produced no toast at all against the
-   * unchanged component, which is what the test failure said.
-   */
-
-  const applyOne = async () => {
-    const user = userEvent.setup();
-    const boxes = await screen.findAllByRole("checkbox");
-    await user.click(boxes[1]);
-    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
-    /* Settles on the refresh rather than on a toast arriving. The case below
-     * where nothing was left to answer is precisely the one that used to
-     * produce no toast at all, so waiting for one would hang instead of
-     * failing with something readable. The handler toasts before bumping the
-     * refresh key, so a second list fetch means every toast decision has
-     * already been made. */
-    await waitFor(() => expect(listFetches()).toBe(2));
-  };
-
-  it("says nothing changed when the backend reports a dry run", async () => {
-    /* The endpoint keeps the flag rows in this mode, so the answered row is
-     * still on screen when the list refreshes. Reporting it as a success
-     * beside a row that has not moved reads as a failure, and it is not one:
-     * the choice is recorded and lands as soon as the mode is off. */
-    setup(ITEMS, 0, { applied: 1, errors: [], dry_run: true });
-
-    await applyOne();
-
-    const [message, tone] = toasts[0];
-    expect(message).toMatch(/dry run/i);
-    expect(message).toMatch(/no files changed/i);
-    // The theme carries a `preview` tone for dry-run output, in its own
-    // colour, rather than this borrowing the success green.
-    expect(tone).toBe("preview");
-  });
-
-  it("names Dry Run Mode in that message as a setting", async () => {
-    /* Marked, so the toast draws it as a chip (SettingText). */
-    setup(ITEMS, 0, { applied: 1, errors: [], dry_run: true });
-
-    await applyOne();
-
-    expect(toasts[0][0]).toBe(
-      "Dry run — no files changed. ENG saved for 1 file, applied once ⟦Dry Run Mode⟧ is off");
-  });
-
-  it("reports a real apply as a success", async () => {
-    /* The positive control. Without it the test above would pass against a
-     * component that called everything a dry run. */
-    setup(ITEMS, 0, { applied: 1, errors: [], dry_run: false });
-
-    await applyOne();
-
-    const [message, tone] = toasts[0];
-    expect(message).toBe("Set subtitle language to ENG on 1 file");
-    expect(tone).toBe("success");
-  });
-
-  it("says so when there was nothing left to answer", async () => {
-    /* Both toasts were gated: the success one on applied > 0, the error one
-     * on a non-empty errors list. A response of applied 0 with no errors
-     * satisfied neither, so the click produced silence — the same silence as
-     * a click that failed to register. It is a real response and it means
-     * something specific: every track selected had already been answered,
-     * usually from another tab or another device. The rows then vanish on
-     * the refresh, which without a word looks like the action half-worked. */
-    setup(ITEMS, 0, { applied: 0, errors: [] });
-
-    await applyOne();
-
-    expect(toasts).toHaveLength(1);
-    const [message, tone] = toasts[0];
-    expect(message).toMatch(/already been answered/i);
-    expect(tone).toBe("neutral");
-  });
-
-  it("says a choice for a file being processed is saved, not that it failed", async () => {
-    /* The backend saves the choice and applies it once the file's job
-     * finishes. It used to report the file among the errors, which turned
-     * into a red "not updated" toast for a choice that had been kept. Nor is
-     * it "already answered": that message is for a click that found nothing. */
-    setup(ITEMS, 0, { applied: 0, errors: [], deferred: [7] });
-
-    await applyOne();
-
-    expect(toasts).toHaveLength(1);
-    const [message, tone] = toasts[0];
-    expect(message).toBe("ENG saved for 1 file being processed — applied once its job finishes");
-    expect(tone).toBe("neutral");
-  });
-
-  it("reports applied and deferred files side by side", async () => {
-    setup(ITEMS, 0, { applied: 2, errors: [], deferred: [7, 8] });
-
-    await applyOne();
-
-    expect(toasts).toEqual([
-      ["Set subtitle language to ENG on 2 files", "success"],
-      ["ENG saved for 2 files being processed — applied once their jobs finish", "neutral"],
-    ]);
-  });
-
-  it("says how many extracted subtitles the answer removed", async () => {
-    /* An extracted subtitle answered in a language Keep Subtitle Languages
-     * does not keep is deleted, not renamed. The success line counts files
-     * answered and says nothing of a deletion, so the reply's list gets a
-     * line of its own, naming the setting that decided it. */
-    setup(ITEMS, 0, { applied: 2, errors: [], removed: ["/m/A.und.srt", "/m/B.und.srt"] });
-
-    await applyOne();
-
-    expect(toasts).toEqual([
-      ["Set subtitle language to ENG on 2 files", "success"],
-      ["Removed 2 subtitle files answered in a language ⟦Keep Subtitle Languages⟧ does not keep",
-       "neutral"],
-    ]);
-  });
-
-  it("does not add the nothing-to-do message when something failed", async () => {
-    /* applied 0 with errors is a different story and already has its own
-     * toast. Two messages for one click would be worse than the silence. */
-    setup(ITEMS, 0, { applied: 0, errors: [{ file_id: 7, error: "unreadable" }] });
-
-    await applyOne();
-
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0][0]).not.toMatch(/already been answered/i);
+    expect(languagesHeld()).toEqual([[11, "eng"], [13, "eng"]]);
   });
 });
 
-describe("ignoring", () => {
-  /* Mutation on the button count, 4 applied 4 killed: the count removed
-   * entirely (which survived before this test existed, against all 494),
-   * the label reverted to selected.size, the request sending flag ids, and
-   * the dedup dropped from the shared derivation. The last two are caught by
-   * the existing ignore tests as well, which is the point of deriving the
-   * list once — the label and the request now fail together.
-   *
-   * And 5 on the toast, 5 killed: each of the three new branches removed in
-   * turn, the preview tone reduced to neutral, and the ordinary branch
-   * removed. Each dies to exactly one test, which is what four branches
-   * saying four different things should look like. */
-
-  const TWO_FILES = [
-    ITEMS[0],
-    { id: 21, file_id: 8, filename: "Other.mkv", path: "/m/Other.mkv",
-      stream_index: 2, detected_language: "und",
-      extracted_path: "/m/Other.und.srt" },
-  ];
-
-  /** Select every track, click CONFIRM CORRECT, and settle on the refresh. */
-  const ignoreAll = async (count) => {
-    const user = userEvent.setup();
-    const boxes = await screen.findAllByRole("checkbox");
-    for (let n = 1; n <= count; n += 1) await user.click(boxes[n]);
-    await user.click(screen.getByRole("button", { name: /CONFIRM CORRECT/ }));
-    await waitFor(() => expect(listFetches()).toBe(2));
-  };
-
-  it("says nothing was marked when the backend reports a dry run", async () => {
-    /* Ignoring is gated by Dry Run Mode because it cannot be undone, and that
-     * mode ships ON, so this is a fresh install's default state. The endpoint
-     * marks nothing and returns 0 — reporting that as "Ignoring 0 files —
-     * they won't be flagged again" states the opposite of what happened. */
-    setup(ITEMS, 0, { ignored: 0, dry_run: true });
-
-    await ignoreAll(3);
-
-    const [message, tone] = toasts[0];
-    expect(message).toMatch(/dry run/i);
-    expect(message).toMatch(/would stop being flagged/i);
-    expect(tone).toBe("preview");
-  });
-
-  it("says nothing was ignored when no file could be found", async () => {
-    /* A real run returning 0 now means something specific: not one id
-     * resolved to a file, because the endpoint marks every file it finds.
-     * "Ignoring 0 files — they won't be flagged again" promised a suppression
-     * that did not happen to files that are not there. */
-    setup(ITEMS, 0, { ignored: 0 });
-
-    await ignoreAll(3);
-
-    expect(toasts).toHaveLength(1);
-    expect(toasts[0][0]).toMatch(/nothing to ignore/i);
-    expect(toasts[0][0]).not.toMatch(/won't be flagged/i);
-  });
-
-  it("says how many of the selection it managed when some were gone", async () => {
-    /* The shortfall used to reach a console.warn and nothing else, so the
-     * user was told all of them were handled. */
-    setup(TWO_FILES, 0, { ignored: 1 });
-
-    await ignoreAll(2);
-
-    expect(toasts[0][0]).toMatch(/1 of 2/);
-  });
-
-  it("reports a complete ignore plainly", async () => {
-    /* The positive control: without it the three above would pass against a
-     * component that never gave the ordinary answer. */
-    setup(ITEMS, 0, { ignored: 1 });
-
-    await ignoreAll(3);
-
-    expect(toasts[0]).toEqual([
-      "Ignoring 1 file — they won't be flagged again", "neutral",
-    ]);
-  });
-
+describe("confirming", () => {
   it("says that confirming lasts until the file is replaced or asked again", async () => {
     /* CONFIRM CORRECT was labelled IGNORE, which reads as "dismiss" or "not
      * now". It is neither: it sets the ignored column, deletes every flag
      * row for the file, and the scanner then refuses to create new ones for
-     * a file already marked — so apply_language can never run for that file
+     * a file already marked — so no language can be given for that file
      * again. Short of Ask again, which takes back every answer stored for the
      * file, the route back is closed by the same action that opens the door,
      * which is why ignore_flags blocks it under dry run.
@@ -530,13 +313,12 @@ describe("ignoring", () => {
   it("counts files on the confirm button and tracks on the apply button", async () => {
     /* The three rows in ITEMS are three subtitle tracks of ONE file, which is
      * the ordinary case: a release with forced, dub and SDH subtitles all
-     * tagged und. Confirming is a per-file decision — ignoreSelected reduces
-     * the selected tracks to their files before sending, and the endpoint
-     * counts files — so a label reading (3) beside a toast reading
-     * "Ignoring 1 file" describes two different units for one click.
+     * tagged und. Confirming is a per-file decision — so a label reading (3)
+     * beside a toast reading "Ignoring 1 file" described two different units
+     * for one click.
      *
-     * SET LANGUAGE keeps the track count on purpose: applying really is
-     * per-track, and that button sends the flag ids untouched.
+     * SET LANGUAGE keeps the track count on purpose: a language really is
+     * given per track.
      *
      * The numbers were fixed when that bug was found; the units were added
      * later, because two bare numbers that disagree still give the reader
@@ -556,12 +338,11 @@ describe("ignoring", () => {
       .toContain("SET LANGUAGE (3 tracks)");
   });
 
-  it("sends file ids, not flag ids", async () => {
+  it("marks the file, not the track", async () => {
     /**
-     * Ignore is a per-file decision. Sending the selected flag ids would
-     * silence one track and leave the rest of the file still asking —
-     * and the request would succeed, so nothing would look wrong until
-     * the same file came back on the next scan.
+     * Confirming is a per-file decision. Holding the selected flag's id would
+     * silence another file, or none — and the request would succeed, so
+     * nothing would look wrong until the same file came back on the next scan.
      */
     setup();
     const user = userEvent.setup();
@@ -570,11 +351,11 @@ describe("ignoring", () => {
     await user.click(boxes[1]);
     await user.click(screen.getByRole("button", { name: /CONFIRM CORRECT/ }));
 
-    await waitFor(() => expect(calls.some(c => c.url.includes("/ignore"))).toBe(true));
-    expect(bodyOf("/ignore")).toEqual({ file_ids: [7] });
+    expect(held).toEqual({ languages: [], confirmed: [{ file_id: 7, file_added_at: "t7" }] });
+    expect(calls.every(c => c.method === "GET")).toBe(true);
   });
 
-  it("collapses several selected tracks of one file to a single id", async () => {
+  it("marks the file once for several of its tracks", async () => {
     setup();
     const user = userEvent.setup();
 
@@ -583,8 +364,151 @@ describe("ignoring", () => {
     await user.click(boxes[2]);
     await user.click(screen.getByRole("button", { name: /CONFIRM CORRECT/ }));
 
-    await waitFor(() => expect(calls.some(c => c.url.includes("/ignore"))).toBe(true));
-    expect(bodyOf("/ignore")).toEqual({ file_ids: [7] });
+    expect(filesHeld()).toEqual([7]);
+  });
+});
+
+describe("an answer waiting for Apply", () => {
+  /* ITEMS is one file with three tracks; OTHER is another file. */
+  const OTHER = { id: 21, file_id: 8, filename: "Other.mkv", path: "/m/Other.mkv",
+    stream_index: 2, detected_language: "und", flagged_at: "t21", file_added_at: "t8",
+    extracted_path: "/m/Other.und.srt" };
+
+  const trackBoxes = () => screen.getAllByRole("checkbox").slice(1);
+  const tick = async (user, ...indexes) => {
+    await screen.findAllByRole("checkbox");
+    for (const i of indexes) await user.click(trackBoxes()[i]);
+  };
+  const setLanguage = async (user, typed) => {
+    await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), `${typed}{Enter}`);
+    await user.click(screen.getByRole("button", { name: /^SET LANGUAGE/ }));
+  };
+  const confirmCorrect = user => user.click(screen.getByRole("button", { name: /^CONFIRM CORRECT/ }));
+  const undo = name => screen.queryByRole("button", { name: `Take back the answer for ${name}` });
+  /** What each track's row says after its tag, or "" for no answer. */
+  const shown = () => trackBoxes().map(box => box.closest("label").textContent.split("UND")[1]);
+
+  it("is shown on its row, by the language's name", async () => {
+    setup([...ITEMS, OTHER]);
+    const user = userEvent.setup();
+    await tick(user, 0);
+    await setLanguage(user, "wel");
+    await tick(user, 3);
+    await confirmCorrect(user);
+
+    expect(shown()).toEqual(["→ Welsh", "", "", "✓ Correct"]);
+    expect(undo("Show.dubtitle.und.srt")).toBeNull();
+  });
+
+  it("is taken back by its own ×, and no other", async () => {
+    setup([...ITEMS, OTHER]);
+    const user = userEvent.setup();
+    await tick(user, 0, 1, 3);
+    await setLanguage(user, "wel");
+
+    await user.click(undo("Show.dubtitle.und.srt"));
+
+    expect(shown()).toEqual(["→ Welsh", "", "", "→ Welsh"]);
+    expect(languagesHeld()).toEqual([[11, "wel"], [21, "wel"]]);
+  });
+
+  it("confirms the file's other tracks and leaves a language given", async () => {
+    /* Confirming is per file and a language per track, so a file can have
+     * both, whichever comes first. The × on a confirmed row takes back the
+     * file's confirmation, which every row it was about was showing. */
+    setup([...ITEMS, OTHER]);
+    const user = userEvent.setup();
+    await tick(user, 0);
+    await setLanguage(user, "wel");
+    await tick(user, 1, 3);
+    await confirmCorrect(user);
+
+    expect(shown()).toEqual(["→ Welsh", "✓ Correct", "✓ Correct", "✓ Correct"]);
+    expect(languagesHeld()).toEqual([[11, "wel"]]);
+    expect(filesHeld()).toEqual([7, 8]);
+
+    await user.click(undo("Show.und.sdh.srt"));
+    expect(shown()).toEqual(["→ Welsh", "", "", "✓ Correct"]);
+    expect(filesHeld()).toEqual([8]);
+  });
+
+  it("is replaced by the next one given", async () => {
+    setup();
+    const user = userEvent.setup();
+    await tick(user, 0);
+    await setLanguage(user, "wel");
+    await tick(user, 0);
+    await setLanguage(user, "fre");
+    expect(shown()).toEqual(["→ French", "", ""]);
+
+    await tick(user, 0);
+    await confirmCorrect(user);
+    expect(held).toEqual({ languages: [], confirmed: [{ file_id: 7, file_added_at: "t7" }] });
+  });
+
+  it("is no confirmation once every track of the file has a language", async () => {
+    /* Sent all the same, it would have the file never asked about again with
+     * nothing on screen saying so. */
+    setup();
+    const user = userEvent.setup();
+    await tick(user, 0);
+    await confirmCorrect(user);
+    await tick(user, 0, 1);
+    await setLanguage(user, "wel");
+    expect(filesHeld()).toEqual([7]);
+    expect(shown()).toEqual(["→ Welsh", "→ Welsh", "✓ Correct"]);
+
+    await tick(user, 2);
+    await setLanguage(user, "fre");
+    expect(filesHeld()).toEqual([]);
+  });
+
+  it("is passed over by select all", async () => {
+    /* The odd ones first, then all the rest: an answered row used to leave the
+     * list, so all of them were the rest. */
+    setup([...ITEMS, OTHER]);
+    const user = userEvent.setup();
+    await tick(user, 1);
+    await setLanguage(user, "wel");
+    expect(screen.getByText("SELECT ALL UNANSWERED (3 of 4 loaded)")).toBeInTheDocument();
+
+    const all = screen.getAllByRole("checkbox")[0];
+    await user.click(all);
+    expect(trackBoxes().map(b => b.checked)).toEqual([true, false, true, true]);
+    expect(all).toBeChecked();
+    await setLanguage(user, "fre");
+
+    expect(shown()).toEqual(["→ French", "→ Welsh", "→ French", "→ French"]);
+    expect(all).toBeDisabled();
+    expect(all).not.toBeChecked();
+  });
+
+  it("is not shown on another question that has been given its id", async () => {
+    /* Show.mkv's record goes while the answers wait, and the next film added
+     * takes its ids: SQLite gives a deleted row's id again. */
+    let items = [ITEMS[0], ITEMS[1]];
+    calls = [];
+    global.fetch = vi.fn(async (url) => {
+      calls.push({ url: String(url), method: "GET" });
+      return { ok: true, json: async () => ({ total: items.length, items: structuredClone(items),
+        languages: [{ language: "und", count: items.length }] }) };
+    });
+    const view = key => <ThemeProvider><Subtitles api={API} reviewRefreshKey={key}
+      languageChoices={CHOICES} /></ThemeProvider>;
+    const { rerender } = render(view(0));
+    const user = userEvent.setup();
+    await tick(user, 0);
+    await setLanguage(user, "wel");
+    await tick(user, 1);
+    await confirmCorrect(user);
+    expect(shown()).toEqual(["→ Welsh", "✓ Correct"]);
+
+    items = items.map((item, n) => ({ ...item, filename: "Next.mkv", extracted_path: `/m/Next.${n}.und.srt`,
+      flagged_at: `later${n}`, file_added_at: "later" }));
+    rerender(view(1));
+    await screen.findByText("Next.mkv");
+
+    expect(shown()).toEqual(["", ""]);
   });
 });
 
@@ -661,7 +585,7 @@ describe("grouping — non-adjacent rows", () => {
     await user.click(boxes[2]);
     await user.click(screen.getByRole("button", { name: /CONFIRM CORRECT/i }));
 
-    expect(bodyOf("ignore").file_ids).toEqual([7]);
+    expect(filesHeld()).toEqual([7]);
   });
 });
 
@@ -700,7 +624,7 @@ describe("a row repeated on the next page", () => {
     });
     render(
       <ThemeProvider>
-      <SubtitleLanguageReviewSection api={API} toast={vi.fn()} reviewRefreshKey={0} />
+      <Subtitles api={API} reviewRefreshKey={0} />
       </ThemeProvider>,
     );
   };
@@ -728,25 +652,13 @@ describe("a row repeated on the next page", () => {
 });
 
 describe("refresh signals", () => {
-  /* Two independent signals are combined into one key for the shared hook:
-   * `refreshKey` is local and bumped after this section's own Apply/Ignore,
-   * while `reviewRefreshKey` arrives from the WebSocket layer when a scan, a
-   * webhook-queued file or a finished job may have written new flag rows.
+  /* reviewRefreshKey arrives when a scan, a webhook-queued file or a finished
+   * job may have written new flag rows, and after LanguageReviews' Apply.
    *
-   * Neither had a test. This file was passing `refreshKey={0}` — not a prop
-   * this component takes — so it was spread through and dropped, and the
-   * suite would not have noticed either half of the key being deleted.
-   *
-   * Mutation, 3 applied against the suite before these tests, 3 survived:
-   *
-   *   • reviewRefreshKey dropped from the combined key → killed
-   *   • The local refreshKey dropped from it           → killed
-   *   • The `reviewRefreshKey = 0` default removed     → EQUIVALENT
-   *
-   * The default is unkillable because omitting the prop yields a combined key
-   * of "undefined:0", which is every bit as stable as "0:0" — nothing reads
-   * the value, only whether it changed. It is defensive rather than
-   * load-bearing, and the only caller passes the prop. */
+   * It had no test: this file was passing `refreshKey={0}` — not a prop this
+   * component takes — so it was spread through and dropped. Mutation, 1
+   * applied against the suite before this test, 1 survived: the key not given
+   * to the shared hook. */
 
   it("refetches the list when the external refresh key changes", async () => {
     /* Without this signal a scan can surface twenty new mismatches while the
@@ -757,27 +669,13 @@ describe("refresh signals", () => {
 
     rerender(
       <ThemeProvider>
-      <SubtitleLanguageReviewSection api={API} toast={vi.fn()} reviewRefreshKey={1} />
+      <Subtitles api={API} reviewRefreshKey={1} />
       </ThemeProvider>,
     );
 
     await waitFor(() => expect(listFetches()).toBe(2));
   });
 
-  it("refetches the list after applying a language", async () => {
-    /* The local half of the same key. The answered rows are deleted server
-     * side, so a list that does not refetch keeps offering tracks whose
-     * question has already been settled. */
-    setup();
-    const user = userEvent.setup();
-
-    const boxes = await screen.findAllByRole("checkbox");
-    await waitFor(() => expect(listFetches()).toBe(1));
-    await user.click(boxes[1]);
-    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/i }));
-
-    await waitFor(() => expect(listFetches()).toBe(2));
-  });
 });
 
 
@@ -787,9 +685,9 @@ describe("the ticks across refreshes", () => {
    * finished scan. On a busy queue every finished job unticked whatever the
    * user was in the middle of choosing. They now go only when the user
    * changes what the list is of — the search, the language filter — or
-   * after this section's own Set Language or Confirm Correct. A tick whose
+   * uses them, with Set Language or Confirm Correct. A tick whose
    * track has left the list stays in the selection and is neither counted
-   * nor sent.
+   * nor used.
    *
    * The first two tests fail on the old code: the refresh unticks
    * everything, so the ticks are gone and the apply button reads 0 tracks.
@@ -802,24 +700,18 @@ describe("the ticks across refreshes", () => {
    * new search or language filter (one test each), Set Language sending
    * every tick rather than the listed ones (the second) or counting them
    * (the second and third), and either button enabled by a tick whose track
-   * has gone (the third). Two more are equivalent: the early returns in
-   * applyLanguage and ignoreSelected counting every tick. Each handler is
-   * reached only from its button, and the button is disabled in exactly the
-   * case the early return is for.
+   * has gone (the third). The list sent its answers then; what it sends is
+   * what it marks now.
    *
    * A second mock rather than a change to setup(): setup() serves the same
    * list to every request, and these need the list to change between two
    * fetches, the way it does when a job resolves a track the user ticked. */
-  const setupLists = (lists, postJson = { applied: 1, ignored: 1 }) => {
+  const setupLists = (lists) => {
     calls = [];
-    toasts = [];
     let gets = 0;
     global.fetch = vi.fn(async (url, options = {}) => {
       calls.push({ url: String(url), method: options.method || "GET",
         body: options.body });
-      if ((options.method || "GET") !== "GET") {
-        return { ok: true, json: async () => postJson };
-      }
       const items = lists[Math.min(gets, lists.length - 1)];
       gets += 1;
       return {
@@ -830,9 +722,7 @@ describe("the ticks across refreshes", () => {
     });
     const view = key => (
       <ThemeProvider>
-      <SubtitleLanguageReviewSection api={API}
-                                     toast={(msg, tone) => toasts.push([msg, tone])}
-                                     reviewRefreshKey={key} />
+      <Subtitles api={API} reviewRefreshKey={key} />
       </ThemeProvider>
     );
     const { rerender } = render(view(0));
@@ -857,9 +747,9 @@ describe("the ticks across refreshes", () => {
     expect(screen.getByRole("button", { name: /SET LANGUAGE \(2 tracks\)/ })).toBeTruthy();
   });
 
-  it("sends only the ticked tracks still listed after a refresh", async () => {
+  it("marks only the ticked tracks still listed after a refresh", async () => {
     /* The tick outlives the refresh but its track need not: answered in
-     * another tab, or resolved by the job that just finished. Sending it
+     * another tab, or resolved by the job that just finished. Marking it
      * would answer a question that is no longer on screen. */
     const { refreshFromOutside } = setupLists([ITEMS, [ITEMS[0], ITEMS[1]]]);
     const user = userEvent.setup();
@@ -870,11 +760,10 @@ describe("the ticks across refreshes", () => {
     refreshFromOutside(1);
     await waitFor(() => expect(trackBoxes()).toHaveLength(2));
 
-    const apply = screen.getByRole("button", { name: /SET LANGUAGE/ });
-    expect(apply.textContent).toMatch(/\(1 track\)/);
-    await user.click(apply);
-    await waitFor(() => expect(calls.some(c => c.url.includes("/apply"))).toBe(true));
-    expect(bodyOf("/apply").flag_ids).toEqual([11]);
+    const set = screen.getByRole("button", { name: /SET LANGUAGE/ });
+    expect(set.textContent).toMatch(/\(1 track\)/);
+    await user.click(set);
+    expect(languagesHeld()).toEqual([[11, "eng"]]);
   });
 
   it("offers neither button for ticks whose tracks have gone", async () => {
@@ -915,31 +804,27 @@ describe("the ticks across refreshes", () => {
     await waitFor(() => expect(ticked()).toEqual([false, false, false]));
   });
 
-  it("clears the ticks after its own Set Language, even where the tracks stay listed", async () => {
-    /* In dry run the endpoint keeps the flag rows, so the answered track is
-     * still on screen once the list has refreshed. Its tick has done its
-     * job, and leaving it would invite sending the same answer twice. */
-    setupLists([ITEMS], { applied: 1, errors: [], dry_run: true });
+  it.each(["SET LANGUAGE", "CONFIRM CORRECT"])("clears the ticks once %s has used them", async (name) => {
+    /* The rows stay listed until Apply. Left ticked, they would take the next
+     * language as well. */
+    setupLists([ITEMS]);
     const user = userEvent.setup();
     await screen.findAllByRole("checkbox");
     await user.click(trackBoxes()[1]);   // flag 12
 
-    await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
-    await waitFor(() => expect(listFetches()).toBe(2));
+    await user.click(screen.getByRole("button", { name: new RegExp(name) }));
 
-    await waitFor(() => expect(ticked()).toEqual([false, false, false]));
+    expect(ticked()).toEqual([false, false, false]);
   });
 });
 
 
 describe("the language to set", () => {
   /* Picked from a list (LanguageSelect, whose own tests cover the picking).
-   * It was a text box, checked for the shape of a code because a 400 from
-   * the endpoint surfaces here only as "Failed to set subtitle language on
-   * 1 file". These pin that what is picked, or typed so that it can mean one
-   * language only, is what is sent. */
+   * These pin that what is picked, or typed so that it can mean one language
+   * only, is what the tracks are given. */
 
-  it("starts on English, which a tick is enough to send", async () => {
+  it("starts on English, which a tick is enough to give", async () => {
     setup();
     const user = userEvent.setup();
     expect(await screen.findByRole("combobox", { name: "Set subtitle language to" }))
@@ -948,10 +833,10 @@ describe("the language to set", () => {
     await user.click((await screen.findAllByRole("checkbox"))[1]);
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "eng" }));
+    expect(languagesHeld()).toEqual([[11, "eng"]]);
   });
 
-  it("sends the language picked", async () => {
+  it("gives the language picked", async () => {
     setup();
     const user = userEvent.setup();
     await user.click((await screen.findAllByRole("checkbox"))[1]);
@@ -959,12 +844,12 @@ describe("the language to set", () => {
     await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), "wel{Enter}");
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "wel" }));
+    expect(languagesHeld()).toEqual([[11, "wel"]]);
   });
 
-  it("sends the language typed and not picked", async () => {
-    /* The button names no language, so what goes out has to be what the box
-     * shows once focus has left it. */
+  it("gives the language typed and not picked", async () => {
+    /* The button names no language, so what the track gets has to be what the
+     * box shows once focus has left it. */
     setup();
     const user = userEvent.setup();
     await user.click((await screen.findAllByRole("checkbox"))[1]);
@@ -972,11 +857,11 @@ describe("the language to set", () => {
     await user.type(screen.getByRole("combobox", { name: "Set subtitle language to" }), "wel");
     await user.click(screen.getByRole("button", { name: /SET LANGUAGE/ }));
 
-    await waitFor(() => expect(bodyOf("/apply").target_language).toBe("wel"));
+    expect(languagesHeld()).toEqual([[11, "wel"]]);
     expect(screen.getByRole("combobox", { name: "Set subtitle language to" })).toHaveValue("Welsh");
   });
 
-  it("sends nothing while the text names no one language", async () => {
+  it("gives nothing while the text names no one language", async () => {
     /* Pressing the button is what takes focus from the box, so the box can
      * have nothing to set only once the press has begun. */
     setup();
@@ -990,14 +875,14 @@ describe("the language to set", () => {
 
     expect(button).toBeDisabled();
     expect(box).toHaveValue("ndebele");
-    expect(calls.some(c => c.url.includes("/apply"))).toBe(false);
+    expect(held.languages).toEqual([]);
 
     // Escape gives the language back, and the button with it.
     await user.click(box);
     await user.keyboard("{Escape}");
     await user.click(button);
 
-    await waitFor(() => expect(bodyOf("/apply")).toEqual({ flag_ids: [11], target_language: "eng" }));
+    expect(languagesHeld()).toEqual([[11, "eng"]]);
   });
 });
 
@@ -1037,7 +922,7 @@ describe("the heading badge", () => {
     });
     render(
       <ThemeProvider>
-      <SubtitleLanguageReviewSection api={API} toast={vi.fn()} reviewRefreshKey={0} />
+      <Subtitles api={API} reviewRefreshKey={0} />
       </ThemeProvider>,
     );
   };
@@ -1265,7 +1150,8 @@ describe("AudioLanguageReviewSection — what the blurb says the list holds", ()
     });
     return render(
       <ThemeProvider>
-      <AudioLanguageReviewSection api={API} toast={() => {}} reviewRefreshKey={0} />
+      <AudioLanguageReviewSection api={API} reviewRefreshKey={0}
+                                  answers={NO_ANSWERS} setAnswers={() => {}} />
       </ThemeProvider>,
     );
   };

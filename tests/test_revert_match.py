@@ -13,7 +13,8 @@ them apart:
               its size, and its mtime or, once Sonarr or Radarr has moved
               its date, its sampled content. Not a heuristic — this is the
               same file under a new name, which is what a rename produces
-              and therefore what the common case gets.
+              and therefore what the common case gets. Nothing else is
+              compared.
   COMPATIBLE  streams and runtime line up but the fingerprint does not.
               Consistent with being right; not proof. Requires explicit
               confirmation.
@@ -28,8 +29,9 @@ every later revert runs with a full sentinel. That is what stops one
 manual decision becoming a point that skips the check forever, and it is
 tested directly.
 
-Verified by mutation, 28 applied, 28 killed: 19 in the list below and
-nine more after it, for matching by content. Of the 19, two initially
+Verified by mutation, 33 applied, 33 killed: 19 in the list below, nine
+more after it, for matching by content, and five at the end, for looking
+at the fingerprint first. Of the 19, two initially
 SURVIVED, one in each function that compares a fingerprint, and each was
 written against size and mtime but tested for only one half, a different
 half each time:
@@ -94,6 +96,24 @@ dropping the size check) and
 test_a_same_sized_file_with_a_different_mtime_is_not_exact
 (find_candidates() counting every same-sized file, and comparing digests
 directly so that a point with none matched a file that cannot be read).
+
+Five more came with looking at the fingerprint first. It used to be looked
+at last, so a file the job had left could be refused its own point, over a
+dropped track that looks like a kept one or that had set the runtime. Such a
+file no longer reaches those two comparisons, so the six tests about them
+use a file with another fingerprint. Four survived the 228 tests that reach
+this code with only that changed, and are killed now by
+test_a_renamed_file_takes_its_revert_point_back in
+test_revert_multiple_jobs.py, which has a case for each comparison:
+
+  • The fingerprint looked at last, as before          → killed by both
+  • The tracks matched again for the same file         → killed by the first
+  • The tracks still compared for the same file        → killed by the first
+  • The runtime still compared for the same file       → killed by the second
+
+The fifth, clearing the places recorded for the same file, was killed there
+already, by the reverts of a renamed file in test_revert_execution.py. The
+28 before were run again on the new order, and all are killed.
 """
 import json
 import os
@@ -274,7 +294,7 @@ def test_a_file_missing_an_expected_stream_is_incompatible(db, tmp_path):
     """
     from app.core.revert_match import INCOMPATIBLE, assess
 
-    point, _media, path = _setup(db, tmp_path)
+    point, _media, path = _setup(db, tmp_path, fingerprint="different")
     without_subtitle = _probe(
         _stream(0, "video", "h264"),
         _stream(1, "audio", "aac", language="eng", channels=2),
@@ -292,11 +312,11 @@ def test_streams_held_in_the_sidecar_are_not_expected_in_the_file(db, tmp_path):
     — that is what the revert point exists to put back. Counting it as
     missing would make every point permanently unmatchable.
     """
-    from app.core.revert_match import EXACT, assess
+    from app.core.revert_match import COMPATIBLE, assess
 
-    point, _media, path = _setup(db, tmp_path)
+    point, _media, path = _setup(db, tmp_path, fingerprint="different")
 
-    assert assess(point, str(path), SURVIVING).tier == EXACT
+    assert assess(point, str(path), SURVIVING).tier == COMPATIBLE
 
 
 def test_a_different_runtime_is_incompatible(db, tmp_path):
@@ -307,7 +327,7 @@ def test_a_different_runtime_is_incompatible(db, tmp_path):
     """
     from app.core.revert_match import INCOMPATIBLE, assess
 
-    point, _media, path = _setup(db, tmp_path)
+    point, _media, path = _setup(db, tmp_path, fingerprint="different")
     other_release = _probe(
         _stream(0, "video", "h264"),
         _stream(1, "audio", "aac", language="eng", channels=2),
@@ -326,9 +346,9 @@ def test_a_frame_of_runtime_drift_is_tolerated(db, tmp_path):
     A remux can shift the reported duration slightly and containers differ in
     overhead. The check separates releases, it does not police rounding.
     """
-    from app.core.revert_match import EXACT, assess
+    from app.core.revert_match import COMPATIBLE, assess
 
-    point, _media, path = _setup(db, tmp_path)
+    point, _media, path = _setup(db, tmp_path, fingerprint="different")
     nudged = _probe(
         _stream(0, "video", "h264"),
         _stream(1, "audio", "aac", language="eng", channels=2),
@@ -336,7 +356,7 @@ def test_a_frame_of_runtime_drift_is_tolerated(db, tmp_path):
         duration=1200.4,
     )
 
-    assert assess(point, str(path), nudged).tier == EXACT
+    assert assess(point, str(path), nudged).tier == COMPATIBLE
 
 
 # ── Attaching ────────────────────────────────────────────────────────────────
@@ -401,7 +421,7 @@ def test_an_incompatible_match_is_refused_even_when_confirmed(db, tmp_path,
     """
     from app.core.revert_match import INCOMPATIBLE, attach
 
-    point, media, _path = _setup(db, tmp_path)
+    point, media, _path = _setup(db, tmp_path, fingerprint="different")
     _patch_probe(monkeypatch, _probe(_stream(0, "video", "h264")))
 
     outcome = attach(point.id, media.id, confirm_mismatch=True)
@@ -450,10 +470,10 @@ def test_attaching_re_resolves_the_stream_annotations(db, tmp_path, monkeypatch)
         _stream(1, "subtitle", "subrip", language="eng"),
         _stream(2, "audio", "aac", language="eng", channels=2),
     )
-    point, media, _path = _setup(db, tmp_path)
+    point, media, _path = _setup(db, tmp_path, fingerprint="different")
     _patch_probe(monkeypatch, reordered)
 
-    assert attach(point.id, media.id).success is True
+    assert attach(point.id, media.id, confirm_mismatch=True).success is True
 
     db.expire_all()
     manifest = json.loads(db.get(RevertPoint, point.id).manifest)

@@ -375,14 +375,13 @@ def _plan_sources(
     still in input 0, at the index the previous capture recorded for them.
     Streams an EARLIER job destroyed are only in input 1.
 
-    The sidecar is checked first. Under the current annotations the two
-    are mutually exclusive — a stream the previous capture put in the
-    sidecar has processed_index None — so the order costs nothing today.
-    It is stated rather than left to chance because the direction matters
-    the moment that stops holding: the sidecar copy is the one that came
-    out of the pristine original, while the copy in input 0 has been
-    through however many jobs since and may have been re-tagged or
-    re-encoded on the way.
+    The sidecar is checked first. A capture gives a stream a place in one
+    or the other, never both, but attaching a point by hand to a changed
+    file can give a stored one a place in the file as well
+    (revert_match.attach). The sidecar copy is the one that came out of the
+    pristine original, while the copy in input 0 has been through however
+    many jobs since and may have been re-tagged or re-encoded on the way,
+    if it is the same track at all.
 
     first_job says whether this is the point's first run, where a stream
     not yet annotated is still at its original index. Taken from
@@ -464,22 +463,38 @@ def _pins(
 
     A stream is found in the input by the index it has there: its own index
     on a first job, where the input is the original; the processed_index
-    the previous capture recorded on a later one. A stream an earlier job
-    already destroyed is not in the input, and is not pinned. Nor is any
-    stream positional_pairs could not place (attachments, covers, data
-    streams, a type whose count in the output is not what the run kept):
-    those are matched from the files, as before.
+    the previous capture recorded on a later one. A stream positional_pairs
+    could not place (attachments, covers, data streams, a type whose count in
+    the output is not what the run kept) is not pinned: those are matched
+    from the files, as before.
+
+    A stream the sidecar holds is pinned as lost too, as no run brings one
+    back. Left to the matching, a German AC3 5.1 a job had dropped was paired
+    with the AC3 5.1 a Forge add made after it, alike in codec, channels and
+    sample rate. The capture took it for still in the file, so it rebuilt the
+    sidecar without it, or never looked for it there again, and a revert put
+    the English Forge track in its place. A later job on the forged file did
+    the same. It is the sidecar that is asked, not whether the stream has a
+    place in the file: a point attached by hand to a changed file is matched
+    from the files alone (revert_match.attach), as any attached one once was,
+    and that can give a stored stream such a place.
+
+    Not where the tracks of its type do not add up: the kept ones are matched
+    there, and a stored one can have a copy among them (match_streams stores
+    every look-alike when it cannot tell which went), which another would
+    then be given. Fonts and covers are always matched, but have no such
+    copy: a job drops those that look alike together.
     """
-    mapping, _left_out = positional_pairs(
+    mapping, left_out = positional_pairs(
         extract_tracks(input_probe),
         [t for t in extract_tracks(produced_probe) if t["stream_index"] not in added],
         removed)
+    uncounted = {kind for kind, _kept, _in_output in left_out}
     pins: dict[int, int | None] = {}
     for stream in manifest.get("streams", []):
         source = stream.get("processed_index") if extend else stream.get("index")
-        if source is None:
-            continue
-        if source in removed:
+        stored = stream.get("sidecar_index") is not None
+        if source in removed or (stored and stream.get("type") not in uncounted):
             pins[stream["index"]] = None
         elif source in mapping:
             pins[stream["index"]] = mapping[source]

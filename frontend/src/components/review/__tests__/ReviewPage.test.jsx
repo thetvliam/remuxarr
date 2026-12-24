@@ -155,6 +155,7 @@ async function answerCard(user) {
 }
 
 const applyButton = () => screen.getByRole("button", { name: /^Apply/ });
+const applyButtonOrNull = () => screen.queryByRole("button", { name: /^Appl/ });
 const applyRequest = () => posted.find(p => p.url.includes("/review/apply"))?.body;
 
 /* Finding things by what they are called rather than where they fall.
@@ -1763,5 +1764,99 @@ describe("the languages to set", () => {
     await user.type(boxes()[0], "fre{Enter}");
 
     expect(boxes().map(b => b.value)).toEqual(["fre", "eng"]);
+  });
+});
+
+/* App asks before this page is left with something chosen and not applied.
+ * What counts is anything the reader would have to choose again, decided or
+ * not: the button's own count is of decided cards only, and an answer to one
+ * track of two is lost just the same. */
+describe("what leaving the page would lose", () => {
+  const ROW = { id: 1, file_id: 7, filename: "ep7.mkv", path: "/tv/ep7.mkv", stream_index: 1,
+                detected_language: "und", flagged_at: "t1", file_added_at: "t7" };
+  let unsaved;
+  let answerApply;
+
+  /* The cards of mockApi and one language question; Apply waits to be
+   * answered when `held`. */
+  const open = async ({ held = false } = {}) => {
+    mockApi();
+    const rest = global.fetch;
+    global.fetch = vi.fn(async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes("/api/audio-language-review/")) {
+        return { ok: true, json: async () => ({ total: 1, items: [{ ...ROW }], languages: [] }) };
+      }
+      if (held && u.endsWith("/apply")) await new Promise(done => { answerApply = done; });
+      if (u.includes("/api/language-review/apply")) {
+        return { ok: true, json: async () => ({ applied: 1, errors: [] }) };
+      }
+      return rest(url, opts);
+    });
+    unsaved = null;
+    render(<ReviewPage api={API} toast={toast} onReviewResolved={() => {}}
+                       onDirtyChange={value => { unsaved = value; }} />);
+    await screen.findByText(GROUP.heading);
+    await screen.findByText("ep7.mkv");
+    expect(unsaved).toBe(false);
+    return userEvent.setup();
+  };
+  const mark = async (user, name) => {
+    await user.click(screen.getByRole("checkbox", { name: /Stream 1/ }));
+    await user.click(screen.getAllByRole("button", { name })[0]);
+  };
+
+  it("is a skipped card, until it is not skipped", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    expect(unsaved).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Skipped" }));
+    expect(unsaved).toBe(false);
+  });
+
+  it("is an answer for one track of a card, before the card is decided", async () => {
+    const user = await open();
+    await choose(user, GROUP.heading, "Signs", "Delete");
+    expect(applyButtonOrNull()).toBeNull();
+    expect(unsaved).toBe(true);
+  });
+
+  it("is one file's own answer", async () => {
+    const user = await open();
+    await chooseForFile(user, GROUP.heading, "ep01.mkv", "Signs", "Delete");
+    expect(unsaved).toBe(true);
+  });
+
+  it.each([/^SET LANGUAGE/, /^CONFIRM CORRECT/])("is a language answer given with %s, until it is discarded", async (name) => {
+    const user = await open();
+    await mark(user, name);
+    expect(unsaved).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(unsaved).toBe(false);
+  });
+
+  it("is not a language answer that Apply has taken", async () => {
+    /* It is carried out whether or not the page is still open. */
+    const user = await open({ held: true });
+    await mark(user, /^SET LANGUAGE/);
+    await user.click(screen.getByRole("button", { name: "Apply: 1 set" }));
+    expect(screen.getByRole("button", { name: "Applying…" })).toBeDisabled();
+    expect(unsaved).toBe(false);
+
+    answerApply();
+    await waitFor(() => expect(applyButtonOrNull()).toBeNull());
+    expect(unsaved).toBe(false);
+  });
+
+  it("is not a card that Apply has taken", async () => {
+    const user = await open({ held: true });
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    await user.click(applyButton());
+    expect(screen.getByRole("button", { name: "Applying…" })).toBeDisabled();
+    expect(unsaved).toBe(false);
+
+    answerApply();
+    await waitFor(() => expect(applyButtonOrNull()).toBeNull());
+    expect(unsaved).toBe(false);
   });
 });

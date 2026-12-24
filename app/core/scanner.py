@@ -35,7 +35,7 @@ from app.core.hard_links import must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
-from app.core.mkvtoolnix import bcp47_languages, with_bcp47
+from app.core.mkvtoolnix import bcp47_languages, has_ordered_chapters, with_bcp47
 from app.core.probe import (
     ProbeError,
     extract_format_info,
@@ -66,7 +66,7 @@ class ScanStats:
     errors:        int = 0
     removed:       int = 0   # records removed: file gone from disk, or now excluded
     excluded:      int = 0   # files the exclude settings passed over this scan
-    held:          int = 0   # not queued again: audio cannot be copied, or tags would be lost (_held_back)
+    held:          int = 0   # not queued again: a job on it was refused and would be again (_held_back)
     cancelled:     bool = False   # True if the scan was stopped early by the user
 
 
@@ -85,6 +85,7 @@ class Probed(NamedTuple):
     folder_entries: list[str] | None = None
     faststart: bool | None = None
     packed_bframes: bool | None = None
+    ordered_chapters: bool | None = None
     links: int | None = None
 
 
@@ -94,7 +95,7 @@ def probe_ahead(path: str) -> Probed | None:
     need not run ffprobe while its caller holds a write transaction open.
     SQLite lets one writer in at a time, so every other write in the app
     waits for as long as ffprobe takes. Its callers delete a row and flush
-    before calling _process_file: apply_language, whose comment has what
+    before calling _process_file: apply_answers, whose comment has what
     was measured, and both retries in routes/queue.
 
     A probe that fails is kept as its error, and _process_file reports it as
@@ -106,7 +107,7 @@ def probe_ahead(path: str) -> Probed | None:
     47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
     _process_file reads itself before its first write when nobody has
     written yet: the names beside the file, fast start, packed B-frames,
-    which runs FFmpeg too, and the hard links.
+    which runs FFmpeg too, ordered chapters and the hard links.
     """
     try:
         st = os.stat(path)
@@ -121,6 +122,7 @@ def probe_ahead(path: str) -> Probed | None:
                   bcp47_languages(path, result), _folder_entries(path),
                   is_faststart_mp4(path) if container == "mp4" else None,
                   packed_divx_for(path, container, extract_tracks(result)),
+                  ordered_chapters_for(path, container),
                   hard_links.link_count(path))
 
 
@@ -1297,7 +1299,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     """
     Whether a scan leaves this file unqueued: its newest job failed because
     its audio cannot be copied, or because the output would have lost some
-    of the file's own tags, and the plan now is the plan that job ran.
+    of the file's own tags or the order its chapters play it in, and the
+    plan now is the plan that job ran.
 
     The caller has already checked that the file's size is unchanged on
     disk and that the call is a scan's. Its date is not asked: Sonarr and
@@ -1309,7 +1312,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     (worker._explain_failure), and the job fails again, at the cost of an
     FFmpeg run and another failed entry in History, on every such scan.
     Nor for lost tags: the same plan writes the same container, which can
-    hold the same tags as before (worker._lost_tags_error).
+    hold the same tags as before (worker._lost_tags_error), nor for a lost
+    playing order, from the same check.
 
     Any change is worth another try, so it is queued after one: a new file,
     one whose size differs (the caller's check), or a plan that differs, such as a keep list that
@@ -1322,7 +1326,7 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
     the failure is no longer what the file last did.
     """
     # worker imports this module, so its messages are fetched when asked for.
-    from app.core.worker import LOST_TAGS, UNCOPYABLE_AUDIO
+    from app.core.worker import LOST_PLAY_ORDER, LOST_TAGS, UNCOPYABLE_AUDIO
 
     newest = (
         db.query(QueueItem)
@@ -1331,7 +1335,8 @@ def _held_back(db: Session, file_id: int, decision) -> bool:
         .first()
     )
     if (newest is None or newest.status != "failed"
-            or not (newest.error_message or "").startswith((UNCOPYABLE_AUDIO, LOST_TAGS))):
+            or not (newest.error_message or "").startswith(
+                (UNCOPYABLE_AUDIO, LOST_TAGS, LOST_PLAY_ORDER))):
         return False
     return _plan_key(newest.planned_actions) == _plan_key(decision.actions)
 
@@ -1538,11 +1543,11 @@ def _process_file(
 
     # ── What the decision needs from the disk ──────────────────────────────
     # Before anything is written: the folder's names, whether an MP4 has fast
-    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, and
-    # the hard links. The first write takes SQLite's write lock, held to this
-    # file's commit. While these were read under it, an AVI on a disk that took
-    # 35 s to answer kept a settings save waiting for the engine's 30 s busy
-    # timeout, and the save failed.
+    # start, an AVI's first video packet, through FFmpeg with a 60 s limit, a
+    # Matroska's chapters and the hard links. The first write takes SQLite's
+    # write lock, held to this file's commit. While these were read under it,
+    # an AVI on a disk that took 35 s to answer kept a settings save waiting
+    # for the engine's 30 s busy timeout, and the save failed.
     folder_entries = probed.folder_entries if ahead else _folder_entries(path)
     # Detect fast-start for MP4 files — cheap (reads < 100 bytes), no
     # ffprobe needed. None for non-MP4 containers or on I/O error.
@@ -1553,6 +1558,8 @@ def _process_file(
     )
     packed = (probed.packed_bframes if ahead
               else packed_divx_for(path, fmt_container, track_list))
+    ordered = (probed.ordered_chapters if ahead
+               else ordered_chapters_for(path, fmt_container))
     # Only the count: the setting it is weighed against is read under the lock
     # (see must_hold).
     links = probed.links if ahead else hard_links.link_count(path)
@@ -1642,6 +1649,7 @@ def _process_file(
         subtitle_language_overrides=subtitle_lang_overrides,
         has_faststart=faststart,
         has_packed_bframes=packed,
+        has_ordered_chapters=ordered,
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
 
@@ -2151,7 +2159,7 @@ def rekey_language_flags(
 
     The rows are keyed by stream_index, a position in one probe of the file,
     and Set language stores its answer against whatever track has that
-    position when it is clicked. A job that drops or extracts a track
+    position when it is applied. A job that drops or extracts a track
     renumbers everything after it, and its new size and mtime mean no delta
     scan looks at the file again, so a question raised for an untagged track
     at stream 2 was answered onto the English track that had moved into
@@ -2368,6 +2376,19 @@ def packed_divx_for(path: str, container: str | None, tracks: list[dict]) -> boo
     return is_packed_divx(path, app_settings.FFMPEG_PATH)
 
 
+def ordered_chapters_for(path: str, container: str | None) -> bool | None:
+    """
+    Whether a Matroska file's chapters set the order it plays in
+    (mkvtoolnix.has_ordered_chapters), for analyze_file's
+    has_ordered_chapters. Read from the file wherever a decision is made,
+    as packed_divx_for is, so nothing stored has to be brought up to date:
+    a few short reads of its header. None for any other container.
+    """
+    if (container or "").lower() != "mkv":
+        return None
+    return has_ordered_chapters(path)
+
+
 def _file_info_for(media_file: MediaFile, folder_entries: list[str] | None = None) -> dict:
     """
     The file-level input to analyze_file(), from the stored row.
@@ -2578,6 +2599,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile):
         subtitle_language_overrides=_load_subtitle_language_overrides(media, tracks),
         has_faststart=faststart,
         has_packed_bframes=packed_divx_for(media.path, media.container, tracks),
+        has_ordered_chapters=ordered_chapters_for(media.path, media.container),
         forged_ac3_audio_index=_get_forged_ac3_audio_index(db, media.id),
     )
     return file_info, tracks, kwargs

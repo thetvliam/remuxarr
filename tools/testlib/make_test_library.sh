@@ -44,6 +44,7 @@ FFMPEG="${FFMPEG:-ffmpeg}"
 FFPROBE="${FFPROBE:-ffprobe}"
 PYTHON="${PYTHON:-python3}"
 MKVMERGE="${MKVMERGE:-mkvmerge}"
+MKVPROPEDIT="${MKVPROPEDIT:-mkvpropedit}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 FONT=""; PGS_IN=""; VOBSUB_IN=""; DUR=6; FORCE=0; OUT=""
@@ -71,6 +72,7 @@ command -v "$FFMPEG"  >/dev/null || die "ffmpeg not found (set FFMPEG=...)"
 command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
+command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
 for helper in make_pgs.py corrupt_aac.py make_chpl.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
@@ -745,8 +747,119 @@ f50() {  # Matroska whose cover is a video track, before the film: a JPEG mapped
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -disposition:a:1 0 "${MKV[@]}" "$A/f50_film.mkv"
   "${FF[@]}" -i "$A/cover.jpg" -i "$A/f50_film.mkv" -map 0 -map 1 -c copy "${MKV[@]}" "$OUT/50 - cover as a video track.mkv"
 }
+f51() {  # Matroska holding two cuts of a film as ordered chapters (EditionFlagOrdered): the first and default edition skips the middle, the second plays it all. An MP4 plays straight through whatever its chapters say, so Prefer MP4 Container leaves it Matroska. An English AAC 5.1, so AC3 Forge lists it, and a German stereo track to drop.
+  local a=(); add a video_in "51 ordered chapters"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f51.mkv"
+  local third two end; third="$(hms $(( DUR / 3 )))"; two="$(hms $(( DUR * 2 / 3 )))"; end="$(hms "$DUR")"
+  cat > "$A/f51_chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionFlagDefault>1</EditionFlagDefault><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>511</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${third}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part one</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+  <ChapterAtom><ChapterUID>512</ChapterUID><ChapterTimeStart>${two}</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Part two</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>513</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>Extended cut</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/51 - ordered chapters.mkv" --chapters "$A/f51_chapters.xml" \
+    --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f51.mkv"
+}
+two_cuts() {   # two_cuts FILE.mkv: file 51's chapters, and a title on each edition, put with mkvpropedit into a file FFmpeg wrote
+  local half end; half="$(hms $(( DUR / 2 )))"; end="$(hms "$DUR")"
+  cat > "$1.chapters.xml" <<XML
+<?xml version="1.0"?>
+<Chapters>
+ <EditionEntry><EditionUID>5201</EditionUID><EditionFlagDefault>1</EditionFlagDefault><EditionFlagOrdered>1</EditionFlagOrdered>
+  <ChapterAtom><ChapterUID>521</ChapterUID><ChapterTimeStart>${half}</ChapterTimeStart><ChapterTimeEnd>${end}</ChapterTimeEnd>
+   <ChapterDisplay><ChapterString>The film</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+ <EditionEntry><EditionUID>5202</EditionUID>
+  <ChapterAtom><ChapterUID>522</ChapterUID><ChapterTimeStart>00:00:00.000</ChapterTimeStart>
+   <ChapterDisplay><ChapterString>Everything</ChapterString><ChapterLanguage>eng</ChapterLanguage></ChapterDisplay></ChapterAtom>
+ </EditionEntry>
+</Chapters>
+XML
+  cat > "$1.tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue><EditionUID>5202</EditionUID></Targets>
+  <Simple><Name>TITLE</Name><String>Full Transfer</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+ <Tag><Targets><TargetTypeValue>50</TargetTypeValue><EditionUID>5201</EditionUID></Targets>
+  <Simple><Name>TITLE</Name><String>Presentation</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+</Tags>
+XML
+  "$MKVPROPEDIT" -q "$1" --chapters "$1.chapters.xml" --tags global:"$1.tags.xml" >/dev/null
+  rm -- "$1.chapters.xml" "$1.tags.xml"
+  # Each title spelled out as the default for its language (TagDefault 1), as
+  # a real file had it, which FFmpeg then shows twice (TITLE and TITLE-eng).
+  # MKVToolNix writes no TagDefault, so it goes in over the TagLanguageBCP47
+  # of "en" beside it, which is as long.
+  "$PYTHON" - "$1" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    data = f.read()
+    ietf, default = b"\x44\x7b\x82en", b"\x44\x84\x82\x00\x01"
+    assert data.count(ietf) == 2, data.count(ietf)
+    f.seek(0)
+    f.write(data.replace(ietf, default))
+PY
+}
+f52() {  # Matroska written by FFmpeg, with two editions, one of ordered chapters, each with a title of its own (a TITLE tag aimed at the edition and marked the default for its language). mkvmerge gives the editions of a file it did not write new UIDs and drops those tags, and a job on one was refused over them. An English AAC 5.1 (so AC3 Forge lists it) and a German stereo track to drop.
+  local a=(); add a video_in "52 titled editions"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 "${MKV[@]}" "$OUT/52 - titled editions.mkv"
+  two_cuts "$OUT/52 - titled editions.mkv"
+}
+f53() {  # File 52 with its default track French and tagged fra, which mkvmerge would write back as fre, so where it is kept FFmpeg writes the file. That dropped the second edition and the ordered flag, and the next re-check made the file an MP4.
+  local a=(); add a video_in "53 editions written by ffmpeg"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=fra -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 "${MKV[@]}" "$OUT/53 - editions written by ffmpeg.mkv"
+  two_cuts "$OUT/53 - editions written by ffmpeg.mkv"
+}
 
-for n in $(seq -w 1 50); do
+f54() {  # Matroska mkvmerge made of an MP4 with a comment: since its version 76 it writes the MP4's comment and encoder as tags naming their level (MOVIE/COMMENT and MOVIE/ENCODER to FFmpeg, which writes neither into an MP4), and such a file was left alone over tags an MP4 cannot hold. An English AAC 5.1, so AC3 Forge lists it.
+  local a=(); add a video_in "54 mp4 through mkvmerge"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac -ac:a:0 6 -metadata:s:a:0 language=eng \
+    -metadata "title=The Remuxed Film" -metadata "comment=From an MP4" "$A/f54.mp4"
+  "$MKVMERGE" -q --no-date -o "$OUT/54 - mp4 through mkvmerge.mkv" "$A/f54.mp4"
+}
+f55() {  # Matroska with tags FFmpeg shows twice: its own title and an English TITLE tag that says the same (title and TITLE-eng), and an English comment marked the default for its language (COMMENT and COMMENT-eng). An MP4 holds both under the plain names, and such a file was left alone. A revert or a job that stays Matroska leaves the mark out, and the comment is then shown as COMMENT-eng alone: check 14 holds that to the same plan. An English AAC 5.1 and a German stereo track to drop.
+  local a=(); add a video_in "55 tags shown twice"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 "$A/f55.mkv"
+  cat > "$A/f55_tags.xml" <<XML
+<?xml version="1.0"?>
+<Tags>
+ <Tag><Targets/><Simple><Name>TITLE</Name><String>The Film Named Twice</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+ <Tag><Targets/><Simple><Name>COMMENT</Name><String>Said once</String><TagLanguage>eng</TagLanguage></Simple></Tag>
+</Tags>
+XML
+  "$MKVMERGE" -q --no-date -o "$OUT/55 - tags shown twice.mkv" --title "The Film Named Twice" \
+    --global-tags "$A/f55_tags.xml" --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f55.mkv"
+  # The comment's TagDefault, put in as two_cuts puts it.
+  "$PYTHON" - "$OUT/55 - tags shown twice.mkv" <<'PY'
+import sys
+with open(sys.argv[1], "r+b") as f:
+    data = f.read()
+    ietf, default = b"\x44\x7b\x82en", b"\x44\x84\x82\x00\x01"
+    assert data.count(ietf) == 2 and data.count(b"COMMENT") == 1, data.count(ietf)
+    f.seek(data.index(ietf, data.index(b"COMMENT")))
+    f.write(default)
+PY
+}
+f56() {  # Matroska whose German AC3 5.1 a job drops, beside the English AAC 5.1 AC3 Forge makes an AC3 5.1 of: the same codec, channels and sample rate. Forge's revert capture took its own track for the German one in the sidecar, and a revert put the English audio in the German track's place. A Spanish stereo track goes with the German one, so the sidecar has to be written again for it.
+  local a=(); add a video_in "56 forge beside a dropped ac3"; add a tone_in 440; add a tone_in 550; add a tone_in 660
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 -map 3 "${H264[@]}" -c:a aac -c:a:1 ac3 \
+    -ac:a:0 6 -ac:a:1 6 -ac:a:2 2 -ar 48000 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=spa \
+    -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 "${MKV[@]}" "$OUT/56 - forge beside a dropped ac3.mkv"
+}
+
+for n in $(seq -w 1 56); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

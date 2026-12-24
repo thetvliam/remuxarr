@@ -347,7 +347,7 @@ app.add_middleware(CrossSiteGuard)
 
 # ── Routers ────────────────────────────────────────────────────────────────────
 
-from app.api.routes import queue, history, webhooks, settings as settings_routes, scan, forge, worker as worker_routes, logs as logs_routes, plex as plex_routes, notifications as notifications_routes, audio_language as audio_language_routes, backup as backup_routes, subtitle_language as subtitle_language_routes, revert as revert_routes, release_notes as release_notes_routes
+from app.api.routes import queue, history, webhooks, settings as settings_routes, scan, forge, worker as worker_routes, logs as logs_routes, plex as plex_routes, notifications as notifications_routes, audio_language as audio_language_routes, backup as backup_routes, subtitle_language as subtitle_language_routes, revert as revert_routes, release_notes as release_notes_routes, language_answers as language_answers_routes
 
 app.include_router(queue.router)
 app.include_router(history.router)
@@ -363,6 +363,7 @@ app.include_router(audio_language_routes.router)
 app.include_router(backup_routes.router)
 app.include_router(release_notes_routes.router)
 app.include_router(subtitle_language_routes.router)
+app.include_router(language_answers_routes.router)
 app.include_router(revert_routes.router)
 
 

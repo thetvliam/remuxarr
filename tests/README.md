@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3791 tests across 165 test files, plus 1174 frontend tests under
+3935 tests across 170 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -68,6 +68,13 @@ DivX 5 and Xvid encoders wrote them: generated times cannot fix those, so
 the file is not converted. It checks the encoder's signature is read as
 FFmpeg reads it, and that the scan, the worker and the queue routes all
 leave such a file an AVI. Its real-file tests need FFmpeg with libxvid.
+`test_ordered_chapters.py` covers a Matroska whose chapters set the order it
+plays in, which an MP4 cannot: it is not converted either. It checks that the
+flag is read from the header as mkvextract reads it, wherever a muxer put the
+chapters, and the same three places as above. `test_matroska_put_back.py` runs
+real jobs on a Matroska of two titled cuts that FFmpeg, or mkvmerge, cannot
+write whole: what they drop is put back, and where it cannot be, a file whose
+chapters set its order is left as it was.
 
 **Scanning and the database** — `test_scan_and_cancellation.py`,
 `test_scan_stats_and_subtitle_classifier.py`, `test_media_file_deletion.py`,
@@ -263,11 +270,15 @@ away.
 `test_kept_file_tags.py` covers the check before a job's or a Forge run's
 output replaces the file: one that would lose any of the file's own tags is
 refused with the file untouched, and a scan does not queue it again while its
-plan is the same.
+plan is the same. A tag whose line breaks alone changed is not lost, and a
+blank one is not looked for.
 `test_mp4_tag_loss.py` covers finding out, before any job runs, which of a
 file's own tags a job writing it as an MP4 would lose (issue #67), held against
 what real jobs are refused over, and that the check, which runs FFmpeg, never
-runs while a write is held.
+runs while a write is held. `test_mp4_tags_shown_twice.py` covers the tags
+FFmpeg shows with their level or a language (`MOVIE/COMMENT`, `TITLE-eng`),
+which an MP4 holds under the plain name: written there by real jobs, and still
+lost where the file has another value by that name.
 `test_mp4_tag_handling.py` covers Tags an MP4 Can't Hold: each of its three
 choices for a Matroska Prefer MP4 Container would convert, a file already MP4
 and one that would lose its date left as they are whatever it says, and a
@@ -426,7 +437,7 @@ nothing.
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
 `test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
-`test_answered_sidecar_removal.py`.
+`test_answered_sidecar_removal.py`, `test_language_answers_together.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
@@ -470,6 +481,11 @@ the file is then in two sections of the Review page at once.
 `test_undefined_audio_confirmation.py` follows Confirm correct on a file's
 untagged audio, and Clear acknowledged, through a real scan each time: the
 answer has its own switch, kept apart from the one for a wrong language.
+`test_language_answers_together.py` covers the route that takes both lists'
+answers in one request: a file gets one job whatever its languages, and an
+answer held while its film was deleted does not reach the film that takes over
+its ids. A question that goes while the request runs is passed over, and the
+files after it are still answered.
 
 **Revert to original** — `test_revert_manifest.py`, `test_revert_capture.py`,
 `test_revert_restore.py`, `test_revert_execution.py`,
@@ -493,7 +509,16 @@ where the job put it. Matched by metadata, a kept track the job had just tagged
 with a dropped track's language was taken for the dropped one, the sidecar
 stored the wrong track, and a revert gave back the kept track's content twice.
 It compares every restored stream's packets, since the metadata is right
-either way.
+either way. A track an earlier job stored is not looked for in what a later run
+writes: the AC3 a Forge add makes was taken for a dropped one, which
+`test_revert_multiple_jobs.py` checks through the real Forge.
+`test_revert_match.py` covers matching a point to a file by hand. The file a job
+left is known by its fingerprint alone: comparing its tracks or its runtime as
+well refused some renamed ones, which `test_revert_multiple_jobs.py` checks with a
+real job, rename and revert.
+`test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
+compares what is heard: the start-up samples its audio said to skip are marked
+again, not played.
 `test_revert_timing.py` compares every restored stream's packet times with
 the original's, relative to the video. A restore, and a later job's capture,
 read streams from two files of one timeline, and FFmpeg moved each file back

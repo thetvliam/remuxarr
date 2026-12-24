@@ -667,7 +667,9 @@ SETTINGS_SCHEMA = [
         "label":       "Prefer MP4 Container",
         "type":        "boolean",
         "description": "Remux to .mp4 when all tracks are compatible. "
-                       "Files with incompatible tracks (DTS, PGS subs, etc.) stay as-is. "
+                       "Files with incompatible tracks (DTS, PGS subs, etc.) stay as-is, "
+                       "and so does a Matroska whose chapters set the order it plays in "
+                       "(ordered chapters), as an MP4 plays straight through. "
                        "An MP4 keeps a Matroska's chapters as one flat list, each "
                        "chapter named in the first language you keep where it has "
                        "several, and its show, season, episode, title and release "

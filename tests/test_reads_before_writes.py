@@ -10,7 +10,8 @@ with a 60 s limit) and the file's hard links. In a scan of one AVI whose
 packet took 35 s to come, run on the real server, saving a setting waited for
 the engine's 30 s busy timeout and failed with "database is locked". On a disk
 that answers it hardly shows: over the test library the longest a file kept the
-lock was 24 to 34 ms before, and 23 to 27 ms after.
+lock was 24 to 34 ms before, and 23 to 27 ms after. A Matroska's chapters
+(test_ordered_chapters.py) are read with them since.
 
 Retry, Retry All and a language answer delete the job they replace before they
 call _process_file, so scanner.probe_ahead makes these reads for them, with its
@@ -61,6 +62,16 @@ the same files, run in two groups of four that touch nothing in common:
 
 The first three said "before the decision" until that moved back under the lock,
 and were aimed at the reads and run again then, with the other ten.
+
+Ordered chapters came later with three of their own, 3 applied, 3 killed,
+which the whole suite of 3807 tests survived:
+
+  • read after the writes                             → both kinds of scan
+                                                        over a finished dry
+                                                        run, and all three
+                                                        callers
+  • what was read ahead not used                      → all three callers
+  • used although the file has changed since          → the changed file
 
 Verified by mutation for the answers, 7 applied, 7 killed, each surviving the
 whole suite as it stood (3781 tests) first:
@@ -131,8 +142,9 @@ READS = pytest.mark.parametrize("module, reader, name", [
     (scanner, "_folder_entries", "Film.mkv"),
     (scanner, "is_faststart_mp4", "Film.mp4"),
     (scanner, "is_packed_divx", "Film.avi"),
+    (scanner, "has_ordered_chapters", "Film.mkv"),
     (hard_links, "link_count", "Film.mkv"),
-], ids=["the names beside it", "fast start", "packed B-frames", "hard links"])
+], ids=["the names beside it", "fast start", "packed B-frames", "ordered chapters", "hard links"])
 
 
 @pytest.fixture
@@ -308,7 +320,8 @@ def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module
     path = lib.film(name)
     before, now = {
         "_folder_entries": (["/old.srt"], ["/new.srt"]), "is_faststart_mp4": (True, False),
-        "is_packed_divx": (False, True), "link_count": (2, 1)}[reader]
+        "is_packed_divx": (False, True), "has_ordered_chapters": (True, False),
+        "link_count": (2, 1)}[reader]
     monkeypatch.setattr(module, reader, lambda *_: before)
     probed = scanner.probe_ahead(path)
     monkeypatch.setattr(module, reader, lambda *_: now)
@@ -318,7 +331,8 @@ def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module
     def analyze(file_info, *args, **kwargs):
         decided.append({"_folder_entries": file_info["folder_entries"],
                         "is_faststart_mp4": kwargs["has_faststart"],
-                        "is_packed_divx": kwargs["has_packed_bframes"]})
+                        "is_packed_divx": kwargs["has_packed_bframes"],
+                        "has_ordered_chapters": kwargs["has_ordered_chapters"]})
         return real(file_info, *args, **kwargs)
 
     monkeypatch.setattr(scanner, "analyze_file", analyze)

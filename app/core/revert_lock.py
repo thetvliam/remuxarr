@@ -24,7 +24,7 @@ across every check-and-claim, which makes them take turns.
 Two more take it without writing media files, so that no claim lands
 between a check and what they do on the strength of it: Clear Database
 (routes/settings.clear_database), and a language answer replacing a file's
-waiting job (routes/_language_review.apply_language), which would
+waiting job (routes/_language_review.apply_answers), which would
 otherwise delete a job the worker had just started.
 
 It is held for queries and a commit or a flush, never across the work

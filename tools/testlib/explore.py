@@ -272,6 +272,9 @@ _UNCOPYABLE_AUDIO = ("audio that cannot be copied is not re-encoded: README.md, 
 # A job or a Forge run whose output would lose some of the file's own tags
 # fails and leaves the file alone, rather than drop them. Not the date the
 # file says it was made, which is written back on purpose (_loses_its_date).
+# Nor on a file that stays Matroska, which holds any tag: a job on a file with
+# titles on its editions, and every scan after, was refused over what mkvmerge
+# had dropped, and listed here.
 _LOST_TAGS = ("a file's own tags are not dropped: app/core/worker.py, "
               "_lost_tags_error; app/core/probe.py, lost_file_tags")
 
@@ -673,7 +676,6 @@ def dovi_difference(before: dict, after: dict, when: str) -> str | None:
 # each stream starts.
 START_TOLERANCE = 0.002
 START_WINDOW = 30
-_ENCODER_DELAY = "README, Reverting a processed file: Limitations worth knowing"
 
 
 def stream_starts(path: str) -> dict[int, float] | None:
@@ -783,32 +785,6 @@ def moved_finding(ref: dict, moved: list[tuple[dict, dict, float]],
             f"({ref.get('codec_name')}), {names} {when} than {was}")
 
 
-def lost_encoder_delay(before: dict, after: dict, shift: float) -> int | None:
-    """
-    Check 29's accepted loss after a revert: how many start-up samples an
-    audio stream of the original marked as its encoder delay (what FFmpeg
-    reports as initial_padding) and the restored stream does not, when
-    playing those samples is all its move is. None otherwise.
-
-    A Matroska says how many there are in the track; an MP4 holds them in
-    its edit list, which FFmpeg reads as samples to skip rather than as the
-    stream's padding, so going back to Matroska after a conversion to MP4
-    the track says none and a decoder plays them, ahead of the same samples
-    at the same times as before. The library's AAC (1024 samples at
-    44.1 kHz) moves 23 ms and its AC-3 and E-AC-3 (256) 6 ms.
-    """
-    if before.get("codec_type") != "audio":
-        return None
-    try:
-        lost = int(before.get("initial_padding") or 0) - int(after.get("initial_padding") or 0)
-        rate = int(before.get("sample_rate") or 0)
-    except ValueError:
-        return None
-    if lost <= 0 or rate <= 0:
-        return None
-    return lost if abs(shift + lost / rate) <= START_TOLERANCE else None
-
-
 # Check 30. A file's own tags no job or revert is held to: an MP4's file
 # type box, which check 11 compares as the brand, and the name of the
 # program that wrote the file, which every muxer writes for itself.
@@ -835,15 +811,27 @@ def lost_own_tags(before: dict, after: dict, whole_seconds: bool = False,
     a Matroska stores them in capitals and an MP4 in lower case. With
     whole_seconds the date the file says it was made counts as kept in the
     same second, as an MP4 holds it in whole seconds. moved names a tag an
-    MP4 holds under its own name (mp4_tag_expectations): kept there.
+    MP4 holds under its own name (mp4_tag_expectations): kept there. In an
+    MP4 nor is one of _FILE_TAGS_NOT_COMPARED lost with its level before it,
+    as mkvmerge writes the encoder of an MP4 it was given (MOVIE/ENCODER).
+
+    FFmpeg shows a Matroska's tag in a language under its name as well when
+    the file spells out that it is the default for that language (TITLE and
+    TITLE-eng). MKVToolNix leaves that out of what it writes, as Matroska
+    takes it for granted, so the first is kept where the second is.
     """
     now = {k.lower(): v for k, v in own_tags(after).items()}
+    had = {k.lower(): v for k, v in own_tags(before).items()}
 
     def kept(name: str, value) -> bool:
         if now.get(name) == value:
             return True
+        if is_mp4(after) and name.rpartition("/")[2] in _FILE_TAGS_NOT_COMPARED:
+            return True
         to = (moved or {}).get((name, value))
         if to is not None and now.get(to[0]) == to[1]:
+            return True
+        if any(had[k] == now.get(k) == value for k in had if k.startswith(f"{name}-")):
             return True
         return (whole_seconds and name == "creation_time"
                 and _to_the_second(value) is not None
@@ -883,12 +871,12 @@ _MKV_ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
 # Measured with FFmpeg n8.1.3: a Matroska it writes keeps each track's old
 # code and no BCP 47 one, the first edition's top-level chapters with one
 # name each (the last, or the TITLE of a tag aimed at the chapter) and no
-# chapter language, and no tag at another level.
-_FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file with no regional or script "
-                    "language, one chapter edition, no nested chapters, one name per "
-                    "chapter (a chapter's TITLE tag, if it has one), no chapter "
-                    "language and no tags at other levels (measured with n8.1.3): "
-                    "tools/testlib/README.md, checks 31 to 33")
+# chapter language, and no tag at another level. A job puts all of it back
+# (mkvtoolnix.put_back_after_job) when it lost any of it but the chapters'
+# languages, so those alone are what a job may still lose.
+_FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file's chapters with no language "
+                    "(measured with n8.1.3), and a job that lost nothing else puts "
+                    "nothing back: tools/testlib/README.md, checks 31 to 33")
 _MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
                    "levels, and FFmpeg writes no regional language into one: "
                    "README.md, Features, Container remuxing")
@@ -900,10 +888,15 @@ _REVERT_UNNUMBERED = ("mkvmerge numbers the original's tracks differently from f
                       "so the revert writes none of these back: README, Reverting a "
                       "processed file: Limitations worth knowing")
 
-# Tags every muxer rewrites, left out of check 33 as checks 26 and 30 leave
-# them out.
+# Tags a muxer writes for itself, left out of check 33. mkvmerge's statistics
+# say what a track's bitrate and counts were in the Matroska file it wrote, so
+# check 26 does not list them as lost to an MP4 either.
 _MKV_STATISTICS = frozenset({"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES",
                              "ENCODER"})
+
+
+def _is_mkv_statistic(name: str) -> bool:
+    return name in _MKV_STATISTICS or name.startswith("_STATISTICS")
 
 
 def _mkv_xml(path: str, what: str):
@@ -986,7 +979,7 @@ def matroska_meta(path: str) -> dict | None:
                        if c.tag.endswith("UID")})
         for simple in tag.findall("Simple"):
             name = simple.findtext("Name") or ""
-            if name in _MKV_STATISTICS or name.startswith("_STATISTICS"):
+            if _is_mkv_statistic(name):
                 continue
             nested = simple.find("Simple") is not None
             if level != "50" or set(aims) - {"track"} or nested:
@@ -1203,23 +1196,37 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     number, the episode also the track number (none with a season and no
     episode); the date DATE_RELEASED at 50; and the title TITLE at 50 when
     it names its level (EPISODE) and the file has no title of its own.
+    Any other tag at 50 that names its level (MOVIE/COMMENT) or is in a
+    language (TITLE-eng) is held under the name alone, unless the file has
+    another value by that name, its own title included.
     Returns (MP4 key: value, None for none), and for each source tag held
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
     also comes as (level, name, value), for check 33.
     """
     root = _mkv_xml(path, "tags")
-    own = []
+    own, named, said = [], [], {"title": {own_title}} if own_title else {}
     for tag in [] if root is None else root.findall("Tag"):
         targets = tag.find("Targets")
-        if targets is not None and any(c.tag.endswith("UID") for c in targets):
+        aims = {c.tag for c in ([] if targets is None else targets) if c.tag.endswith("UID")}
+        # FFmpeg shows a tag aimed at an edition among the file's own.
+        if aims <= {"EditionUID"}:
+            for simple in tag.findall("Simple"):
+                said.setdefault((simple.findtext("Name") or "").lower(), set()).add(
+                    simple.findtext("String") or "")
+        if aims:
             continue
         level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
         kind = (targets.findtext("TargetType") if targets is not None else None) or None
         for simple in tag.findall("Simple"):
             value = simple.findtext("String") or ""
-            if (simple.find("Simple") is not None or not value.strip()
-                    or (simple.findtext("TagLanguage") or "und") != "und"):
+            language = simple.findtext("TagLanguage") or "und"
+            if level == "50":
+                name = (simple.findtext("Name") or "").lower()
+                full = f"{kind}/{name}".lower() if kind else name
+                named += [(full, name, value)] if kind else []
+                named += [(f"{full}-{language}".lower(), name, value)] if language != "und" else []
+            if simple.find("Simple") is not None or not value.strip() or language != "und":
                 continue
             own.append((level, kind, simple.findtext("Name") or "", value))
 
@@ -1248,6 +1255,9 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
         moved.setdefault((o[0], o[2], o[3]), (key, value))
     if series and episode is None:
         expected["track"] = None
+    for full, name, value in named:
+        if said[name] == {value}:
+            moved.setdefault((full, value), (name, value))
     return expected, moved
 
 
@@ -1356,7 +1366,9 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
                      retagged: Collection[int] = frozenset()) -> None:
     """Checks 31 to 33 between a Matroska original (was) and a file made
     from it (now): each kind of loss FFmpeg is known for is listed with
-    why, anything else is a finding (every loss, with why None). kept is
+    why, anything else is a finding (every loss, with why None, and every
+    one but the chapters' languages alone in a Matroska a job had FFmpeg
+    write). kept is
     the original's tracks the
     file should still hold, by id (None for all of them), and retagged those
     of them the plan gives another language."""
@@ -1367,7 +1379,8 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
                 value for _, aim, name, value, _ in was["tags"]
                 if name == "TITLE" and "chapter" in aim.split("+")))),
             (33, tag_losses(was["tags"], now["tags"]))):
-        if losses and why is None:
+        if losses and (why is None or (why == _FFMPEG_MATROSKA and any(
+                not loss.endswith(" chapter language(s)") for loss in losses))):
             find(check, source, f"lost {', '.join(losses)} {where}")
         elif losses:
             known.append({"file": rel_source, "lost": ", ".join(losses), "why": why})
@@ -1594,6 +1607,10 @@ def run_child(spec_path: str) -> None:
                                         "though which tags an MP4 would lose was known "
                                         f"before it ran: {', '.join(foreseen) or 'none'}")
                         continue
+                    if not wrote_mp4 and media.container == "mkv":
+                        find(1, source, f"job refused over its own tags ({lost.rstrip('.')}), "
+                                        "though a Matroska can hold them")
+                        continue
                     known.append({"file": rel(source), "lost": "job refused",
                                   "why": f"{_LOST_TAGS} ({lost})"})
                     entry["refused"] = True
@@ -1745,7 +1762,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
             job = db.get(Ac3ForgeJob, j["job"])
             # 20. Every add succeeds.
             if (job.status == "failed" and (job.error_message or "").startswith(worker.LOST_TAGS)
-                    and not _loses_its_date(job.error_message)):
+                    and not _loses_its_date(job.error_message) and j["pre_meta"] is None):
                 known.append({"file": rel(j["path"]), "lost": "Forge add refused",
                               "why": f"{_LOST_TAGS} "
                                      f"({job.error_message.split('It would lose: ')[-1]})"})
@@ -2482,27 +2499,15 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         dovi = dovi_difference(original, info, "after the revert")
         if dovi:
             find(27, source, dovi)
-        # 29. And where each stream starts against the video. Audio whose
-        # encoder delay did not come back is listed instead, as long as
-        # playing the samples it marked is the whole of its move.
+        # 29. And where each stream starts against the video.
         was_at, now_at = starts_before(rel(source)), stream_starts(restored)
         if was_at is None or now_at is None:
             find(29, source, "could not read where the streams of the "
                              f"{'original' if was_at is None else 'restored file'} start")
             was_at = now_at = {}
         ref, moved = moved_starts(original["streams"], info["streams"], was_at, now_at)
-        unexplained = []
-        for s, t, shift in moved:
-            delay = lost_encoder_delay(s, t, shift)
-            if delay is None:
-                unexplained.append((s, t, shift))
-                continue
-            known.append({"file": rel(source),
-                          "lost": f"audio stream {s['index']}'s encoder delay "
-                                  f"({delay} samples)",
-                          "why": _ENCODER_DELAY})
-        if unexplained:
-            find(29, source, moved_finding(ref, unexplained, "after the revert",
+        if moved:
+            find(29, source, moved_finding(ref, moved, "after the revert",
                                            "in the original"))
         # 31 to 33. And what only MKVToolNix reads of a Matroska original.
         was = meta_before(rel(source))
@@ -2811,12 +2816,13 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
             if not lost:
                 continue
             to_mp4 = is_mp4(info_after) and not is_mp4(info_before)
+            own = [name for name in lost if not _is_mkv_statistic(name.upper())]
             if "title" in lost or not to_mp4:
                 find(26, source, f"{k} stream {s['index']} lost or changed "
                                  f"its tag(s): {', '.join(lost)}")
-            else:
+            elif own:
                 known.append({"file": Path(source).relative_to(lib).as_posix(),
-                              "lost": f"track tag(s) {', '.join(lost)}",
+                              "lost": f"track tag(s) {', '.join(own)}",
                               "why": _TRACK_TAGS_MP4})
 
     # 27. Every kept video stream keeps its Dolby Vision record.
@@ -2913,6 +2919,10 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
                     t[1] == "file" and not t[4] and (t[0], t[2], t[3]) in moved)]}
             _matroska_checks(find, known, Path(source).relative_to(lib).as_posix(), source,
                              was, now, why, kept, f"in {Path(output).name}", retagged)
+            # 41. Chapters that set the order a file plays in stay Matroska.
+            if not matroska_out and any(e["ordered"] for e in was["chapters"]):
+                find(41, source, f"{Path(output).name} plays straight through, though the "
+                                 "original's chapters set the order it plays in")
             # 34. The tool that wrote a Matroska output is the one it should
             # have been.
             if matroska_out:

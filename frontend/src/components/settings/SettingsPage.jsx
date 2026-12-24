@@ -15,6 +15,7 @@ import { LogViewer } from "./LogViewer";
 import { SettingText } from "../atoms/SettingText";
 import { startRecheck } from "./startRecheck";
 import { useArmedConfirm } from "../../hooks/useArmedConfirm";
+import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 
 const SAVE_LABEL = { idle: "SAVE CHANGES", saving: "SAVING…", saved: "✓ SAVED", error: "✗ ERROR" };
 
@@ -711,17 +712,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
       .filter(k => JSON.stringify(values[k]) !== JSON.stringify(baseline[k]));
       const isDirty = dirtyKeys.length > 0;
 
-      // Report dirtiness up so the app can guard navigation, and reset on unmount.
-      useEffect(() => { onDirtyChange?.(isDirty); }, [isDirty, onDirtyChange]);
-      useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-
-      // Warn on browser refresh / tab close while there are unsaved edits.
-      useEffect(() => {
-        if (!isDirty) return;
-        const h = (e) => { e.preventDefault(); e.returnValue = ""; };
-        window.addEventListener("beforeunload", h);
-        return () => window.removeEventListener("beforeunload", h);
-      }, [isDirty]);
+      useUnsavedChanges(isDirty, onDirtyChange);
 
       const save = async () => {
         const snapshot = values;
