@@ -76,6 +76,32 @@ killed, each surviving the whole suite as it stood (3865 tests) first:
   • the source's own value not compared     → swapped
   • the output's not compared               → changed, gone
   • any longer name taken for a language's  → another name
+
+A tag's line breaks are compared as breaks, and a blank tag is not looked
+for, as MKVToolNix changes both when it writes a Matroska's tags back
+(_LINE_BREAK). Verified by mutation, 10 applied, 10 killed. Nine survive the
+whole suite as it stood (3913 tests), where a recording run showed no tag
+with a line break in it and none that was blank. The tenth, any white space
+taken for a break, was killed there already, by the tests of tags an MP4
+holds under another name. The real files are in test_matroska_put_back.py,
+test_mp4_tags_shown_twice.py and test_mp4_tag_loss.py:
+
+  • CR LF left out                          → written another way, and the
+                                              real job, Forge run and
+                                              conversion
+  • CR CR LF, or a CR alone, left out       → written another way, a case
+                                              each
+  • the output's breaks left as they are,
+    or a tag shown twice looked for as
+    written                                 → written another way
+  • the source's left as they are           → written another way, and the
+                                              real files
+  • several breaks taken for one, or any
+    white space for a break                 → whose lines are not the same,
+                                              a case each
+  • a blank tag looked for, or only an
+    empty one passed over                   → nothing but blanks, and the
+                                              real files
 """
 import asyncio
 import hashlib
@@ -142,6 +168,36 @@ def test_a_tag_shown_twice_is_kept_where_it_is_still_shown_once():
 ], ids=["changed", "gone", "another tag's value", "swapped", "another name"])
 def test_and_only_there(source, output, lost):
     assert lost_file_tags(_tags(**source), _tags(**output)) == lost
+
+
+@pytest.mark.parametrize("written", ["one\r\ntwo", "one\r\r\ntwo", "one\rtwo"],
+                         ids=["CR LF", "CR CR LF", "CR"])
+def test_a_tag_with_its_line_breaks_written_another_way_is_kept(written):
+    """MKVToolNix writes each of these back as one line feed, and FFmpeg on
+    its own leaves them as they are."""
+    source = _tags(COMMENT=written)
+
+    assert lost_file_tags(source, _tags(COMMENT="one\ntwo")) == []
+    assert lost_file_tags(source, source) == []
+    # Marked the default for its language, so shown twice before and once after.
+    assert lost_file_tags(_tags(**{"COMMENT": written, "COMMENT-eng": written}),
+                          _tags(**{"COMMENT-eng": "one\ntwo"})) == []
+
+
+@pytest.mark.parametrize("output", ["one two", "one\n\ntwo", "one"],
+                         ids=["the break a space", "an empty line more", "a line gone"])
+def test_one_whose_lines_are_not_the_same_is_lost(output):
+    assert lost_file_tags(_tags(COMMENT="one\r\ntwo"), _tags(COMMENT=output)) == ["COMMENT"]
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t", "\r\n"],
+                         ids=["empty", "a space", "a tab", "a line break"])
+def test_a_tag_of_nothing_but_blanks_is_not_looked_for(blank):
+    """MKVToolNix writes one back empty, and no MP4 holds an empty tag."""
+    assert lost_file_tags(_tags(COMMENT=blank), _tags(COMMENT="")) == []
+    assert lost_file_tags(_tags(COMMENT=blank), _tags()) == []
+    # What had something in it and comes out blank is lost.
+    assert lost_file_tags(_tags(COMMENT="A note"), _tags(COMMENT=blank)) == ["COMMENT"]
 
 
 def test_a_tag_only_the_output_has_is_no_concern():

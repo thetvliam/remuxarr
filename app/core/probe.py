@@ -353,6 +353,11 @@ REWRITTEN_TAGS = frozenset({"major_brand", "minor_version", "compatible_brands",
                             "encoder", "software"})
 
 
+# One line break of a tag, in the forms MKVToolNix writes back as a line feed
+# (lost_file_tags).
+_LINE_BREAK = re.compile(r"\r*\n|\r")
+
+
 def _is_rewritten(name: str) -> bool:
     """
     Whether a tag, by the name ffprobe shows, is one of REWRITTEN_TAGS, its
@@ -402,9 +407,20 @@ def lost_file_tags(source: dict | None, output: dict | None,
     every job as losing TITLE, and an ordinary film with one such tag every
     AC3 Forge add. So a tag counts as kept when the source shows its value
     with a language too, and the output still has that one.
+
+    Line breaks are compared as breaks, whichever characters make them, and a
+    tag that holds nothing but blanks is not looked for. Putting a Matroska's
+    tags back with MKVToolNix (mkvtoolnix.write_matroska_record) changes both:
+    measured with 104.0, a Windows line break (CR LF) came back as a line
+    feed, and so did CR CR LF and a CR alone, and a tag of one space came back
+    empty. Every AC3 Forge add on a film with such a comment was refused as
+    losing it, and so was a job that puts the tags back, though its text was
+    all there. An empty tag no MP4 holds either, and a Matroska with one was
+    kept from becoming an MP4 over it.
     """
     def tags(probe_data):
-        return ((probe_data or {}).get("format") or {}).get("tags") or {}
+        shown = ((probe_data or {}).get("format") or {}).get("tags") or {}
+        return {key: _LINE_BREAK.sub("\n", value) for key, value in shown.items() if value.strip()}
     kept = {key.lower(): value for key, value in tags(output).items()}
     own = {key.lower(): value for key, value in tags(source).items()}
 

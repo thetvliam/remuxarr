@@ -173,13 +173,15 @@ def _own(tags):
 
 
 @needs_tools
-def test_an_mp4_that_has_been_through_mkvmerge_is_converted(rig):
+@pytest.mark.parametrize("comment, kept", [("Nice", "Nice"), ("First\r\nSecond", "First\nSecond")],
+                         ids=["one line", "Windows line breaks"])
+def test_an_mp4_that_has_been_through_mkvmerge_is_converted(rig, comment, kept):
     _kt._set(rig, prefer_mp4_container=True)
-    _through_mkvmerge(rig)
+    _through_mkvmerge(rig, comment=comment)
 
     assert _kt._scan_and_run(rig)[0] == [("success", None)]
 
-    assert _own(_as_mp4(rig)) == {"title": "A Film", "comment": "Nice"}
+    assert _own(_as_mp4(rig)) == {"title": "A Film", "comment": kept}
 
 
 @needs_tools

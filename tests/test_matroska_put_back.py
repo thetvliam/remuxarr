@@ -91,13 +91,21 @@ TAGS = """<?xml version="1.0"?>
 """
 
 
-def _film(folder, *, language, ordered=1, subtitle=False):
+# A comment typed on Windows, and a tag that holds one space.
+FROM_WINDOWS = """ <Tag><Targets/>
+  <Simple><Name>COMMENT</Name><String>First line&#13;&#10;Second line</String></Simple>
+  <Simple><Name>SUMMARY</Name><String>&#32;</String></Simple></Tag>
+</Tags>
+"""
+
+
+def _film(folder, *, language, ordered=1, subtitle=False, tags=TAGS):
     """
     Film.mkv as FFmpeg writes it: video, an AAC 5.1 in language, German
     stereo to drop, a comment on each, a font and a date to the quarter
     second, with an English SubRip when asked. Then, by mkvpropedit, the two
-    cuts and a title for each, the collection's title, a title of the file's
-    own and a region on the kept audio.
+    cuts and a title for each, the collection's title (tags), a title of the
+    file's own and a region on the kept audio.
     """
     font, srt = folder / "a.ttf", folder / "en.srt"
     font.write_bytes(b"\0\1\0\0" + b"font" * 200)
@@ -117,14 +125,14 @@ def _film(folder, *, language, ordered=1, subtitle=False):
              "-disposition:a:0", "default", "-disposition:a:1", "0",
              "-metadata", "creation_time=2026-01-02T03:04:05.250000Z",
              "-attach", font, "-metadata:s:t:0", "mimetype=font/ttf", film)
-    chapters, tags = folder / "chapters.xml", folder / "tags.xml"
+    chapters, tag_xml = folder / "chapters.xml", folder / "tags.xml"
     chapters.write_text(CHAPTERS.format(ordered=ordered))
-    tags.write_text(TAGS)
+    tag_xml.write_text(tags)
     _fm._run("mkvpropedit", film, "--edit", "info", "--set", "title=A Film",
              "--edit", "track:a1", "--set", f"language-ietf={language[:2]}-CA",
              "--chapters", chapters, "--attachment-uid", "301", "--update-attachment", "1")
-    _fm._run("mkvpropedit", film, "--tags", f"global:{tags}")
-    for made in (font, srt, chapters, tags):
+    _fm._run("mkvpropedit", film, "--tags", f"global:{tag_xml}")
+    for made in (font, srt, chapters, tag_xml):
         made.unlink()
     return film
 
@@ -267,6 +275,30 @@ def test_nor_does_such_a_tag_on_an_ordinary_film(rig, tmp_path, how):
         assert _fm._forge(rig, film, undo=True) == ("success", "undone")
 
     assert _shown(film) == {"DIRECTOR-eng": "A. Person"}
+
+
+@pytest.mark.parametrize("how", ["FFmpeg", "mkvmerge", "Forge"])
+def test_nor_do_windows_line_breaks_or_a_blank_tag(rig, how):
+    """
+    Refused as losing the comment and the summary, by a job either tool wrote
+    and by every Forge run. What comes back is what MKVToolNix makes of them,
+    which the README says: the comment's lines, broken by a line feed.
+    """
+    _kt._set(rig, keep_audio_languages=["eng", "fre"])
+    film = _film(rig.library, language="fra" if how == "FFmpeg" else "eng",
+                 tags=TAGS.replace("</Tags>\n", FROM_WINDOWS))
+    shown = _shown(film)
+    assert (shown["COMMENT"], shown["SUMMARY"]) == ("First line\r\nSecond line", " ")
+
+    if how == "Forge":
+        _kt._set(rig, keep_audio_languages=["eng", "ger"])
+        assert _fm._forge(rig, film, undo=True) == ("success", "undone")
+    else:
+        assert _kt._scan_and_run(rig)[0] == [("success", None)]
+        assert _writer(film).startswith({"FFmpeg": "Lavf", "mkvmerge": "mkvmerge"}[how])
+
+    shown = _shown(film)
+    assert (shown["COMMENT"], shown.get("SUMMARY", "")) == ("First line\nSecond line", "")
 
 
 # ── Where nothing can be put back ────────────────────────────────────────────

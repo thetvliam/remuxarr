@@ -197,6 +197,23 @@ def test_it_names_the_tags_a_job_is_refused_over(rig, monkeypatch, source, key):
     assert len(found) == (1 if lost else 0), "the case is not what it says"
 
 
+@pytest.mark.skipif(not shutil.which("mkvpropedit"), reason="needs MKVToolNix")
+def test_an_empty_tag_keeps_no_file_from_mp4(rig, tmp_path):
+    """No MP4 holds one, and it says nothing. mkvpropedit makes it here, as
+    FFmpeg takes an empty -metadata for no tag."""
+    _kt._set(rig, prefer_mp4_container=True)
+    film, xml = _kt._file(rig.library / "Film.mkv", "matroska"), tmp_path / "tags.xml"
+    xml.write_text("<Tags><Tag><Targets/><Simple><Name>COMMENT</Name><String></String>"
+                   "</Simple></Tag></Tags>")
+    subprocess.run(["mkvpropedit", "-q", str(film), "--tags", f"global:{xml}"], check=True)
+    assert _kt._file_tags(film)["comment"] == ""
+
+    assert _kt._scan_and_run(rig)[0] == [("success", None)]
+
+    assert _kt._file_tags(rig.library / "Film.mp4")["title"] == "A Film"
+    assert _stored(rig.Session, "Film.mp4") == []
+
+
 # ── What it costs, and when it cannot tell ───────────────────────────────────
 
 @pytest.mark.parametrize("tags", [

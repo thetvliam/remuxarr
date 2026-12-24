@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3913 tests across 170 test files, plus 1200 frontend tests under
+3928 tests across 170 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -270,7 +270,8 @@ away.
 `test_kept_file_tags.py` covers the check before a job's or a Forge run's
 output replaces the file: one that would lose any of the file's own tags is
 refused with the file untouched, and a scan does not queue it again while its
-plan is the same.
+plan is the same. A tag whose line breaks alone changed is not lost, and a
+blank one is not looked for.
 `test_mp4_tag_loss.py` covers finding out, before any job runs, which of a
 file's own tags a job writing it as an MP4 would lose (issue #67), held against
 what real jobs are refused over, and that the check, which runs FFmpeg, never
