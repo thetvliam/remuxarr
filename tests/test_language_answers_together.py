@@ -69,6 +69,15 @@ the older files that reach the code:
 
 Three more were covered: the count in the replies of the lists' own routes, an
 answered question not deleted, and every question of the list deleted.
+
+Four tests came when an answer and the end of a job were made to take turns
+for a file (test_subtitle_answer_during_job.py, which has the rest of that
+record). 4 applied, 4 killed, each surviving first the suite as it stood:
+
+  * a file's stored answers not read again under the lock, or only its
+    confirmations not (two)
+  * a file that is refused keeping the lock
+  * a file whose record has been deleted meanwhile looked for nowhere
 """
 import json
 import os
@@ -472,6 +481,83 @@ def test_a_question_that_goes_in_its_files_own_turn_is_still_answered(review, mo
     assert done and reply.status_code == 200
     assert (reply.json()["applied"], reply.json()["errors"]) == (1, [])
     assert _sidecars(review) == ["Alpha.2.es.srt", "Alpha.fr.srt"]
+
+
+def test_an_answer_given_meanwhile_for_the_same_file_is_kept(review, monkeypatch):
+    """Another tab's, for Alpha's other audio track, stored after this request
+    has read Alpha's answers and before it stores its own."""
+    from app.api.routes.audio_language import AUDIO_LANGUAGE_REVIEW
+
+    a1, a2 = review.rows("audio", "Alpha.mkv")
+
+    def answers_the_other(other):
+        lr.apply_answers(other, [
+            lr.answer_for(other, AUDIO_LANGUAGE_REVIEW, a2["id"], "ger")])
+    done = _meanwhile(review, monkeypatch, answers_the_other, step="descriptors_by_stream")
+    review.send(audio={"languages": _answers((a1, "eng"))})
+    assert done
+    assert _planned(review, "Alpha.mkv") == [{1: "eng", 2: "ger"}]
+
+
+def test_a_language_takes_back_a_confirmation_given_meanwhile(review, monkeypatch):
+    """As it does one given before: the language is the more specific of the
+    two, and Alpha's other subtitle is asked about again."""
+    from app.api.routes.subtitle_language import ignore_flags
+
+    s3, _s4 = review.rows("subtitle", "Alpha.mkv")
+    done = _meanwhile(review, monkeypatch, lambda other: ignore_flags(
+        lr.IgnoreRequest(file_ids=[s3["file_id"]]), other), step="descriptors_by_stream")
+    review.send(subtitle={"languages": _answers((s3, "fre"))})
+    assert done
+    assert review.media("Alpha.mkv").subtitle_language_ignored is False
+    assert [r["stream_index"] for r in review.rows("subtitle", "Alpha.mkv")] == [4]
+
+
+def test_a_file_that_is_refused_does_not_keep_the_database_locked(review, monkeypatch):
+    """Alpha's question is about a track it does not have. By Beta's turn,
+    whose disk can be asleep, another connection can write."""
+    import sqlite3
+
+    a1, _a2 = review.rows("audio", "Alpha.mkv")
+    [b1] = review.rows("audio", "Beta.mkv")
+    review.db.query(AudioLanguageFlag).filter(AudioLanguageFlag.id == a1["id"]).update(
+        {"stream_index": 9})
+    review.db.commit()
+    question, seen = lr._question, []
+
+    def then_beta(db, answer):
+        if answer.file_id == b1["file_id"]:
+            other = sqlite3.connect(db.get_bind().url.database, timeout=0,
+                                    isolation_level=None)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("ROLLBACK")
+                seen.append("free")
+            except sqlite3.OperationalError as exc:
+                seen.append(str(exc))
+            finally:
+                other.close()
+        return question(db, answer)
+    monkeypatch.setattr(lr, "_question", then_beta)
+    reply = review.send(audio={"languages": _answers((a1, "eng"), (b1, "ita"))})
+    assert seen == ["free"]
+    assert reply["applied"] == 1
+    assert ["not in this file any more" in e["error"] for e in reply["errors"]] == [True]
+
+
+def test_a_file_whose_record_goes_meanwhile_is_recorded_again(review, monkeypatch):
+    """As Clear Database in another tab has it go. The film is still there, so
+    it is looked at as one never seen."""
+    [b1] = review.rows("audio", "Beta.mkv")
+
+    def clears(other):
+        scanner._delete_media_file_and_related(other, other.get(MediaFile, b1["file_id"]))
+        other.commit()
+    done = _meanwhile(review, monkeypatch, clears)
+    reply = review.send(audio={"languages": _answers((b1, "ita"))})
+    assert done
+    assert (reply["applied"], reply["errors"]) == (1, [])
+    assert [r["stream_index"] for r in review.rows("audio", "Beta.mkv")] == [1]
 
 
 def test_both_questions_of_a_file_being_processed_are_settled(review):

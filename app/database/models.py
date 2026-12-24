@@ -268,10 +268,12 @@ class QueueItem(Base):
     # What a running job is about to swap into place, written just before
     # the swap (worker._write_swap_record): each output's path with the size
     # and mtime of its staged copy, which the rename keeps, the source's
-    # path and fingerprint, and the revert point waiting to be recorded.
+    # path and fingerprint, the revert point waiting to be recorded, and the
+    # subtitles extracted while their language is being asked about.
     # Startup recovery reads it for a job a crash left at "processing" to
     # tell whether the output replaced anything, and finishes the job if it
-    # did (worker._recover_from_swap_record). Cleared when the job finishes.
+    # did (worker._recover_from_swap_record). The end of every job reads the
+    # last part (answered_subtitles) and clears the record.
     swap_record    = Column(Text)
     progress       = Column(Float, default=0.0)  # 0–100
     # One of the four strings ffmpeg._describe_action returns, e.g.

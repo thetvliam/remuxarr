@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3935 tests across 170 test files, plus 1200 frontend tests under
+3962 tests across 171 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -436,8 +436,9 @@ nothing.
 `test_subtitle_rename.py`, `test_font_attachment_review.py`,
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
-`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
-`test_answered_sidecar_removal.py`, `test_language_answers_together.py`.
+`test_subtitle_answer_during_job.py`, `test_review_keeps_language_flags.py`,
+`test_undefined_audio_confirmation.py`, `test_answered_sidecar_removal.py`,
+`test_language_answers_together.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
@@ -474,6 +475,11 @@ was given for and a revert carries it back. `test_job_finalisation.py` and
 file's job runs. The job had already decided, and when it ended it recorded the
 file's new size and mtime, so no delta scan looked again: the question was gone
 and only a Full Scan applied the answer. It runs the real worker and scanner.
+`test_subtitle_answer_during_job.py` covers the subtitles that job extracts,
+for which looking again was not enough: they have left the file, and their
+answers were dropped with them. The end of the job renames or removes their
+files now, and the tests give the answer at each moment of a real job, the
+milliseconds in which it is recorded included.
 `test_review_keeps_language_flags.py` covers a file sent to manual review
 while it has language questions. The review decision carries no language
 findings, so the scan and the review answer leave the questions alone, and

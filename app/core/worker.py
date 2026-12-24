@@ -20,6 +20,7 @@ import urllib.error
 from app.core.timeutil import utcnow
 
 from app.config import settings as app_settings
+from app.core.answered_subtitles import answered_meanwhile, settle_answered
 from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
@@ -368,10 +369,11 @@ def _recover_from_swap_record(job_id: int, file_id: int, record_json: str) -> bo
     as a success with what its own finish would have done: the revert point
     recorded, the original removed after a container change while it is
     still the file the job read, then _finish_job, which carries the
-    answers across and stores the new tracks, size and mtime. Before this a
-    crash in that window failed the job, and the next scan read the new
-    file as a replacement and forgot its answers; a conversion left the old
-    MKV beside the new MP4.
+    answers across, sets the languages given while the job ran and stores
+    the new tracks, size and mtime. Before this a crash in that window
+    failed the job, and the next scan read the new file as a replacement
+    and forgot its answers; a conversion left the old MKV beside the new
+    MP4.
 
     If it is not, nothing was replaced, and what the job did put in place
     is taken out again, as undo_own_files does on any other ending short of
@@ -1309,6 +1311,12 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         swap_record["created_files"] = sorted(will_create)
         swap_record["moved_aside"] = [list(m) for m in moved_aside]
         swap_record["sidecars_before"] = held_before[0] if held_before else []
+        # For the end of the job, crash or not: the subtitles it extracts
+        # while their language is being asked about, one of which can be
+        # answered before then (answered_subtitles).
+        swap_record["asked_about"] = [
+            [m["stream_index"], m["extracted_path"]]
+            for m in decision.subtitle_language_mismatches if m["extracted_path"]]
         return await loop.run_in_executor(
             None, _write_swap_record, job_id, json.dumps(swap_record))
 
@@ -2567,6 +2575,23 @@ def _sidecar_is_recorded(sidecar_path: str) -> bool:
         return True
 
 
+def _answers_as_they_are_now(db, media: MediaFile) -> None:
+    """
+    Read a file's stored answers again as its job ends, with SQLite's write
+    lock held from here to the caller's commit. The flush takes it, as the
+    job's outcome is waiting to be written by now.
+
+    `media` was loaded before the finished file was probed, and an answer
+    given since is not in it. One being stored now waits for the commit, and
+    then finds the job over (_language_review.apply_answers). Without this, an
+    answer that landed here was overwritten with the ones read before it, or
+    it had deleted a question the job was about to move, and the job was
+    recorded as failed after it had replaced its file.
+    """
+    db.flush()
+    db.refresh(media, ANSWER_COLUMNS)
+
+
 def _finish_job(
     job_id:      int,
     success:     bool,
@@ -2594,7 +2619,11 @@ def _finish_job(
         job.output_path   = output_path
         job.output_size   = output_size
         job.error_message = error
-        job.swap_record   = None   # only a job left at processing needs it
+        # Of the record, only the subtitles asked about are for here. The
+        # rest is for a job a crash leaves at processing.
+        asked_about = dict(json.loads(job.swap_record or "{}").get("asked_about", []))
+        answered: dict[int, str] = {}
+        job.swap_record   = None
 
         media: MediaFile | None = db.get(MediaFile, job.file_id)
         if media:
@@ -2704,6 +2733,8 @@ def _finish_job(
                         track_list = with_bcp47(extract_tracks(probe_data),
                                                 bcp47_languages(final_path, probe_data))
 
+                        _answers_as_they_are_now(db, media)
+
                         # The rows about to be replaced are what the stored
                         # answers and the Language Review questions are
                         # keyed against, so both are carried across first.
@@ -2728,8 +2759,11 @@ def _finish_job(
                                 before, track_list,
                                 {si for _kind, si in removals}, final_path)
                             if has_answers:
+                                # First, as the next line drops the answers
+                                # of the subtitles that left the file.
+                                answered = answered_meanwhile(db, media, asked_about)
                                 rekey_media_answers(media, before, track_list, mapping)
-                            if has_flags:
+                            if has_flags or answered:
                                 rekey_language_flags(
                                     db, media.id, mapping,
                                     {si for kind, si in removals
@@ -2770,6 +2804,12 @@ def _finish_job(
                             "probed again",
                             final_path, exc,
                         )
+                        # The subtitles the job extracted are beside the
+                        # file whatever the probe says, and as they are no
+                        # longer in it, no later look at it brings their
+                        # questions back.
+                        _answers_as_they_are_now(db, media)
+                        answered = answered_meanwhile(db, media, asked_about)
                         clear_media_answers(media, "the processed file could not be probed")
                         # The rows still describe the file before the job,
                         # and the size and mtime written above are the new
@@ -2793,6 +2833,8 @@ def _finish_job(
         logger.info("Job %d → %s%s", job_id,
                     "success" if success else "failed",
                     f" ({error})" if error else "")
+        if answered:
+            settle_answered(db, job_id, answered)
     except Exception as exc:
         db.rollback()
         logger.exception("Failed to finalise job %d", job_id)
