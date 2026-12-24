@@ -16,7 +16,8 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   with English audio from Britain twice, series tags and chapters named in
   two languages, a Matroska that converts to MP4 with nothing dropped, one
   with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
-  comment, one whose title and comment are in English, an audio-only file
+  comment, one whose title and comment are in English, one whose German AC3
+  is like the track AC3 Forge makes of the English one, an audio-only file
   and a zero-byte one.
   Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
   write what they hold, so building the library needs MKVToolNix as well. A

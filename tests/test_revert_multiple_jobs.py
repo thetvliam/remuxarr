@@ -126,6 +126,24 @@ AC3 of its own: told the wrong track, the capture only stored the AAC 5.1
 again and the revert came out right. The fixture's own French AC3, last,
 is what that mutant gets wrong.
 
+The stored-track tests after those came with _pins counting a track the
+sidecar holds as lost: a German AC3 5.1 a job had dropped was paired with the
+one the forge had just made. All four fail against the capture before it, on
+the packets. Verified by mutation, 4 applied, 4 killed, none of which an
+older test could see: a recording run of the suite as it stood (3928 tests)
+found 19 that reach the rule, and it changed the matching in none.
+
+  • the rule left out                              → all four, and the unit
+                                                     test in test_revert_
+                                                     retagged_capture
+  • kept up where the tracks of its type do not
+    add up                                         → that unit test
+  • kept up only while the forge adds its track    → both with another job
+  • a stored track told by having no place in the
+    file                                           → a rename and another job
+
+The five above were run again beside it, and are killed as they were.
+
 The file's-own-tags tests at the end came with manifest["format_tags"]. All
 four fail against the code before it. Mutants run against the suite as it
 stood first, all surviving it, all killed now — here and by unit tests in
@@ -1723,6 +1741,83 @@ def test_a_forge_undo_after_a_relabel_keeps_the_dropped_track_restorable(relabel
     lib = relabel_lib
     assert _forge(lib).status == "success"
     assert _forge(lib, undo=True).status == "undone"
+
+    outcome = _revert(lib)
+    assert outcome.success is True, outcome.error
+    restored = outcome.restored_path
+    assert (_codecs(restored), _packets(restored, "a")) == lib["pristine"]
+
+
+@pytest.fixture
+def stored_ac3_lib(forge_lib):
+    """
+    forge_lib's set-up with another file: English AAC 5.1, German AC3 5.1 and
+    Spanish stereo, each a different tone. Then a job, captured as the worker
+    captures, drops the last two. The AC3 the forge will make is now like the
+    German track in all the matching compares but the language, which its last
+    pass leaves out, and the Spanish one gives the sidecar another track to be
+    written again for.
+    """
+    lib = forge_lib
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "testsrc=size=64x36:rate=5:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=550:duration=10",
+        "-f", "lavfi", "-i", "sine=frequency=660:duration=10",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ger",
+        "-metadata:s:a:2", "language=spa",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-c:a:1", "ac3", "-ac:a:0", "6", "-ac:a:1", "6", "-ac:a:2", "2",
+        "-ar", "48000", "-b:a", "64k", "-b:a:1", "384k",
+        "-f", "matroska", str(lib["path"])], check=True)
+    stat = lib["path"].stat()
+    lib["media"].size, lib["media"].mtime = stat.st_size, stat.st_mtime
+    lib["db"].commit()
+    lib["pristine"] = (_codecs(lib["path"]), _packets(lib["path"], "a"))
+    _run_job(lib, ["-map", "0:0", "-map", "0:1", "-c", "copy"],
+             job_id=1, removed=frozenset({2, 3}))
+    return lib
+
+
+def _reattach(lib):
+    """The file's point detached, as a rename leaves it, and attached again by hand."""
+    from app.core.revert_match import EXACT, attach
+    from app.database.models import RevertPoint
+
+    point = lib["db"].query(RevertPoint).one()
+    point.file_id = None
+    lib["db"].commit()
+    outcome = attach(point.id, lib["media"].id)
+    assert outcome.tier == EXACT, outcome.reasons
+    lib["db"].expire_all()
+
+
+@pytest.mark.parametrize("then", ["nothing more", "another job",
+                                  "a rename and another job", "the undo"])
+def test_what_the_forge_makes_is_not_taken_for_a_stored_track(stored_ac3_lib, then):
+    """
+    The German track is in the sidecar and not in the file. The forge's
+    capture paired it with the AC3 the forge had just made, took it for still
+    there and wrote the sidecar again without it. A revert gave back the
+    English forged audio as the German track, which was gone for good, and
+    undoing the forge first did not help. A later job's capture finds the
+    forged track in the file and would do the same, the more so once the
+    point has been attached by hand: that matches from the files alone, and
+    gives the German track the forged one's place beside its own in the
+    sidecar.
+    """
+    lib = stored_ac3_lib
+    assert _forge(lib).status == "success"
+    if then == "a rename and another job":
+        _reattach(lib)
+    if then.endswith("another job"):
+        # Relabels the English track, and removes nothing.
+        _run_job(lib, ["-map", "0", "-c", "copy", "-metadata:s:a:0", "language=fre"],
+                 job_id=2, removed=frozenset())
+    elif then == "the undo":
+        assert _forge(lib, undo=True).status == "undone"
 
     outcome = _revert(lib)
     assert outcome.success is True, outcome.error

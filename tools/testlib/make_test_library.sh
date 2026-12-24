@@ -851,8 +851,15 @@ with open(sys.argv[1], "r+b") as f:
     f.write(default)
 PY
 }
+f56() {  # Matroska whose German AC3 5.1 a job drops, beside the English AAC 5.1 AC3 Forge makes an AC3 5.1 of: the same codec, channels and sample rate. Forge's revert capture took its own track for the German one in the sidecar, and a revert put the English audio in the German track's place. A Spanish stereo track goes with the German one, so the sidecar has to be written again for it.
+  local a=(); add a video_in "56 forge beside a dropped ac3"; add a tone_in 440; add a tone_in 550; add a tone_in 660
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 -map 3 "${H264[@]}" -c:a aac -c:a:1 ac3 \
+    -ac:a:0 6 -ac:a:1 6 -ac:a:2 2 -ar 48000 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=spa \
+    -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 "${MKV[@]}" "$OUT/56 - forge beside a dropped ac3.mkv"
+}
 
-for n in $(seq -w 1 55); do
+for n in $(seq -w 1 56); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

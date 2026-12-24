@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3928 tests across 170 test files, plus 1200 frontend tests under
+3933 tests across 170 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -509,7 +509,9 @@ where the job put it. Matched by metadata, a kept track the job had just tagged
 with a dropped track's language was taken for the dropped one, the sidecar
 stored the wrong track, and a revert gave back the kept track's content twice.
 It compares every restored stream's packets, since the metadata is right
-either way.
+either way. A track an earlier job stored is not looked for in what a later run
+writes: the AC3 a Forge add makes was taken for a dropped one, which
+`test_revert_multiple_jobs.py` checks through the real Forge.
 `test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
 compares what is heard: the start-up samples its audio said to skip are marked
 again, not played.

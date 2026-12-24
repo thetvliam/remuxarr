@@ -315,3 +315,30 @@ def test_pins_mark_removed_tracks_lost_even_in_a_type_left_out():
     manifest = build_manifest(original, original_path="/m/Film.mkv", original_container="mkv")
     assert _pins(manifest, original, produced, frozenset({3}), extend=False) == \
         {0: 0, 1: 1, 3: None}
+
+
+def test_pins_mark_a_stored_track_lost_only_where_its_type_adds_up():
+    """
+    A later run, on a file whose German audio an earlier one stored. Told
+    which track it made, the run accounts for all the audio, and the German
+    one is lost. With an audio track more than it can account for, no audio
+    is pinned: the matching stores every look-alike when it cannot tell which
+    one went, so a stored track can still have a copy in the file, and looked
+    past, that copy would be taken for another track
+    (test_an_earlier_lookalike_does_not_hide_a_later_loss).
+    """
+    from app.core.revert_capture import _pins
+
+    original = _probe(("video", "h264", None), ("audio", "aac", "eng"), ("audio", "ac3", "ger"))
+    handed = _probe(("video", "h264", None), ("audio", "aac", "eng"))
+    produced = _probe(("video", "h264", None), ("audio", "aac", "eng"), ("audio", "ac3", "eng"))
+    manifest = build_manifest(original, original_path="/m/Film.mkv", original_container="mkv")
+    for stream, at in zip(manifest["streams"], (0, 1, None)):
+        stream["processed_index"] = at
+    manifest["streams"][2]["sidecar_index"] = 0
+
+    def pins(added):
+        return _pins(manifest, handed, produced, frozenset(), extend=True, added=frozenset(added))
+
+    assert pins({2}) == {0: 0, 1: 1, 2: None}
+    assert pins(()) == {0: 0}
