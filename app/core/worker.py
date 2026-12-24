@@ -2994,12 +2994,13 @@ def _emergency_fail_job(job_id: int, reason: str) -> None:
 def _reevaluate_after_job(job_id: int) -> None:
     """
     Look at the job's file again if it was marked while the job ran or as it
-    finished (MediaFile.reevaluate_after_job): a language answered, a scan
-    that reached the file, or a post-job probe that failed.
+    finished (MediaFile.reevaluate_after_job): a language answered, a
+    confirmation cleared, a scan that reached the file, or a post-job probe
+    that failed.
 
-    The job decided before the first two, and _finish_job has just recorded
+    The job decided before the first three, and _finish_job has just recorded
     the file's new size and mtime, so no delta scan would look; after the
-    third the stored tracks still describe the file before the job.
+    last the stored tracks still describe the file before the job.
     queue_single_file re-probes and re-decides the way a webhook does, and
     _process_file clears the mark once its probe works; nothing is running
     for the file any more.

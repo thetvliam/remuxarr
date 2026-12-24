@@ -1655,8 +1655,10 @@ def test_clearing_an_unknown_id_does_not_fail_the_rest(db):
 
 
 def test_clearing_a_file_that_was_never_acknowledged_counts_nothing(db):
-    """"cleared" describes work done, not ids received."""
+    """"cleared" describes work done, not ids received. Nor is the file marked
+    to be looked at again after its job."""
     from app.api.routes.queue import ClearAcknowledgedRequest, clear_acknowledged
+    from app.database.models import MediaFile
 
     _ack_file(db, 1, "/media/tv/A.mkv", acknowledged=False)
 
@@ -1664,6 +1666,7 @@ def test_clearing_a_file_that_was_never_acknowledged_counts_nothing(db):
 
     assert out["cleared"] == 0
     assert out["missing"] == []
+    assert not db.get(MediaFile, 1).reevaluate_after_job
 
 
 def test_acknowledged_is_not_swallowed_by_the_item_id_route():

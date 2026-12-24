@@ -63,6 +63,19 @@ test_an_answer_given_as_the_job_is_picked_up_is_applied_by_it is about the
 half second before the job decides. Its mutation record is in
 test_reads_before_writes.py, with the other answers given then.
 
+The two tests of a confirmation cleared are about Clear Confirmation on the
+Review page. It resets the file's scan stamp for the next scan to look, and a
+job running for the file stamped it anew, so the tracks stayed out of Review
+until a re-check. The file is marked now as well. Verified by mutation, 2
+applied, 2 killed, each surviving the whole suite as it stood (3962 tests)
+first:
+
+  • the mark never set                       → both moments of the job
+  • a file with nothing to clear marked      → test_queue_routes, the file
+                                               never confirmed
+
+The mark in place of the scan stamp was already caught by test_queue_routes.
+
 The four tests after those are about the answer's probe of the file, which
 it now makes before its delete opens a write transaction
 (scanner.probe_ahead). Verified by mutation, 4 applied, 4 killed, each
@@ -320,6 +333,65 @@ def test_after_a_job_that_did_not_succeed_the_next_scan_applies_it(lib, monkeypa
     assert "language" in after.jobs[-1][1]
     assert after.marked is False
 
+    assert _scan(lib).unchanged == 1, "the file is looked at on every scan"
+
+
+# ── A confirmation taken back ────────────────────────────────────────────────
+
+def _confirm(lib):
+    from app.api.routes._language_review import IgnoreRequest
+    from app.api.routes.audio_language import ignore_flags
+
+    with lib.Session() as db:
+        assert ignore_flags(IgnoreRequest(file_ids=[1]), db)["ignored"] == 1
+
+
+def _clear_confirmation(lib):
+    from app.api.routes.queue import ClearAcknowledgedRequest, clear_acknowledged
+
+    with lib.Session() as db:
+        assert clear_acknowledged(ClearAcknowledgedRequest(file_ids=[1]), db)["cleared"] == 1
+
+
+def _questions(lib):
+    from app.database.models import AudioLanguageFlag
+
+    with lib.Session() as db:
+        return db.query(AudioLanguageFlag).count()
+
+
+@pytest.mark.parametrize("step", ["probe_file", "_load_job_data"],
+                         ids=["as it is picked up", "while it runs"])
+def test_a_confirmation_cleared_during_the_job_asks_again_after_it(lib, monkeypatch, step):
+    _confirm(lib)
+    assert _questions(lib) == 0
+    real, left = getattr(lib.worker, step), [None]
+
+    def then_clear(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if left:
+            left.pop()
+            _clear_confirmation(lib)
+        return result
+    monkeypatch.setattr(lib.worker, step, then_clear)
+
+    _run_next(lib)
+
+    assert not left
+    assert _questions(lib) == 2
+    after = _state(lib)
+    assert [status for status, _ in after.jobs if status != "skipped"] == ["success"]
+    assert after.marked is False
+
+
+def test_a_confirmation_cleared_with_no_job_is_looked_at_by_one_scan(lib):
+    _run_next(lib)
+    _confirm(lib)
+    _clear_confirmation(lib)
+    assert _questions(lib) == 0
+
+    _scan(lib)
+    assert _questions(lib) == 2
     assert _scan(lib).unchanged == 1, "the file is looked at on every scan"
 
 

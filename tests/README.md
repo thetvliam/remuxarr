@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3976 tests across 171 test files, plus 1200 frontend tests under
+3979 tests across 171 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -475,7 +475,8 @@ was given for and a revert carries it back. `test_job_finalisation.py` and
 `test_language_answer_during_job.py` covers a language answered while the
 file's job runs. The job had already decided, and when it ended it recorded the
 file's new size and mtime, so no delta scan looked again: the question was gone
-and only a Full Scan applied the answer. It runs the real worker and scanner.
+and only a Full Scan applied the answer. It runs the real worker and scanner,
+and does the same with a confirmation taken back by Clear Confirmation.
 `test_subtitle_answer_during_job.py` covers the subtitles that job extracts,
 for which looking again was not enough: they have left the file, and their
 answers were dropped with them. The end of the job renames or removes their

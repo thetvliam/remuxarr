@@ -952,13 +952,20 @@ def clear_acknowledged(body: ClearAcknowledgedRequest,
     the scan stamp is invalidated too — the same pairing cancel_item needs,
     via the same helper.
 
+    A job running for the file writes that stamp anew when it ends, having
+    decided before this, and the tracks then stayed out of Review until a
+    re-check. So the file is marked as well, for the worker to look at it
+    again after the job (MediaFile.reevaluate_after_job). Marked whether or
+    not a job is running: one can end between looking for it and this
+    commit, and with none the next scan honours the mark and clears it.
+
     Only the undefined-audio answer is taken back. A language mismatch the user
     confirmed on the same file answers to its own switch and is untouched,
     which is why the two are kept apart.
 
-    The file returns on the next scan rather than immediately. That matches
-    Skip, whose wording users already know, and avoids the queue-item
-    surgery apply_answers needs to reprocess a file on the spot.
+    Otherwise the file returns on the next scan rather than immediately.
+    That matches Skip, whose wording users already know, and avoids the
+    queue-item surgery apply_answers needs to reprocess a file on the spot.
 
     Unknown ids are counted as misses rather than raising: this is driven by
     a multi-select whose list may have moved under the user, and failing the
@@ -976,6 +983,7 @@ def clear_acknowledged(body: ClearAcknowledgedRequest,
         if media.und_audio_threshold_acknowledged:
             media.und_audio_threshold_acknowledged = False
             _force_rescan(media)
+            media.reevaluate_after_job = True
             cleared += 1
     db.commit()
     logger.info("Cleared %d undefined-audio acknowledgement(s)", cleared)
