@@ -1014,16 +1014,14 @@ def restore_layout(manifest: dict, rebuilt_tracks: Sequence[int] = (),
     # Where each stream comes from: input 0 is the processed file, input 1
     # the sidecar.
     #
-    # The sidecar wins when a stream is somehow in both. Capture makes the
-    # two annotations mutually exclusive today, so this ordering costs
-    # nothing now — but it is stated rather than left to chance, because
-    # the direction matters the moment that changes. Matching errs towards
-    # "lost", so an over-captured stream is one the sidecar holds in its
-    # ORIGINAL codec and tagging while the processed file holds the job's
-    # rewritten version. Preferring the processed copy would quietly
-    # restore the very thing being reverted — a MKV → MP4 conversion, for
-    # instance, would put the mov_text subtitle back instead of the SubRip
-    # original.
+    # The sidecar wins when a stream has a place in both. A capture never
+    # gives it one, but attaching a point by hand to a changed file can
+    # (revert_match.attach). Matching errs towards "lost", so an
+    # over-captured stream is one the sidecar holds in its ORIGINAL codec and
+    # tagging while the processed file holds the job's rewritten version.
+    # Preferring the processed copy would quietly restore the very thing
+    # being reverted — a MKV → MP4 conversion, for instance, would put the
+    # mov_text subtitle back instead of the SubRip original.
     located: list[tuple[int, int]] = []
     for stream in streams:
         sidecar_index = stream.get("sidecar_index")

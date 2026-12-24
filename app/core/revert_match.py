@@ -20,6 +20,8 @@ fingerprint itself, so this is the same file under a new name. The rename
 case lands here, which means the everyday reason for detaching is also the
 safe one. Nothing is being bypassed; the user is supplying the file
 identity the scanner lost, and the ordinary fingerprint then confirms it.
+Nothing else is asked of such a file (assess says why), and the places
+recorded for its tracks stand.
 
 The digest is what keeps a renamed file EXACT once Radarr or Sonarr has
 moved its date (Change File Date; revert_fingerprint explains). The
@@ -75,7 +77,8 @@ class MatchAssessment:
     # Original stream index → index in the candidate, for the streams that
     # should still be present. Recomputed against the candidate rather
     # than trusted from the manifest, because the annotations were
-    # resolved against a file we can no longer assume this is.
+    # resolved against a file we can no longer assume this is. Left empty
+    # for an EXACT match, which is that file.
     resolved: dict[int, int] = field(default_factory=dict)
 
 
@@ -88,6 +91,25 @@ def assess(point, candidate_path: str, candidate_probe: dict) -> MatchAssessment
     except (TypeError, ValueError) as exc:
         return MatchAssessment(INCOMPATIBLE,
                                [f"This revert point's manifest is unreadable: {exc}"])
+
+    # ── Fingerprint ─────────────────────────────────────────────────────
+    #
+    # First, because the checks after it can refuse the very file the job
+    # left. They tell tracks apart by their metadata, and a job that drops a
+    # French track and labels an untagged one of the same kind English leaves
+    # nothing to say which of the two is in the file. And the runtime on
+    # record is the original's, where a dropped track may have been the one
+    # that ran longest.
+    try:
+        stat = os.stat(candidate_path)
+    except OSError as exc:
+        return MatchAssessment(INCOMPATIBLE, [f"{candidate_path}: {exc}"])
+
+    # The size first: a stat, where the digest reads about 3 MiB.
+    if (point.processed_size == stat.st_size
+            and (point.processed_mtime == stat.st_mtime
+                 or same_content(point, candidate_path))):
+        return MatchAssessment(EXACT)
 
     reasons: list[str] = []
 
@@ -129,18 +151,6 @@ def assess(point, candidate_path: str, candidate_probe: dict) -> MatchAssessment
 
     if reasons:
         return MatchAssessment(INCOMPATIBLE, reasons)
-
-    # ── Fingerprint ─────────────────────────────────────────────────────
-    try:
-        stat = os.stat(candidate_path)
-    except OSError as exc:
-        return MatchAssessment(INCOMPATIBLE, [f"{candidate_path}: {exc}"])
-
-    # The size first: a stat, where the digest reads about 3 MiB.
-    if (point.processed_size == stat.st_size
-            and (point.processed_mtime == stat.st_mtime
-                 or same_content(point, candidate_path))):
-        return MatchAssessment(EXACT, resolved=resolved)
 
     return MatchAssessment(
         COMPATIBLE,
@@ -214,15 +224,16 @@ def attach(point_id: int, file_id: int, *, confirm_mismatch: bool = False
                                  error="This match could not be confirmed.",
                                  reasons=assessment.reasons)
 
-        # Re-resolve the annotations against the file actually being
-        # attached. Carried over unchanged they would describe stream
-        # positions in a file we have just stopped assuming this is.
-        manifest = json.loads(point.manifest)
-        for stream in manifest["streams"]:
-            stream["processed_index"] = assessment.resolved.get(stream["index"])
+        if assessment.tier != EXACT:
+            # Re-resolve the annotations against the file actually being
+            # attached. Carried over unchanged they would describe stream
+            # positions in a file we have just stopped assuming this is.
+            manifest = json.loads(point.manifest)
+            for stream in manifest["streams"]:
+                stream["processed_index"] = assessment.resolved.get(stream["index"])
+            point.manifest = json.dumps(manifest)
 
         stat = os.stat(media.path)
-        point.manifest = json.dumps(manifest)
         point.file_id = media.id
         point.detached_at = None
         # Fingerprint taken from the file as it is NOW, so every later

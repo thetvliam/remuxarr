@@ -64,11 +64,12 @@ that mutant, the rule being switched off in the exact pass, and the
 rejected refinement of skipping streams the sidecar already holds — the
 last one only here, via
 test_an_earlier_lookalike_does_not_hide_a_later_loss.
-test_a_point_that_stored_both_lookalikes_still_matches_exactly is a guard
-rather than a mutant's target: it passed before the change too, and
-pins that reporting a group lost does not make attach refuse its own file.
+test_a_point_that_stored_both_lookalikes_still_matches_a_changed_file is a
+guard rather than a mutant's target: it pins that reporting a group lost
+does not make attach refuse the file one of them is still in.
 Mutation detail for the matching itself is recorded in
-test_revert_manifest.py.
+test_revert_manifest.py, and for test_a_renamed_file_takes_its_revert_point_
+back, which attaches a point by hand, in test_revert_match.py.
 
 The track-order tests at the end of this file came with
 ffmpeg._sparse_openings, and look at the written file with ffprobe: how
@@ -140,7 +141,8 @@ found 19 that reach the rule, and it changed the matching in none.
     add up                                         → that unit test
   • kept up only while the forge adds its track    → both with another job
   • a stored track told by having no place in the
-    file                                           → a rename and another job
+    file                                           → an attach by hand and
+                                                     another job
 
 The five above were run again beside it, and are killed as they were.
 
@@ -1029,7 +1031,8 @@ def _packets(path, kind):
 
 def _library(tmp_path, monkeypatch, *, audio=(), subtitles=()):
     """
-    A file whose audio is `audio` — (frequency, language) pairs — and whose
+    A file whose audio is `audio` — (frequency, language) pairs, with a
+    third value where a track is not a second long like the rest — and whose
     subtitles are `subtitles` — (text, language) pairs — with no default
     flag on any of them, so tracks that share a language and codec really
     are identical in everything the matching compares.
@@ -1054,8 +1057,9 @@ def _library(tmp_path, monkeypatch, *, audio=(), subtitles=()):
     maps = ["-map", "0:v"]
     meta = []
     n = 1
-    for i, (freq, lang) in enumerate(audio):
-        cmd += ["-f", "lavfi", "-i", f"sine=frequency={freq}:duration=1"]
+    for i, (freq, lang, *seconds) in enumerate(audio):
+        cmd += ["-f", "lavfi", "-i",
+                f"sine=frequency={freq}:duration={seconds[0] if seconds else 1}"]
         maps += ["-map", f"{n}:a"]
         meta += [f"-disposition:a:{i}", "0"]
         if lang:
@@ -1191,27 +1195,72 @@ def test_the_first_of_two_identical_subtitles_can_be_removed(tmp_path, monkeypat
     _assert_pristine_content(lib, _revert(lib))
 
 
-def test_a_point_that_stored_both_lookalikes_still_matches_exactly(tmp_path, monkeypatch):
+def _reattach(lib, *, changed=False):
     """
-    Attaching a detached point re-runs the matching against the candidate
-    file, and refuses if a track the original had is neither in that file
-    nor in the sidecar. Reporting a group of look-alikes lost must not
-    make that check refuse the very file the point was captured from —
-    which is what a renamed file is, byte for byte.
+    Rename the file, which detaches its point, and attach the point to it
+    again by hand. changed: something else writes a title into the file too,
+    so it is not the one the job left and the match has to be confirmed.
     """
-    from app.core.revert_match import EXACT, assess
+    from app.core.revert_match import COMPATIBLE, EXACT, attach
     from app.database.models import RevertPoint
 
+    renamed = lib["path"].with_name("Show - Renamed.mkv")
+    if changed:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(lib["path"]),
+                        "-map", "0", "-c", "copy", "-metadata", "title=Another title",
+                        str(renamed)], check=True)
+        os.remove(lib["path"])
+    else:
+        os.rename(lib["path"], renamed)
+    lib["path"] = renamed
+    lib["media"].path, lib["media"].filename = str(renamed), renamed.name
+    point = lib["db"].query(RevertPoint).one()
+    point.file_id = None
+    lib["db"].commit()
+
+    outcome = attach(point.id, lib["media"].id, confirm_mismatch=changed)
+    assert outcome.success is True, outcome.reasons
+    assert outcome.tier == (COMPATIBLE if changed else EXACT)
+
+
+@pytest.mark.parametrize("audio, kept", [
+    pytest.param([(440, "fre"), (880, None)], 2, id="the dropped track looks like the kept one"),
+    pytest.param([(440, "eng"), (880, "fre", 5)], 1, id="the dropped track ran longer"),
+])
+def test_a_renamed_file_takes_its_revert_point_back(tmp_path, monkeypatch, audio, kept):
+    """
+    A rename does not touch a byte, so the file is still the one the job
+    left, and its fingerprint says so. Attaching its point compared the
+    tracks and the runtime first, and each could refuse that very file. The
+    French track dropped and the untagged one labelled English share codec
+    and layout, so from the file alone either could be the one still in it.
+    And the runtime on record is the original's, which the dropped track set.
+    """
+    lib = _library(tmp_path, monkeypatch, audio=audio)
+    _run_job(lib, ["-map", "0:0", "-map", f"0:{kept}", "-c", "copy",
+                   "-metadata:s:a:0", "language=eng"],
+             job_id=1, removed=frozenset({1, 2} - {kept}))
+
+    _reattach(lib)
+
+    _assert_pristine_content(lib, _revert(lib))
+
+
+def test_a_point_that_stored_both_lookalikes_still_matches_a_changed_file(tmp_path, monkeypatch):
+    """
+    Attaching a point to a file that something has changed since compares the
+    tracks, and refuses if one the original had is neither in that file nor
+    in the sidecar. Reporting a group of look-alikes lost must not make that
+    check refuse the file one of them is still in.
+    """
     lib = _library(tmp_path, monkeypatch,
                    audio=[(440, "fre"), (880, None)])
     _run_job(lib, ["-map", "0:0", "-map", "0:2", "-c", "copy",
                    "-metadata:s:a:0", "language=eng"], job_id=1)
 
-    lib["db"].expire_all()
-    point = lib["db"].query(RevertPoint).one()
-    result = assess(point, str(lib["path"]), _probe(lib["path"]))
+    _reattach(lib, changed=True)
 
-    assert result.tier == EXACT, result.reasons
+    _assert_pristine_content(lib, _revert(lib))
 
 
 # ── Track order in the written file ────────────────────────────────────────────
@@ -1781,21 +1830,8 @@ def stored_ac3_lib(forge_lib):
     return lib
 
 
-def _reattach(lib):
-    """The file's point detached, as a rename leaves it, and attached again by hand."""
-    from app.core.revert_match import EXACT, attach
-    from app.database.models import RevertPoint
-
-    point = lib["db"].query(RevertPoint).one()
-    point.file_id = None
-    lib["db"].commit()
-    outcome = attach(point.id, lib["media"].id)
-    assert outcome.tier == EXACT, outcome.reasons
-    lib["db"].expire_all()
-
-
 @pytest.mark.parametrize("then", ["nothing more", "another job",
-                                  "a rename and another job", "the undo"])
+                                  "an attach by hand and another job", "the undo"])
 def test_what_the_forge_makes_is_not_taken_for_a_stored_track(stored_ac3_lib, then):
     """
     The German track is in the sidecar and not in the file. The forge's
@@ -1804,14 +1840,14 @@ def test_what_the_forge_makes_is_not_taken_for_a_stored_track(stored_ac3_lib, th
     English forged audio as the German track, which was gone for good, and
     undoing the forge first did not help. A later job's capture finds the
     forged track in the file and would do the same, the more so once the
-    point has been attached by hand: that matches from the files alone, and
-    gives the German track the forged one's place beside its own in the
-    sidecar.
+    point has been attached by hand to a file changed since: that matches
+    from the files alone, and gives the German track the forged one's place
+    beside its own in the sidecar.
     """
     lib = stored_ac3_lib
     assert _forge(lib).status == "success"
-    if then == "a rename and another job":
-        _reattach(lib)
+    if then == "an attach by hand and another job":
+        _reattach(lib, changed=True)
     if then.endswith("another job"):
         # Relabels the English track, and removes nothing.
         _run_job(lib, ["-map", "0", "-c", "copy", "-metadata:s:a:0", "language=fre"],

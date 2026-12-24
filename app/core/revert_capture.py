@@ -375,14 +375,13 @@ def _plan_sources(
     still in input 0, at the index the previous capture recorded for them.
     Streams an EARLIER job destroyed are only in input 1.
 
-    The sidecar is checked first. Under the current annotations the two
-    are mutually exclusive — a stream the previous capture put in the
-    sidecar has processed_index None — so the order costs nothing today.
-    It is stated rather than left to chance because the direction matters
-    the moment that stops holding: the sidecar copy is the one that came
-    out of the pristine original, while the copy in input 0 has been
-    through however many jobs since and may have been re-tagged or
-    re-encoded on the way.
+    The sidecar is checked first. A capture gives a stream a place in one
+    or the other, never both, but attaching a point by hand to a changed
+    file can give a stored one a place in the file as well
+    (revert_match.attach). The sidecar copy is the one that came out of the
+    pristine original, while the copy in input 0 has been through however
+    many jobs since and may have been re-tagged or re-encoded on the way,
+    if it is the same track at all.
 
     first_job says whether this is the point's first run, where a stream
     not yet annotated is still at its original index. Taken from
@@ -476,8 +475,9 @@ def _pins(
     sidecar without it, or never looked for it there again, and a revert put
     the English Forge track in its place. A later job on the forged file did
     the same. It is the sidecar that is asked, not whether the stream has a
-    place in the file: revert_match.attach matches from the files alone, and
-    gives a stored one such a place.
+    place in the file: a point attached by hand to a changed file is matched
+    from the files alone (revert_match.attach), as any attached one once was,
+    and that can give a stored stream such a place.
 
     Not where the tracks of its type do not add up: the kept ones are matched
     there, and a stored one can have a copy among them (match_streams stores

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3933 tests across 170 test files, plus 1200 frontend tests under
+3935 tests across 170 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -512,6 +512,10 @@ It compares every restored stream's packets, since the metadata is right
 either way. A track an earlier job stored is not looked for in what a later run
 writes: the AC3 a Forge add makes was taken for a dropped one, which
 `test_revert_multiple_jobs.py` checks through the real Forge.
+`test_revert_match.py` covers matching a point to a file by hand. The file a job
+left is known by its fingerprint alone: comparing its tracks or its runtime as
+well refused some renamed ones, which `test_revert_multiple_jobs.py` checks with a
+real job, rename and revert.
 `test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
 compares what is heard: the start-up samples its audio said to skip are marked
 again, not played.
