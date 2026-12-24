@@ -59,6 +59,10 @@ With the lock around the check only, the claim started after the check
 waits for the lock and then races the answer's read, so that case may pass
 or fail under the mutant; it is not counted.
 
+test_an_answer_given_as_the_job_is_picked_up_is_applied_by_it is about the
+half second before the job decides. Its mutation record is in
+test_reads_before_writes.py, with the other answers given then.
+
 The four tests after those are about the answer's probe of the file, which
 it now makes before its delete opens a write transaction
 (scanner.probe_ahead). Verified by mutation, 4 applied, 4 killed, each
@@ -267,6 +271,25 @@ def test_an_answer_given_while_the_job_runs_is_applied_after_it(lib, monkeypatch
     assert after.marked is False
 
     _run_next(lib)
+    assert _audio_languages(after.path) == ["jpn", "jpn"]
+
+
+def test_an_answer_given_as_the_job_is_picked_up_is_applied_by_it(lib, monkeypatch):
+    """The worker has read the file's record by its probe of the file, and
+    reads the answers again after it. The film is written once, not twice."""
+    probe, replies = lib.worker.probe_file, []
+
+    def answer_then_probe(*args, **kwargs):
+        if not replies:
+            replies.append(_answer(lib))
+        return probe(*args, **kwargs)
+    monkeypatch.setattr(lib.worker, "probe_file", answer_then_probe)
+
+    _run_next(lib)
+
+    assert replies[0]["deferred"] == [1]
+    after = _state(lib)
+    assert [status for status, _ in after.jobs if status != "skipped"] == ["success"]
     assert _audio_languages(after.path) == ["jpn", "jpn"]
 
 

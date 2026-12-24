@@ -255,7 +255,7 @@ def _during(lib, monkeypatch, moment, act):
 
     def probe_file(path, *args, **kwargs):
         # The worker probes a film as it picks its job up, with the film's
-        # record read already, and again once its own file is in place.
+        # record read once already, and again once its own file is in place.
         if moment == "as it is picked up" or _videos(lib) != before:
             once()
         return probe(path, *args, **kwargs)
@@ -291,7 +291,6 @@ def test_answered_after_the_job(lib):
 
 
 @pytest.mark.parametrize("moment, mp4", [
-    ("as it is picked up", False),
     ("while it runs", False),
     ("as the finished file is probed", False),
     # The conversion has removed the MKV by then, and the film is still
@@ -305,6 +304,21 @@ def test_answered_during_the_job(lib, monkeypatch, moment, mp4):
     _run(lib)
     assert [(r["deferred"], r["errors"]) for r in replies] == [([1], [])]
     _settled(lib)
+
+
+def test_answered_as_the_job_is_picked_up(lib, monkeypatch):
+    """The job reads the answers after its probe of the film, so it uses these
+    itself: the German one is never extracted, and a revert has no file of its
+    to take away."""
+    _set(lib, existing_srt_handling="embedded_first")
+    _queue(lib, subtitles=THREE)
+    replies = _during(lib, monkeypatch, "as it is picked up", lambda: _answer(lib, "eng", "ger"))
+    _run(lib)
+    assert [(r["deferred"], r["errors"]) for r in replies] == [([1], [])]
+    assert _jobs(lib)[0] == "success"
+    assert _beside(lib) == {"Movie.en.srt": "Line 1", "Movie.2.en.srt": "Line 3"}
+    assert _asked(lib) == []
+    assert _taken_away_by_a_revert(lib) == ["Movie.2.en.srt", "Movie.en.srt"]
 
 
 def test_answered_during_a_job_that_a_crash_cut_off(lib, monkeypatch):

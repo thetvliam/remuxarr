@@ -33,6 +33,13 @@ the real server a review answer lost its job and was asked for again, and a
 language confirmed or set was flagged again, in 18 of 18 cases over a full
 rescan and a re-check. (On a re-check, and during a probe, that was so before.)
 
+A job's pickup reads the same of its file, after the probe the worker makes, and
+decides it again from the answers stored. Those were loaded before the probe:
+on the real server a language confirmed as correct in between, audio or
+subtitle, was asked about again until a re-check, and an audio language set in
+between took a second job. They are read again now as a scan reads them, with
+the disk read before the lock.
+
 At the end of a scan, two passes remove the records of files that are gone or
 now excluded. Each reads the disk about one record after removing another, so
 each removal has a commit of its own (scanner._remove_record). Before, one file
@@ -88,6 +95,26 @@ whole suite as it stood (3781 tests) first:
   • a replaced file's answers forgotten before that   → the replaced file
   • a caller's own changes not saved first            → Ask Again
 
+Verified by mutation for the pickup, 10 applied, 10 killed, each surviving the
+whole suite as it stood (3962 tests) first, some of them in one run together,
+where none can hide another. One case there pinned the old pickup and is left
+out of that: test_answered_as_the_job_is_picked_up has taken its place.
+
+  • the answers not read again                        → both kinds of answer,
+                                                        and a real job of each
+  • read again just before the lock, not under it     → just before the lock,
+                                                        and the changed record
+  • the confirmations left out                        → the confirmations
+  • the answers left out                              → the language, and a
+                                                        real job of each kind
+  • the names, fast start, packed B-frames or ordered
+    chapters read under the lock (four)               → that read's case
+  • read again though the record has changed          → the changed record
+  • the preview and the Ask again check locking too   → what only shows
+
+One more was already caught here: every caller locking undoes the answer an
+answered review has not saved yet.
+
 Verified by mutation for the two passes, 10 applied, 10 killed. Each ran first
 against the five test files that reach _remove_record, as they stood. Six
 survived:
@@ -117,9 +144,9 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 import app.core.hard_links as hard_links
-from app.core import scanner
+from app.core import scanner, worker
 from app.database.models import (AppSetting, AudioLanguageFlag, Base, MediaFile,
-                                 QueueItem, Track)
+                                 QueueItem, SubtitleLanguageFlag, Track)
 from tests.engine_disposal import dispose_after_test
 
 
@@ -523,6 +550,144 @@ def test_ask_again_forgets_with_a_session_that_does_not_autoflush(lib, monkeypat
     assert _questions(lib) == ([[2, 3]], 0)
     with lib.Session() as db:
         assert db.get(MediaFile, 1).subtitle_overrides is None
+
+
+# ── A job's pickup ───────────────────────────────────────────────────────────
+
+def _pick_up(lib, monkeypatch, act=None, moment=None):
+    """What the worker has for the next job once it has picked it up, with
+    act() done once at this moment of it."""
+    left = [act] if act else []
+
+    def once():
+        if left:
+            left.pop()()
+
+    def probe(path, *_):
+        if moment == "as the file is probed":
+            once()
+        return scanner.probe_file(path)
+
+    monkeypatch.setattr(worker, "SessionLocal", lib.Session)
+    monkeypatch.setattr(worker, "probe_file", probe)
+    monkeypatch.setattr(worker, "mp4_lost_tags", lambda *_a, **_kw: [])
+    monkeypatch.setattr(worker, "bcp47_languages", lambda *_a, **_kw: {})
+    job_id = worker._claim_next()
+    if moment == "as the names beside it are read":
+        _while_read(monkeypatch, once)
+    if moment == "just before the lock":
+        @event.listens_for(lib.engine, "before_cursor_execute")
+        def answer(_conn, _cursor, statement, *_):
+            if statement.startswith("UPDATE"):
+                once()
+
+    loaded = worker._load_job_data(job_id)
+
+    assert not left
+    assert loaded is not None
+    return loaded[-1].actions
+
+
+AT_PICKUP = pytest.mark.parametrize("moment", [
+    "as the file is probed", "as the names beside it are read", "just before the lock"])
+# Each of the three things a language can be confirmed for: an audio language
+# that is not kept, an audio track and a subtitle without one.
+UNSURE = {**SUBTITLED, "streams": [
+    SUBTITLED["streams"][0], _track(1, "audio", "aac", language="jpn"),
+    _track(2, "audio", "aac"), _track(3, "subtitle", "subrip")]}
+
+
+def _languages_asked(lib):
+    with lib.Session() as db:
+        return (sorted(f.stream_index for f in db.query(AudioLanguageFlag)),
+                [f.stream_index for f in db.query(SubtitleLanguageFlag)])
+
+
+@READS
+def test_a_file_is_read_before_its_job_is_decided(lib, monkeypatch, module, reader, name):
+    lib.film(name)
+    lib.scan()
+    seen = _watch(lib, monkeypatch, module, reader)
+
+    assert _pick_up(lib, monkeypatch)
+
+    assert seen == ["free"]
+
+
+@AT_PICKUP
+def test_languages_confirmed_as_a_job_is_picked_up_stay_confirmed(lib, monkeypatch, moment):
+    from app.api.routes import audio_language, subtitle_language
+    from app.api.routes._language_review import IgnoreRequest
+    _film_of(lib, monkeypatch, UNSURE)
+    lib.settings(fix_undefined_language="always_ask", keep_default_audio=True)
+    lib.scan()
+    assert _languages_asked(lib) == ([1, 2], [3])
+
+    def confirm():
+        with lib.Session() as db:
+            audio_language.ignore_flags(IgnoreRequest(file_ids=[1]), db)
+            subtitle_language.ignore_flags(IgnoreRequest(file_ids=[1]), db)
+
+    _pick_up(lib, monkeypatch, confirm, moment)
+
+    assert _languages_asked(lib) == ([], [])
+
+
+@AT_PICKUP
+def test_a_language_set_as_a_job_is_picked_up_is_that_jobs(lib, monkeypatch, moment):
+    from app.api.routes._language_review import ApplyRequest
+    from app.api.routes.audio_language import apply_language
+    _film_of(lib, monkeypatch, UNSURE)
+    lib.scan()
+
+    def set_language():
+        with lib.Session() as db:
+            (flag,) = db.query(AudioLanguageFlag).filter(AudioLanguageFlag.stream_index == 2)
+            reply = apply_language(ApplyRequest(flag_ids=[flag.id], target_language="eng"), db)
+        assert (reply["deferred"], reply["errors"]) == ([1], [])
+
+    actions = _pick_up(lib, monkeypatch, set_language, moment)
+
+    assert [a.target_language for a in actions if a.stream_index == 2] == ["eng"]
+    assert _languages_asked(lib)[0] == []
+
+
+def test_answers_a_scan_has_forgotten_are_read_with_the_tracks_they_were_for(lib, monkeypatch):
+    """A scan during the pickup finds another release at the path, records its
+    tracks and forgets the answers. The job's tracks were read before that, and
+    without the answers for them it became a review of tracks that had gone."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    _answer_review(lib)
+
+    def replaced():
+        with lib.Session() as db:
+            media = db.get(MediaFile, 1)
+            media.size, media.subtitle_overrides = 48, None
+            scanner.replace_track_rows(db, 1, scanner.extract_tracks(ONE_LEFT))
+            db.commit()
+
+    actions = _pick_up(lib, monkeypatch, replaced, "as the names beside it are read")
+
+    assert [a.stream_index for a in actions if a.action_type == "drop_track"] == [3]
+
+
+def test_what_only_shows_a_decision_takes_no_lock(lib, monkeypatch):
+    """The preview of a review's answers, and the details window, which decides
+    the file twice to say whether Ask again would change anything."""
+    from app.api.routes.queue import (ReviewApplyRequest, ReviewFileDecision,
+                                      get_queue_item, preview_review_decisions)
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    with lib.Session() as db:
+        preview = preview_review_decisions(ReviewApplyRequest(
+            files=[ReviewFileDecision(file_id=1, answers={2: "keep", 3: "remove"})]), db)
+        assert preview["outcomes"][0]["will_process"]
+        assert lib.write_lock() == "free"
+    _answer_review(lib)
+    with lib.Session() as db:
+        assert get_queue_item(1, db)["file"]["ask_again_changes"]
+        assert lib.write_lock() == "free"
 
 
 # ── Records a scan removes ───────────────────────────────────────────────────

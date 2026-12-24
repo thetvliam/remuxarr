@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3962 tests across 171 test files, plus 1200 frontend tests under
+3976 tests across 171 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -160,7 +160,8 @@ that had failed, and a gate's review replaced the question.
 `test_reads_before_writes.py` looks at the database's write lock at each read a
 scan, a retry or a language answer makes of a file: the file was recorded, or
 its old job deleted, first, so a disk slow to answer kept every other save
-waiting until it failed.
+waiting until it failed. A job's pickup is covered with them: a language
+confirmed or set while the worker read the file was not seen by the job.
 `test_scan_during_job.py` runs a Re-check during a real job and over a waiting
 one: a review raised mid-job named the tracks as they were before the job, so
 an answer landed on another track, and a skip left a waiting job in the queue.
