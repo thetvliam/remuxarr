@@ -229,6 +229,7 @@ def _run_forge(monkeypatch, source, is_undo, container="mkv"):
     job_data = {
         "job_id": 1, "file_id": 1, "is_undo": is_undo,
         "file_path": str(source), "filename": source.name, "container": container,
+        "source_print": worker._fingerprint(str(source)),
         "aac_stream_index": 1, "audio_track_count": 2,
         "undo_audio_output_index": 2 if is_undo else None,
         "titles": {}, "original_size": os.path.getsize(source),

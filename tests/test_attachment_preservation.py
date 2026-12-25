@@ -1154,10 +1154,12 @@ def _forge_source(tmp_path, covers, fonts=1, container="mkv"):
 def _forge_job_data(source, is_undo=False, job_id=1):
     from app.core.ffmpeg import find_matroska_covers
     from app.core.probe import probe_file
+    from app.core.worker import _fingerprint
     container = source.suffix.lstrip(".")
     return {
         "job_id": job_id, "file_id": 1, "is_undo": is_undo,
         "file_path": str(source), "filename": source.name, "container": container,
+        "source_print": _fingerprint(str(source)),
         "aac_stream_index": 1, "audio_track_count": 1,
         "undo_audio_output_index": 1 if is_undo else None,
         "titles": {}, "original_size": os.path.getsize(source),

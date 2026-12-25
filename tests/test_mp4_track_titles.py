@@ -276,6 +276,7 @@ def test_the_worker_hands_the_titles_to_the_forge_command(monkeypatch, is_undo):
     titles = {0: "Main Video", 1: "English 5.1"}
     monkeypatch.setattr(forge, "load_forge_job_data", lambda _id: {
         "job_id": 1, "file_id": 1, "is_undo": is_undo, "file_path": "/m/Movie.mp4",
+        "source_print": None,
         "filename": "Movie.mp4", "container": "mp4", "aac_stream_index": 1,
         "audio_track_count": 1, "undo_audio_output_index": 1, "original_size": 1,
         "job_timeout_minutes": 1, "add_faststart": False, "app_cfg": {},

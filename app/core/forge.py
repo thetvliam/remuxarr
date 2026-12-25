@@ -1039,6 +1039,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
       • only audio track     → the same: an undo never leaves a file
                                 with no audio.
     """
+    from app.core.worker import _fingerprint
     from app.database.models import Ac3ForgeJob, MediaFile
 
     db = SessionLocal()
@@ -1058,6 +1059,13 @@ def load_forge_job_data(job_id: int) -> dict | None:
         if refusal:
             finish_forge_job(job_id, False, None, refusal)
             return None
+
+        # The size and mtime the run holds the file to until the swap, from
+        # before the probe its tracks are picked from. Taken when the run
+        # began, they could be of an upgrade put at the same name after that
+        # probe, and an undo then removed whatever track stood where the old
+        # file had its AC3.
+        source_print = _fingerprint(media.path)
 
         undo_audio_output_index: int | None = None
         try:
@@ -1178,6 +1186,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
             "file_id":            job.file_id,
             "is_undo":            job.is_undo,
             "file_path":          media.path,
+            "source_print":       source_print,
             "filename":           media.filename,
             # As stored, with no fallback. This was `or "mkv"`, so an empty
             # value had the forge write Matroska into the file whatever it

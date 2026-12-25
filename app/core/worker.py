@@ -1226,14 +1226,15 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         return
 
     # ── What the job started from ──────────────────────────────────────────
-    # The source, and the name a container change will write to, as they
-    # are now. Checked again before the revert capture and once more after
-    # the output has been copied beside its destination, just before it
-    # replaces anything: if either has changed, something else wrote to
-    # the library while this job ran, and swapping the output in would
-    # overwrite or resurrect a file this job never read. Sonarr or Radarr
-    # importing an upgrade, deleting or renaming are the ordinary causes.
-    source_print = _fingerprint(input_path)
+    # The source, as it was before _load_job_data read it, and the name a
+    # container change will write to, as it is now. Checked again before the
+    # revert capture and once more after the output has been copied beside
+    # its destination, just before it replaces anything: if either has
+    # changed, something else wrote to the library while this job ran, and
+    # swapping the output in would overwrite or resurrect a file this job
+    # never read. Sonarr or Radarr importing an upgrade, deleting or renaming
+    # are the ordinary causes.
+    source_print = file_dict["source_print"]
     target_print = (_fingerprint(output_path)
                     if output_path != input_path else None)
     changed: list[str] = []    # why the job stopped, once it has
@@ -2122,7 +2123,7 @@ def _load_job_data(job_id: int):
         # checked against the file first. A record can stop describing its
         # file in two ways nothing else catches here: the file replaced
         # between queueing and pickup (the job's own size-and-mtime check
-        # starts only once it runs), and a record that was already wrong
+        # starts only here, below), and a record that was already wrong
         # when the job was queued, as for files processed before a job
         # stored its output's tracks (2f3c521) and re-checked since from
         # that record. Decided from those tracks, a job would run against
@@ -2139,6 +2140,15 @@ def _load_job_data(job_id: int):
         # A probe failure decides from the stored tracks, as before this
         # check existed: FFmpeg reports an unreadable file when the job
         # runs, and failing it here would be a new way to fail.
+        #
+        # The size and mtime _run_job holds the file to until the swap, from
+        # before anything is read of it. They were taken when the run began,
+        # about half a second later on a real library, and an upgrade put at
+        # the same name in between passed for the file the job had read: it
+        # got the old release's plan, and lost its English audio where the
+        # old one had its French. None when the file is gone at this moment,
+        # and then no file put there since is the one that was read.
+        source_print = _fingerprint(media.path)
         try:
             probe_data = probe_file(media.path, app_settings.FFPROBE_PATH)
         except ProbeError as exc:
@@ -2282,7 +2292,7 @@ def _load_job_data(job_id: int):
         return (
             {"id": job.id, "is_dry_run": job.is_dry_run},
             {"id": media.id, "path": media.path, "filename": media.filename,
-             "size": media.size},
+             "size": media.size, "source_print": source_print},
             tracks,
             app_cfg,
             decision,
@@ -3924,18 +3934,18 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
     # a write that never happened describes nothing.
     captured: list[CapturedRevertPoint] = []
 
-    # The file as the run found it, checked the way _run_job checks its
-    # source: first in the staging hook and again just before the swap.
-    # Sonarr or Radarr importing an upgrade at this name, or deleting or
-    # renaming the file, while FFmpeg ran used to end in a success that
-    # overwrote the upgrade with the forged old file, or wrote a deleted
-    # file back. A change fails the run (undo_failed for an undo), where a
-    # job in the same position is cancelled: a cancelled forge job is not
-    # listed in the Forge panel, so nobody would learn of it, and a failed
-    # add puts the file back among the candidates. The Forge panel shows
-    # the filename above the first 60 characters of the error, so the
+    # The file as it was before load_forge_job_data probed it, checked the
+    # way _run_job checks its source: first in the staging hook and again
+    # just before the swap. Sonarr or Radarr importing an upgrade at this
+    # name, or deleting or renaming the file, while FFmpeg ran used to end
+    # in a success that overwrote the upgrade with the forged old file, or
+    # wrote a deleted file back. A change fails the run (undo_failed for an
+    # undo), where a job in the same position is cancelled: a cancelled forge
+    # job is not listed in the Forge panel, so nobody would learn of it, and
+    # a failed add puts the file back among the candidates. The Forge panel
+    # shows the filename above the first 60 characters of the error, so the
     # message starts with what happened.
-    source_print = _fingerprint(input_path)
+    source_print = job_data["source_print"]
 
     def changed_on_disk() -> str | None:
         now = _fingerprint(input_path)

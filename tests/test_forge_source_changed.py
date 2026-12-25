@@ -11,19 +11,20 @@ either point below. A deletion during the encode was refused, but only
 because the tag check could not probe the missing file, so the reason given
 was the wrong one.
 
-_run_forge_job now records the file's size and mtime when the run starts
-and checks them first thing in the staging hook, before the tag check and
-the capture, and again just before the swap. A change fails the run
-(undo_failed for an undo) with nothing written.
+A run now records the file's size and mtime before it probes it, and
+checks them first thing in the staging hook, before the tag check and the
+capture, and again just before the swap. A change fails the run (undo_failed
+for an undo) with nothing written.
 
 Each test runs the worker's forge path with real FFmpeg and a file-backed
 database (test_forge_shutdown.py's fixture), and changes the file at a fixed
-point rather than racing it: "during the encode" is the first FFmpeg
+point rather than racing it: "once it is probed" is right after the probe
+the run picks its tracks from; "during the encode" is the first FFmpeg
 progress message, before the staging hook runs; "before the swap" is inside
 the revert capture, after both of the staging hook's checks and before the
 output is copied beside the file.
 
-9 of the 11 fail against the code before the check: each run ended in
+9 of the first 11 fail against the code before the check: each run ended in
 success with the file overwritten or written back, and the deletion during
 the encode failed with the tag check's reason. The 2 controls pass on both.
 
@@ -54,6 +55,14 @@ With the staging hook's check removed, an upgrade during the encode is
 still caught at the swap. What that check adds is the right reason for a
 file deleted during the encode, which the tag check would otherwise refuse
 as a file it could not probe.
+
+The size and mtime were first recorded as the run began, after its probe. An
+upgrade put at the name in between was given an AC3 by the old file's tracks,
+or lost, to an undo, the track standing where the old file had its AC3. The
+two "once it is probed" cases came with that. Two mutants, both surviving the
+whole suite as it stood (3979 tests, the runs some of them build by hand given
+the new value) and both killed by those cases: recorded after the probe, and
+recorded as the run begins, as before.
 """
 import asyncio
 import hashlib
@@ -80,7 +89,7 @@ pytestmark = pytest.mark.skipif(
 # redefinition of it.
 lib = _shutdown.lib
 
-ENCODE, SWAP = "during the encode", "before the swap"
+PICKUP, ENCODE, SWAP = "once it is probed", "during the encode", "before the swap"
 
 
 class _WS:
@@ -101,12 +110,14 @@ class _WS:
 
 @pytest.fixture
 def upgrade(tmp_path):
-    """A different release of the film: another size and other bytes."""
+    """A different release of the film: another size, other bytes and a second
+    audio track, where an undo looks for the AC3."""
     path = tmp_path / "upgrade.mkv"
     subprocess.run([
         "ffmpeg", "-v", "error", "-y",
         "-f", "lavfi", "-i", "testsrc=size=96x54:rate=5:duration=3",
         "-f", "lavfi", "-i", "sine=frequency=880:duration=3",
+        "-map", "0:v", "-map", "1:a", "-map", "1:a",
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-ac", "2", "-f", "matroska", str(path)], check=True)
     return path
@@ -121,6 +132,15 @@ def _run(lib, monkeypatch, when, change):
     import app.core.revert_capture as capture_mod
 
     ws = _WS(change if when == ENCODE else None)
+    if when == PICKUP:
+        probe, left = lib.forge.probe_file, [change]
+
+        def probe_then_change(*args):
+            found = probe(*args)
+            if left:
+                left.pop()()
+            return found
+        monkeypatch.setattr(lib.forge, "probe_file", probe_then_change)
     if when == SWAP:
         real = capture_mod.capture
 
@@ -146,7 +166,7 @@ def test_an_untouched_file_is_forged_as_before(lib, monkeypatch, undo):
     assert _audio(lib.video) == (["aac"] if undo else ["aac", "ac3"])
 
 
-@pytest.mark.parametrize("when", [ENCODE, SWAP])
+@pytest.mark.parametrize("when", [PICKUP, ENCODE, SWAP])
 @pytest.mark.parametrize("undo", [False, True], ids=["add", "undo"])
 def test_an_upgrade_landing_mid_run_is_left_as_it_is(lib, monkeypatch, upgrade, undo, when):
     if undo:

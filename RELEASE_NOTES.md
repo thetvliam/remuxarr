@@ -66,3 +66,4 @@ state for a cycle in which nothing user-visible has changed yet.
 - Setting a language no longer renames a subtitle file of your own. With Existing Subtitle Files on Replace or Embedded first, it did when the file was at the name the extracted subtitle would have been given, so your `Film.und.srt` became `Film.en.srt`.
 - A language you confirm with Confirm Correct just as its file starts being processed is no longer asked about again. An audio language set at that moment no longer has the file processed twice.
 - Clear Confirmation on the Review page now also works for a file that is being processed. Its untagged audio tracks did not come back to Audio Language Review until you ran Re-check Scanned Files.
+- A file that Sonarr or Radarr replaces just as its job starts no longer gets the changes meant for the old file, which could remove the audio track you keep. The job now stops and the new file is checked by itself; AC3 Forge and a revert stop as well.

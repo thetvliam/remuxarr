@@ -145,7 +145,8 @@ def rig(monkeypatch, tmp_path):
         )
         return (
             {"id": job_id, "is_dry_run": False},
-            {"id": 1, "path": rig.path, "filename": "Show.mkv", "size": 0},
+            {"id": 1, "path": rig.path, "filename": "Show.mkv", "size": 0,
+             "source_print": worker._fingerprint(rig.path)},
             [{"stream_index": 2, "track_type": "subtitle"}],
             rig.app_cfg,
             decision,

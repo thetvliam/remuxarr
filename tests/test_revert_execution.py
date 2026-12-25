@@ -96,6 +96,15 @@ record update. Five mutants, all surviving the suite as it stood, all
 killed by the tests at the end: no check passed at the swap, the processed
 file's check dropped, the destination's check dropped, the removal after
 the swap unguarded, and the bare delete put back.
+
+What that check compares with was first noted after the revert had checked and
+probed the file, so an upgrade imported during those was still overwritten, by
+a file with tracks of both releases, or deleted after a container change, and
+one that appeared at the destination was overwritten. The processed file's
+size and date are now taken before the checks, and nothing may be at the
+destination at all. Two mutants, both surviving the whole suite as it stood
+(3979 tests), each killed by the "as it begins" cases: the size and date taken
+after the checks, and the destination looked at after the probes.
 """
 import asyncio
 import json
@@ -853,11 +862,21 @@ def test_a_stalled_revert_is_stopped_and_leaves_everything_as_it_was(env, monkey
 # container change, deleted as the processed copy (reproduced first, both
 # reporting success). The revert now checks again at the swap, as a job
 # does. These stand in for the import with a hook that runs where it would
-# land: after FFmpeg has read the file, before the restored one is swapped
-# in (or straight after, for the removal).
+# land: as soon as the checks at the start have passed, after FFmpeg has
+# read the file and before the restored one is swapped in, or straight
+# after, for the removal.
 
-def _meanwhile(monkeypatch, *, before_swap=None, after=None):
+def _meanwhile(monkeypatch, *, checked=None, before_swap=None, after=None):
     import app.core.revert_restore as restore_mod
+    if checked is not None:
+        checks = restore_mod.restore_blocked_reason
+
+        def check_then_change(*args):
+            problem = checks(*args)
+            checked()
+            return problem
+        monkeypatch.setattr(restore_mod, "restore_blocked_reason", check_then_change)
+
     real = restore_mod.run_staged_subprocess
 
     async def run(*args, **kwargs):
@@ -876,25 +895,36 @@ def _meanwhile(monkeypatch, *, before_swap=None, after=None):
 
 
 UPGRADE = b"the upgrade Sonarr imported" * 100
+# For what FFmpeg must be able to read: put there as the revert begins, a
+# file it cannot read fails the revert by itself.
+AT = pytest.mark.parametrize("when", ["checked", "before_swap"],
+                             ids=["as it begins", "once FFmpeg has read it"])
+
+
+def _another_release(env):
+    """The bytes of a film with other tracks than the processed file."""
+    return (env["media_dir"].parent / "pristine.mkv").read_bytes()
 
 
 @ffmpeg_required
+@AT
 @pytest.mark.parametrize("converted", [False, True], ids=["same name", "container change"])
-def test_a_file_replaced_during_the_revert_is_left_alone(env, monkeypatch, converted):
+def test_a_file_replaced_during_the_revert_is_left_alone(env, monkeypatch, converted, when):
     from app.database.models import RevertPoint
 
+    upgrade = _another_release(env)
     current = env["path"]
     if converted:
         current = env["media_dir"] / "Show.mp4"
         _rename_and_match_back(env, current)
-    _meanwhile(monkeypatch, before_swap=lambda: current.write_bytes(UPGRADE))
+    _meanwhile(monkeypatch, **{when: lambda: current.write_bytes(upgrade)})
 
     outcome = _revert(env["point"].id)
 
     assert outcome.success is False
     assert ("Show.mp4" if converted else "Show.mkv") in outcome.error
     assert "replaced, modified or removed" in outcome.error
-    assert current.read_bytes() == UPGRADE, "the upgrade was overwritten or deleted"
+    assert current.read_bytes() == upgrade, "the upgrade was overwritten or deleted"
     if converted:
         assert not (env["media_dir"] / "Show.mkv").exists()
     env["db"].expire_all()
@@ -902,12 +932,14 @@ def test_a_file_replaced_during_the_revert_is_left_alone(env, monkeypatch, conve
 
 
 @ffmpeg_required
-def test_a_file_appearing_at_the_destination_during_the_revert_is_left_alone(env, monkeypatch):
+@AT
+def test_a_file_appearing_at_the_destination_during_the_revert_is_left_alone(
+        env, monkeypatch, when):
     converted = env["media_dir"] / "Show.mp4"
     _rename_and_match_back(env, converted)
     converted_bytes = converted.read_bytes()
     arrival = env["media_dir"] / "Show.mkv"
-    _meanwhile(monkeypatch, before_swap=lambda: arrival.write_bytes(UPGRADE))
+    _meanwhile(monkeypatch, **{when: lambda: arrival.write_bytes(UPGRADE)})
 
     outcome = _revert(env["point"].id)
 

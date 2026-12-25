@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-3979 tests across 171 test files, plus 1200 frontend tests under
+3989 tests across 171 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -204,6 +204,10 @@ acts on it.
 real subprocess against real temp files; a few need real ffmpeg/ffprobe and
 skip when the binaries are absent (CI installs them, so they always run
 there).
+`test_source_changed_mid_job.py` replaces, renames or deletes a file while its
+job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
+was overwritten, deleted, or processed by the old file's plan, and the job was
+recorded as a success.
 `test_attachment_preservation.py` pins the `-map` arguments against the bug
 that let every remux, including a pure language re-tag, silently destroy a
 file's fonts while reporting success. It also covers Matroska cover art, which
@@ -376,9 +380,10 @@ progress. A stop used to leave the run going until the event loop was torn
 down, and the next start failed it as a crash, though the file was
 untouched.
 `test_forge_source_changed.py` replaces or deletes the file while a real
-forge add or undo is running, as `test_source_changed_mid_job.py` does for a
-job: the run used to swap its output in regardless, overwriting an upgrade
-Sonarr had just imported or writing a deleted file back.
+forge add or undo is running, or as it begins, as
+`test_source_changed_mid_job.py` does for a job: the run used to swap its
+output in regardless, overwriting an upgrade Sonarr had just imported or
+writing a deleted file back.
 `test_forge_unexpected_errors.py` injects an error where a forge run had no
 handling for one. Before the file was touched the job stayed at Processing
 until the next start; after the add, the restart failed it and a second add

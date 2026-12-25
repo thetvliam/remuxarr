@@ -109,7 +109,8 @@ def rig(monkeypatch, tmp_path):
         return (
             {"id": job_id, "is_dry_run": rig.is_dry_run},
             {"id": 1, "path": rig.input_path,
-             "filename": "Show.mkv", "size": rig.size},
+             "filename": "Show.mkv", "size": rig.size,
+             "source_print": worker._fingerprint(rig.input_path)},
             [],
             {},
             decision,

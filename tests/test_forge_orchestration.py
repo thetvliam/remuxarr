@@ -80,6 +80,7 @@ def _job_data(**over):
         "file_id":              3,
         "app_cfg":              {"revert_enabled": True},
         "file_path":            "/media/Show/ep.mkv",
+        "source_print":         None,
         "is_undo":              False,
         "container":            "mkv",
         "aac_stream_index":     1,

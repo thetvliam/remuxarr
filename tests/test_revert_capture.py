@@ -1390,7 +1390,8 @@ def job(tmp_path, recycle, monkeypatch):
         def fake_load(_job_id):
             return (
                 {"id": 1, "is_dry_run": False},
-                {"id": 7, "path": str(source), "filename": "Movie.mkv", "size": 0},
+                {"id": 7, "path": str(source), "filename": "Movie.mkv", "size": 0,
+                 "source_print": worker._fingerprint(str(source))},
                 [],
                 {"job_timeout_minutes": 0, "revert_enabled": True,
                  "revert_require_point": False},
