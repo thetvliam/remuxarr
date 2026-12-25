@@ -680,9 +680,11 @@ def test_load_forge_job_data_reads_the_faststart_setting(
     from app.database.models import Ac3ForgeJob, Base, MediaFile
     from app.database.session import update_app_setting
     from tests.engine_disposal import dispose_after_test
+    from tests.finished_file import finished
 
     media_file = tmp_path / "Movie.mp4"
     media_file.write_bytes(b"not really an mp4, but it exists")
+    finished(media_file)
 
     engine = dispose_after_test(create_engine(f"sqlite:///{tmp_path / 'forge.db'}"))
     Base.metadata.create_all(engine)

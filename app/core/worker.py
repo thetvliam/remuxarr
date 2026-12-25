@@ -41,6 +41,7 @@ from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_back
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
+from app.core.unfinished import still_being_copied
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, NotificationState, PlannedAction, PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import SessionLocal, get_app_settings
 
@@ -81,6 +82,9 @@ _forge_task: asyncio.Task | None = None
 # outcome is being written waits for it (_run_forge_job), and if writing it
 # fails, that error comes out rather than the cancellation.
 _forge_unsettled: set[int] = set()
+# Jobs passed over because their file is still being copied, so that each is
+# logged once and not on every pass of the loop.
+_waiting_for_copy: set[int] = set()
 
 
 def pause_worker() -> None:
@@ -651,9 +655,9 @@ async def _loop() -> None:
                 # Resume. Nothing running at this point means the forge
                 # check and the claim above both ran this pass and found
                 # nothing, so the queue is empty, except for a job the claim
-                # skips because a revert is rewriting its file. That one
-                # stays pending until the next Resume, as does one held for
-                # its hard links.
+                # skips because a revert is rewriting its file or because the
+                # file is still being copied. That one stays pending until the
+                # next Resume, as does one held for its hard links.
                 if not auto_start and total_active == 0:
                     logger.info("Queue finished with auto-start off")
                     pause_worker()
@@ -1902,17 +1906,27 @@ def _claim_next_locked() -> int | None:
         # back to processing, and the job ran.
         #
         # So the job is claimed only while it is still pending, and a miss
-        # looks again. The first UPDATE, even one that matched nothing, has
-        # begun the transaction holding SQLite's write lock (checked with
-        # the driver in both journal modes), so the second look sees the
-        # queue as it now is and nothing can change it before its UPDATE:
-        # the loop runs at most twice. Remembering which ids missed would
-        # add nothing for the same reason.
+        # looks again. The UPDATE has taken SQLite's write lock even when it
+        # matched nothing (checked with the driver in both journal modes), so
+        # a miss lets go of it first: the next job's file is read before its
+        # own UPDATE.
+        #
+        # A job whose file is still being copied into the library is passed
+        # over, not the queue, and is looked at again on the next pass
+        # (unfinished.py). Asked here and not at pickup, it stays "pending"
+        # all along and takes no slot from the others.
         while True:
             job = query.first()
             if job is None:
                 return None
             job_id = job.id
+            if job.media_file and still_being_copied(job.media_file.path):
+                if job_id not in _waiting_for_copy:
+                    _waiting_for_copy.add(job_id)
+                    logger.info("Job %d waits: %s is still being copied into the library",
+                                job_id, job.media_file.path)
+                query = query.filter(QueueItem.id != job_id)
+                continue
             claimed = (
                 db.query(QueueItem)
                 .filter(QueueItem.id == job_id, QueueItem.status == "pending")
@@ -1927,7 +1941,9 @@ def _claim_next_locked() -> int | None:
             )
             if claimed:
                 db.commit()
+                _waiting_for_copy.discard(job_id)
                 return job_id
+            db.rollback()
             logger.info("Job %d stopped waiting while it was being claimed; "
                         "claiming the next", job_id)
     except Exception:

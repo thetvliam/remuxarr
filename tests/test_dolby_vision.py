@@ -160,6 +160,7 @@ from app.core.forge import build_add_ac3_command, build_undo_command
 from app.core.probe import DOVI_RECORD, DolbyVision, ProbeError, dolby_vision, lost_dolby_vision
 from tests import test_creation_date as dated
 from tests import test_quicktime_files as _qt
+from tests.finished_file import finished
 from tests.test_creation_date import _audio_languages, _run_job, needs_ffmpeg
 from tests.test_kept_file_tags import _scan_and_run
 
@@ -1176,7 +1177,7 @@ def test_a_dolby_vision_ts_is_left_alone_rather_than_failed_on_every_scan(rig):
     is left as it is, and with both settings on it is converted, the
     record kept.
     """
-    source = _dv_ts(rig.library / "Film.ts")
+    source = finished(_dv_ts(rig.library / "Film.ts"))
     _, record = _video(source)
     assert record is not None and record["dv_profile"] == 5, "fixture has no record"
     before = source.read_bytes()

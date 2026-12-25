@@ -120,6 +120,7 @@ from app.core.decision import ProcessingDecision
 from app.database.models import (Ac3ForgeJob, AppSetting, Base, MediaFile,
                                  QueueItem, RevertPoint)
 from tests.engine_disposal import dispose_after_test
+from tests.finished_file import finished
 
 
 def _probe_mkv():
@@ -159,6 +160,7 @@ def lib(tmp_path, monkeypatch):
     def film(name, linked=False):
         path = root / name
         path.write_bytes(b"\0" * 64)
+        finished(path)
         if linked:
             link(name)
         return str(path)

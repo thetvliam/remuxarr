@@ -89,6 +89,7 @@ import subprocess
 import pytest
 
 from tests import test_forge_keeps_tracks_current as _kept
+from tests.finished_file import finished
 from tests.test_forge_keeps_tracks_current import (
     _audio, _drop_french, _forge, _queue, _run_queued, needs_ffmpeg,
 )
@@ -302,6 +303,7 @@ def test_a_container_that_keeps_no_handler_name_falls_back_to_the_last_track(lib
     lib.video.unlink()
     lib.video = lib.video.with_suffix(suffix)
     _source(lib.video, [("aac", "eng", 6, None)], fmt=fmt)
+    finished(lib.video)
     _queue(lib)
     add_id, _ = _forge(lib)
     assert _codecs(lib.video)[-1][:2] == ("ac3", 6), "the forge added nothing"

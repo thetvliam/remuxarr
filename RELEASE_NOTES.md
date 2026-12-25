@@ -68,3 +68,4 @@ state for a cycle in which nothing user-visible has changed yet.
 - Clear Confirmation on the Review page now also works for a file that is being processed. Its untagged audio tracks did not come back to Audio Language Review until you ran Re-check Scanned Files.
 - A file that Sonarr or Radarr replaces just as its job starts no longer gets the changes meant for the old file, which could remove the audio track you keep. The job now stops and the new file is checked by itself; AC3 Forge and a revert stop as well.
 - On the Review page, pressing both Apply buttons right after each other no longer fails with an error that leaves files in review. A language set or confirmed at that moment could also be asked about again.
+- A film found while it is still being copied into your library now waits in the queue until the copy is finished. If the copy paused for a few seconds, the film was cut short at that point and shown as successful; AC3 Forge did the same.

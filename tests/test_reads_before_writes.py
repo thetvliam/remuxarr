@@ -189,6 +189,7 @@ from app.core import scanner, worker
 from app.database.models import (AppSetting, AudioLanguageFlag, Base, MediaFile,
                                  QueueItem, SubtitleLanguageFlag, Track)
 from tests.engine_disposal import dispose_after_test
+from tests.finished_file import finished
 
 
 def _probe(container, video):
@@ -241,7 +242,7 @@ def lib(tmp_path, monkeypatch):
     def film(name):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"\0" * 64)
-        return str(root / name)
+        return str(finished(root / name))
 
     def scan(**kwargs):
         with Session() as db:
@@ -571,6 +572,7 @@ def test_an_answer_for_a_file_that_has_been_replaced_is_forgotten(lib, monkeypat
     monkeypatch.setattr(scanner, "probe_file", lambda *_: ONE_LEFT)
     with open(path, "ab") as f:
         f.write(b"another release")
+    finished(path)
     _while_read(monkeypatch, lambda: _answer_review(lib))
 
     lib.scan()

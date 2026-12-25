@@ -1,11 +1,12 @@
 # Remuxarr test suite
 
-4009 tests across 171 test files, plus 1200 frontend tests under
+4035 tests across 172 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
-`tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
+`tests/`: `conftest.py`, `engine_disposal.py`, `finished_file.py`,
+`app_module_names.py` and
 `sample_library/parse_ffprobe_dump.py` are fixtures and helpers, contain no
 tests, and are not counted. Both readings were in use at once until this was
 written down.
@@ -193,7 +194,8 @@ acts on it.
 `test_uncopyable_audio.py`, `test_uncopyable_audio_rescan.py`,
 `test_subtitle_extraction_routing.py`,
 `test_subtitle_cascade_review.py`, `test_staging_progress.py`,
-`test_source_changed_mid_job.py`, `test_output_name_taken.py`,
+`test_source_changed_mid_job.py`, `test_unfinished_copy.py`,
+`test_output_name_taken.py`,
 `test_existing_subtitle_files.py`, `test_sidecar_renames.py`,
 `test_sidecar_restore.py`, `test_timeout_logging.py`,
 `test_mp4_track_titles.py`, `test_stream_flags.py`,
@@ -210,6 +212,10 @@ there).
 job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
 was overwritten, deleted, or processed by the old file's plan, and the job was
 recorded as a success.
+`test_unfinished_copy.py` covers a film found while it is still being copied
+into the library: a pause in the copy was enough for its job to replace it
+with the part that was there, as a success. It waits in the queue now, and AC3
+Forge refuses it.
 `test_attachment_preservation.py` pins the `-map` arguments against the bug
 that let every remux, including a pure language re-tag, silently destroy a
 file's fonts while reporting success. It also covers Matroska cover art, which
