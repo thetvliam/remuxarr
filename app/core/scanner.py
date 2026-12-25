@@ -2587,10 +2587,11 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
     `media` was loaded before the worker's probe of the file, about half a
     second a job on a real library, and a language confirmed as correct in
     that time was asked about again until a re-check. One set in it was
-    applied by a second job. The other callers do without. The preview and the
-    Ask again check only read, and must not wait for a writer or keep one
-    waiting. An answered review has not saved its answer yet, and reading the
-    stored ones again would undo it.
+    applied by a second job. An answered review locks for the same reason
+    (queue._answer_subtitle_review), and puts its own answer in after this,
+    as reading the stored ones again would undo it. The other callers do
+    without: the preview and the Ask again check only read, and must not wait
+    for a writer or keep one waiting.
     """
     # In stream order, as the scanner's probe gives them: analyze_file reads
     # position (the last audio track is the forge copy), and a job's FFmpeg

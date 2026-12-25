@@ -259,8 +259,7 @@ def test_once_answered_keep_a_recheck_does_not_extract_it(lib):
     an answer for embedded, so nothing needs protecting once answered.
     """
     item = lib.db.query(QueueItem).filter_by(status="manual_review").one()
-    media = lib.db.get(MediaFile, item.file_id)
-    _answer_subtitle_review(lib.db, item, media, {2: "keep"})
+    _answer_subtitle_review(lib.db, item.file_id, {2: "keep"})
     lib.db.commit()
 
     lib.scan(recheck=True)

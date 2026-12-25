@@ -18,7 +18,8 @@ from app.core.plex import refresh_in_background
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
                               _clear_stale_status_records, _process_file,
-                              _load_track_answers, _track_to_dict,
+                              _load_subtitle_overrides, _load_track_answers,
+                              _lock_if_unchanged, _track_to_dict,
                               _upsert_language_flags, descriptors_by_stream,
                               forget_answers, probe_ahead)
 from app.database.models import (
@@ -210,7 +211,7 @@ def _force_rescan(media: MediaFile) -> None:
 
 
 def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
-                             decision) -> None:
+                             decision, links: int | None = None) -> None:
     """
     Apply a freshly-computed decision to a manual-review item: it stays in
     review, or becomes skipped or pending. Called by _answer_subtitle_review,
@@ -220,6 +221,8 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
 
     Does NOT commit — the caller controls the transaction: /review/apply
     commits per file, so one bad file cannot roll back earlier successes.
+    links is the file's link count, for must_hold, which the caller reads
+    before it takes SQLite's write lock.
 
     Leaving review, the file's other skipped and review rows are cleared, as
     the scanner clears them before recording either outcome and as pickup
@@ -254,13 +257,6 @@ def _apply_decision_to_item(db: Session, item: QueueItem, media: MediaFile,
         # to work it out from review_subtitles — see QueueItem.review_reason.
         item.review_reason = decision.review_reason
         return
-
-    # Read before the writes below. The first of them takes SQLite's write
-    # lock, held until /review/apply commits this file, and the link count is
-    # a stat of the file: with it slowed to 2 s, another save waited 2.04 s.
-    # Only for an answer that goes on to a job, as no other outcome asks. The
-    # settings that decide with it are read after the writes: see must_hold.
-    links = hard_links.link_count(media.path) if decision.should_process else None
 
     _upsert_language_flags(db, media, decision)
     _clear_stale_status_records(db, media.id, ("skipped", "manual_review"),
@@ -728,6 +724,15 @@ def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_d
     apply share: with a page of decisions, one refusal must not roll back
     the files already applied.
 
+    Each file is looked up, decided and saved under SQLite's write lock. The
+    page has a second Apply, for the languages, and nothing keeps the two
+    from working through the same files at once. The language one replaces a
+    file's review row, and a save of the row read before that failed the
+    whole request with a server error: on the real server, in 3 of 20 times
+    both were pressed for the same 20 films, with 3 to 14 of them left in
+    review. A file answered in another tab, and already being processed, went
+    back in the queue as its job ran.
+
     Everything here is a row change, so there is no dry-run guard. A dry run
     is about what a job writes to disk, and the decision this records is
     what a later job — dry run or not — will act on.
@@ -754,71 +759,35 @@ def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_d
             f"Answered and skipped in the same request: "
             f"{', '.join(str(i) for i in both)}")
 
-    def _review_item(file_id: int):
-        return (
-            db.query(QueueItem)
-            .filter(QueueItem.file_id == file_id,
-                    QueueItem.status == "manual_review")
-            .order_by(QueueItem.created_at.asc())
-            .first()
-        )
+    def _save(item: QueueItem, first_seen: bool) -> None:
+        # The reply first: once the lock is let go of, the language Apply can
+        # delete the row, and reading it then fails the request.
+        if left_alone_after_review(item, first_seen) and item.media_file:
+            left_alone.append(item.media_file.path)
+        outcomes.append({
+            "file_id":    item.file_id,
+            "status":     item.status,
+            "reason":     item.reason,
+            "is_dry_run": item.is_dry_run,
+        })
+        db.commit()
 
     for entry in body.files:
-        item = _review_item(entry.file_id)
-        if item is None:
-            errors.append({
-                "file_id": entry.file_id,
-                "error": "No file waiting in review — it may have been "
-                         "answered or re-scanned already",
-            })
-            continue
-
-        if _flagged_streams(item) != set(entry.answers):
-            errors.append({
-                "file_id": entry.file_id,
-                "error": "The tracks flagged for this file have changed since "
-                         "it was shown — nothing was applied to it",
-            })
-            continue
-
-        first_seen = item.is_new_file     # before the answer: holding clears it
         try:
-            _answer_subtitle_review(db, item, item.media_file, entry.answers)
+            _save(*_answer_subtitle_review(db, entry.file_id, entry.answers))
         except ReviewAnswerRefused as refused:
             db.rollback()
             errors.append({"file_id": entry.file_id, "error": str(refused)})
-            continue
-
-        db.commit()
-        if left_alone_after_review(item, first_seen):
-            left_alone.append(item.media_file.path)
-        outcomes.append({
-            "file_id":    entry.file_id,
-            "status":     item.status,
-            "reason":     item.reason,
-            "is_dry_run": item.is_dry_run,
-        })
 
     for file_id in body.skips:
-        item = _review_item(file_id)
-        if item is None:
-            errors.append({
-                "file_id": file_id,
-                "error": "No file waiting in review — it may have been "
-                         "answered or re-scanned already",
-            })
+        try:
+            item = _review_item(db, file_id, lock=True)
+        except ReviewAnswerRefused as refused:
+            db.rollback()
+            errors.append({"file_id": file_id, "error": str(refused)})
             continue
-
         _cancel_item_row(item)
-        db.commit()
-        if left_alone_after_review(item, item.is_new_file) and item.media_file:
-            left_alone.append(item.media_file.path)
-        outcomes.append({
-            "file_id":    file_id,
-            "status":     item.status,
-            "reason":     item.reason,
-            "is_dry_run": item.is_dry_run,
-        })
+        _save(item, item.is_new_file)
 
     # After every commit, so a slow or absent Plex never holds up the answer.
     refresh_in_background(get_app_settings(db), left_alone, "review answers")
@@ -1136,8 +1105,8 @@ def cancel_item(item_id: int, db: Session = Depends(get_db)):
     # back.
     #
     # The batch review endpoint's skips go through _cancel_item_row without
-    # this: they take only files waiting in review, which the worker never
-    # claims.
+    # this: they look for the file's row with the lock already taken
+    # (_review_item).
     still_waiting = (
         db.query(QueueItem)
         .filter(QueueItem.id == item.id,
@@ -1296,6 +1265,25 @@ class ReviewAnswerRefused(Exception):
     """
 
 
+def _review_item(db: Session, file_id: int, *, lock: bool = False) -> QueueItem:
+    """
+    The file's item in review, as the database has it now. Raises
+    ReviewAnswerRefused when there is none. With `lock` SQLite's write lock is
+    taken first, so that it stays this until the caller's commit or rollback.
+    """
+    in_review = db.query(QueueItem).filter(QueueItem.file_id == file_id,
+                                           QueueItem.status == "manual_review")
+    if lock:
+        # An update that changes nothing, for its lock.
+        in_review.update({QueueItem.file_id: file_id}, synchronize_session=False)
+    item = in_review.populate_existing().order_by(QueueItem.created_at.asc()).first()
+    if item is None:
+        raise ReviewAnswerRefused(
+            "No file waiting in review — it may have been answered or "
+            "re-scanned already")
+    return item
+
+
 def _track_has_changed(entry: dict, track: Track) -> bool:
     """Whether a flagged entry no longer describes the track at its stream."""
     if track.track_type != "subtitle":
@@ -1370,10 +1358,12 @@ def _refuse_impossible_answers(db: Session, item: QueueItem, media: MediaFile,
                 f"subtitle track that can be converted to SRT.")
 
 
-def _answer_subtitle_review(db: Session, item: QueueItem, media: MediaFile,
-                            answers: dict[int, str]) -> None:
+def _answer_subtitle_review(db: Session, file_id: int,
+                            answers: dict[int, str]) -> tuple[QueueItem, bool]:
     """
-    Record a subtitle review's answers on the file and re-decide it.
+    Record a subtitle review's answers on the file and re-decide it. Returns
+    the item, and whether it was a new file's before that
+    (left_alone_after_review).
 
     The one path from "the user chose" to "the item moved", shared by the
     single-item endpoint and the batch one so the two cannot drift: the
@@ -1382,14 +1372,32 @@ def _answer_subtitle_review(db: Session, item: QueueItem, media: MediaFile,
 
     Does NOT commit. The batch endpoint commits per file, so one refusal
     cannot roll back the files already applied.
+
+    The disk is read first, and SQLite's write lock is held from then to the
+    caller's commit or rollback: everything the answer is checked against
+    and decided from is as it is by then. See apply_review_decisions for
+    what else can be writing.
     """
+    media = _review_item(db, file_id).media_file
+    # Only with Hold Hard-Linked Files on, as nothing else asks. If that is
+    # turned on before the lock is taken, must_hold counts them itself.
+    links = (hard_links.link_count(media.path)
+             if get_app_settings(db).get("hold_hard_linked_files") else None)
+    file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media, lock=True)
+
+    item = _review_item(db, file_id)
+    # With the lock held already, the second only asks: is the record still of
+    # the file that was read, which the card was about?
+    if _flagged_streams(item) != set(answers) or not _lock_if_unchanged(db, media):
+        raise ReviewAnswerRefused(
+            "The tracks flagged for this file have changed since it was "
+            "shown — nothing was applied to it")
+    first_seen = item.is_new_file     # before the answer: holding clears it
     _refuse_impossible_answers(db, item, media, answers)
 
     # ── Merge new answers into the persisted set ────────────────────────────
-    # Written to media BEFORE the analysis below — _build_analysis_inputs
-    # loads subtitle_overrides back off the media object, so it sees the
-    # merged set including these new choices (in-session attribute read,
-    # not a DB re-read).
+    # After _build_analysis_inputs, whose second reading of the stored ones
+    # would undo it.
     #
     # Stored against what each track is, not the stream it arrived as: the
     # request names a position in the file as probed, and positions move
@@ -1410,13 +1418,13 @@ def _answer_subtitle_review(db: Session, item: QueueItem, media: MediaFile,
     existing_overrides.update(
         {descriptors[si]: choice for si, choice in answers.items()})
     media.subtitle_overrides = json.dumps(existing_overrides)
+    analysis_kwargs["subtitle_overrides"] = _load_subtitle_overrides(media, tracks)
 
     # ── Re-run the decision engine with the updated overrides ───────────────
-    app_cfg = get_app_settings(db)
-    file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media)
-    decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
+    decision = analyze_file(file_info, tracks, get_app_settings(db), **analysis_kwargs)
 
-    _apply_decision_to_item(db, item, media, decision)
+    _apply_decision_to_item(db, item, media, decision, links)
+    return item, first_seen
 
 
 def left_alone_after_review(item: QueueItem, first_seen: bool) -> bool:

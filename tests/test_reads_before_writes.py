@@ -40,6 +40,15 @@ subtitle, was asked about again until a re-check, and an audio language set in
 between took a second job. They are read again now as a scan reads them, with
 the disk read before the lock.
 
+An answered review reads the same of its file, and was decided and saved from
+the review as it stood before that. The Review page has a second Apply, for the
+languages, which replaces a file's row in the queue: on the real server, both
+pressed for the same 20 films failed with a server error in 3 of 20 times and
+left 3 to 14 of the films in review. With the moment held open, a language
+confirmed or set in it was asked about again. The review is looked up again
+under the lock now, once the disk has been read, and decided and saved there. A
+skip takes the lock before it looks.
+
 At the end of a scan, two passes remove the records of files that are gone or
 now excluded. Each reads the disk about one record after removing another, so
 each removal has a commit of its own (scanner._remove_record). Before, one file
@@ -112,8 +121,38 @@ out of that: test_answered_as_the_job_is_picked_up has taken its place.
   • read again though the record has changed          → the changed record
   • the preview and the Ask again check locking too   → what only shows
 
-One more was already caught here: every caller locking undoes the answer an
-answered review has not saved yet.
+One more was already caught here: every caller locking, which undid the answer
+that an answered review had not saved yet. It locks too since, and puts its
+answer in after.
+
+Verified by mutation for an answered review, 8 applied, 8 killed, each
+surviving first the whole suite as it stood (3979 tests, less one that pinned
+when the links are counted), in three runs of several together, where none can
+hide another:
+
+  • the lock taken after the review is looked at
+    again                                           → the language confirmed,
+                                                        and the language set
+  • the review not looked at again                    → the language set, with
+                                                        a newer row, the one
+                                                        answered meanwhile, and
+                                                        the one that asks
+                                                        something else
+  • looked at again, but given back as it was         → the one that asks
+                                                        something else, whose
+                                                        row the session holds
+  • a record that has changed not refused             → the replaced file
+  • a skip that does not lock                         → the one answered as it
+                                                        is skipped, and the
+                                                        language set, with a
+                                                        newer row
+  • the lock kept when an answer or a skip is
+    refused (two)                                     → that one's refusal
+  • the reply read after the commit                   → what the page is told
+
+Two more, about its hard links, are in test_hard_linked_files.py's record. Three
+were already caught: the lock taken before the disk is read, the links counted
+under it, and the engine not given the new answers.
 
 Verified by mutation for the two passes, 10 applied, 10 killed. Each ran first
 against the five test files that reach _remove_record, as they stood. Six
@@ -144,6 +183,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 import app.core.hard_links as hard_links
+from app.api.routes.queue import (ReviewApplyRequest, ReviewFileDecision,
+                                  apply_review_decisions)
 from app.core import scanner, worker
 from app.database.models import (AppSetting, AudioLanguageFlag, Base, MediaFile,
                                  QueueItem, SubtitleLanguageFlag, Track)
@@ -414,12 +455,14 @@ def _while_read(monkeypatch, act):
     monkeypatch.setattr(scanner, "_folder_entries", entries)
 
 
+def _answers(first="keep", second="remove"):
+    return ReviewApplyRequest(
+        files=[ReviewFileDecision(file_id=1, answers={2: first, 3: second})])
+
+
 def _answer_review(lib, first="keep", second="remove"):
-    from app.api.routes.queue import (ReviewApplyRequest, ReviewFileDecision,
-                                      apply_review_decisions)
     with lib.Session() as db:
-        reply = apply_review_decisions(ReviewApplyRequest(
-            files=[ReviewFileDecision(file_id=1, answers={2: first, 3: second})]), db)
+        reply = apply_review_decisions(_answers(first, second), db)
     assert not reply["errors"]
 
 
@@ -675,19 +718,256 @@ def test_answers_a_scan_has_forgotten_are_read_with_the_tracks_they_were_for(lib
 def test_what_only_shows_a_decision_takes_no_lock(lib, monkeypatch):
     """The preview of a review's answers, and the details window, which decides
     the file twice to say whether Ask again would change anything."""
-    from app.api.routes.queue import (ReviewApplyRequest, ReviewFileDecision,
-                                      get_queue_item, preview_review_decisions)
+    from app.api.routes.queue import get_queue_item, preview_review_decisions
     _film_of(lib, monkeypatch, SUBTITLED)
     lib.scan()
     with lib.Session() as db:
-        preview = preview_review_decisions(ReviewApplyRequest(
-            files=[ReviewFileDecision(file_id=1, answers={2: "keep", 3: "remove"})]), db)
+        preview = preview_review_decisions(_answers(), db)
         assert preview["outcomes"][0]["will_process"]
         assert lib.write_lock() == "free"
     _answer_review(lib)
     with lib.Session() as db:
         assert get_queue_item(1, db)["file"]["ask_again_changes"]
         assert lib.write_lock() == "free"
+
+
+# ── A review answered ────────────────────────────────────────────────────────
+
+# In review for its subtitles, and asked about for its audio: a file is in both
+# lists of the Review page when the review was raised after the language was
+# asked about, as when Image-Based Subtitle Handling is changed.
+IN_BOTH = {**SUBTITLED, "streams": [
+    SUBTITLED["streams"][0], _track(1, "audio", "aac"), *SUBTITLED["streams"][2:]]}
+
+# SQLite gives the id of a deleted row to the next one if it was the newest.
+ROW = pytest.mark.parametrize("newest", [True, False],
+                              ids=["the newest row", "with a newer row"])
+
+
+def _in_both_lists(lib, monkeypatch, newest=True):
+    _film_of(lib, monkeypatch, IN_BOTH)
+    lib.settings(image_subtitle_handling="always_keep")
+    lib.scan()
+    lib.settings(image_subtitle_handling="always_ask")
+    lib.scan(recheck=True)
+    assert _questions(lib) == ([[2, 3]], 1)
+    if not newest:
+        with lib.Session() as db:
+            other = MediaFile(path="/films/Other.mkv", filename="Other.mkv", directory="/films",
+                              size=1, mtime=1.0, container="mkv")
+            other.queue_items.append(QueueItem(status="success"))
+            db.add(other)
+            db.commit()
+
+
+def _set_language(lib):
+    from app.api.routes._language_review import ApplyRequest
+    from app.api.routes.audio_language import apply_language
+    with lib.Session() as db:
+        flag = db.query(AudioLanguageFlag).one()
+        reply = apply_language(ApplyRequest(flag_ids=[flag.id], target_language="eng"), db)
+    assert reply["errors"] == []
+
+
+def _just_before_a_write(lib, act):
+    """Has act run once, as the next UPDATE is about to: the last moment
+    before a request that has written nothing yet takes the lock."""
+    left = [act]
+
+    @event.listens_for(lib.engine, "before_cursor_execute")
+    def meanwhile(_conn, _cursor, statement, *_):
+        if statement.startswith("UPDATE") and left:
+            left.pop()()
+    return left
+
+
+def _job(lib):
+    """The film's row in the queue, and what is planned for its tracks."""
+    with lib.Session() as db:
+        item = db.query(QueueItem).filter(QueueItem.file_id == 1).one()
+        return item.status, {(a.action_type, a.stream_index, a.target_language)
+                             for a in item.planned_actions if a.stream_index}
+
+
+@READS
+def test_a_file_in_review_is_read_before_its_answer_locks(
+        lib, monkeypatch, module, reader, name):
+    lib.film(name)
+    lib.scan()
+    with lib.Session() as db:
+        db.query(QueueItem).one().status = "manual_review"
+        db.commit()
+    seen = _watch(lib, monkeypatch, module, reader)
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(ReviewApplyRequest(
+            files=[ReviewFileDecision(file_id=1, answers={})]), db)
+
+    assert [o["status"] for o in reply["outcomes"]] == ["pending"]
+    assert seen == ["free"]
+
+
+@pytest.mark.parametrize("moment", ["as the names beside it are read", "just before the lock"])
+def test_a_language_confirmed_while_a_review_is_answered_stays_confirmed(
+        lib, monkeypatch, moment):
+    """The answer leaves nothing to do, so no job puts it right."""
+    _in_both_lists(lib, monkeypatch)
+    if moment == "just before the lock":
+        _just_before_a_write(lib, lambda: _confirm_language(lib))
+    else:
+        _while_read(monkeypatch, lambda: _confirm_language(lib))
+
+    _answer_review(lib, "keep", "keep")
+
+    assert _questions(lib) == ([], 0)
+    assert _job(lib)[0] == "skipped"
+
+
+@ROW
+def test_a_language_set_while_a_review_is_answered_is_carried_out_with_it(
+        lib, monkeypatch, newest):
+    """It replaces the file's row in the queue. The answer was saved to the row
+    from before: gone, that failed the request, and with its id given to the
+    new row, that lost the language."""
+    _in_both_lists(lib, monkeypatch, newest)
+    _while_read(monkeypatch, lambda: _set_language(lib))
+
+    _answer_review(lib, "keep", "remove")
+
+    assert _questions(lib) == ([], 0)
+    status, planned = _job(lib)
+    assert status == "pending"
+    assert {("copy_track", 1, "eng"), ("drop_track", 3, None)} <= planned
+
+
+def test_a_review_answered_meanwhile_is_not_answered_again(lib, monkeypatch):
+    """In another tab, and its job has begun: the second answer put the row back
+    to waiting, and the worker could take it again with the first job running."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    monkeypatch.setattr(worker, "SessionLocal", lib.Session)
+
+    def answered_and_begun():
+        _answer_review(lib, "keep", "remove")
+        assert worker._claim_next() is not None
+
+    _while_read(monkeypatch, answered_and_begun)
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(_answers("remove", "keep"), db)
+
+    assert reply["outcomes"] == []
+    assert "answered or re-scanned already" in reply["errors"][0]["error"]
+    status, planned = _job(lib)
+    assert status == "processing"
+    assert [s for action, s, _ in planned if action == "drop_track"] == [3]
+
+
+def test_a_file_replaced_while_its_review_is_answered_is_asked_about_again(lib, monkeypatch):
+    """A scan finds another release at the path, with the two languages the
+    other way round, and asks about the same two streams."""
+    path = _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    other = {**SUBTITLED, "streams": [
+        *SUBTITLED["streams"][:2], _track(2, "subtitle", "hdmv_pgs_subtitle", language="fre"),
+        _track(3, "subtitle", "hdmv_pgs_subtitle", language="eng")]}
+
+    def replaced():
+        monkeypatch.setattr(scanner, "probe_file", lambda *_: other)
+        with open(path, "ab") as f:
+            f.write(b"another release")
+        lib.scan()
+
+    _while_read(monkeypatch, replaced)
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(_answers("keep", "remove"), db)
+
+    assert "changed since it was shown" in reply["errors"][0]["error"]
+    assert _questions(lib) == ([[2, 3]], 0)
+    with lib.Session() as db:
+        assert db.get(MediaFile, 1).subtitle_overrides is None
+
+
+def test_a_review_that_asks_something_else_by_now_is_not_answered(lib, monkeypatch):
+    """A setting changed and a re-check: the row can be the same one, now
+    about a single track."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+
+    def asked_otherwise():
+        lib.settings(keep_subtitle_languages=["eng"])
+        lib.scan(recheck=True)
+        assert _questions(lib) == ([[2]], 0)
+
+    _while_read(monkeypatch, asked_otherwise)
+
+    with lib.Session() as db:
+        (_held,) = db.query(QueueItem).all()    # a row still held is given back as it was
+        reply = apply_review_decisions(_answers("keep", "keep"), db)
+
+    assert "changed since it was shown" in reply["errors"][0]["error"]
+    assert _questions(lib) == ([[2]], 0)
+
+
+@ROW
+def test_a_review_skipped_as_its_language_is_set_is_skipped(lib, monkeypatch, newest):
+    _in_both_lists(lib, monkeypatch, newest)
+    left = _just_before_a_write(lib, lambda: _set_language(lib))
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(ReviewApplyRequest(skips=[1]), db)
+
+    assert not left
+    assert ([o["status"] for o in reply["outcomes"]], reply["errors"]) == (["cancelled"], [])
+    assert _job(lib)[0] == "cancelled"
+
+
+def test_a_review_answered_as_it_is_skipped_stays_answered(lib, monkeypatch):
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+    _just_before_a_write(lib, lambda: _answer_review(lib))
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(ReviewApplyRequest(skips=[1]), db)
+
+    assert "answered or re-scanned already" in reply["errors"][0]["error"]
+    assert _job(lib)[0] == "pending"
+
+
+@pytest.mark.parametrize("refused", [
+    ReviewApplyRequest(files=[ReviewFileDecision(file_id=1, answers={2: "keep"})]),
+    ReviewApplyRequest(skips=[2]),
+], ids=["an answer", "a skip"])
+def test_a_refusal_lets_go_of_the_lock(lib, monkeypatch, refused):
+    """The next file's disk is read after it."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+
+    with lib.Session() as db:
+        reply = apply_review_decisions(refused, db)
+
+        assert len(reply["errors"]) == 1
+        assert lib.write_lock() == "free"
+
+
+@pytest.mark.parametrize("asked", [_answers("remove", "keep"), ReviewApplyRequest(skips=[1])],
+                         ids=["an answer", "a skip"])
+def test_what_the_page_is_told_is_read_before_the_lock_is_let_go(lib, monkeypatch, asked):
+    """The row can be gone right after: the language Apply replaces it."""
+    _film_of(lib, monkeypatch, SUBTITLED)
+    lib.scan()
+
+    with lib.Session() as db:
+        @event.listens_for(db, "after_commit")
+        def row_deleted(_session):
+            with lib.Session() as other:
+                other.delete(other.query(QueueItem).one())
+                other.commit()
+
+        reply = apply_review_decisions(asked, db)
+
+    assert [o["status"] for o in reply["outcomes"]] == ["cancelled" if asked.skips else "pending"]
 
 
 # ── Records a scan removes ───────────────────────────────────────────────────
