@@ -20,6 +20,7 @@ import urllib.error
 from app.core.timeutil import utcnow
 
 from app.config import settings as app_settings
+from app.core.answered_subtitles import answered_meanwhile, settle_answered
 from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
@@ -40,6 +41,7 @@ from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_back
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
+from app.core.unfinished import still_being_copied
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, NotificationState, PlannedAction, PlexAnalyzeBacklog, QueueItem, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import SessionLocal, get_app_settings
 
@@ -80,6 +82,9 @@ _forge_task: asyncio.Task | None = None
 # outcome is being written waits for it (_run_forge_job), and if writing it
 # fails, that error comes out rather than the cancellation.
 _forge_unsettled: set[int] = set()
+# Jobs passed over because their file is still being copied, so that each is
+# logged once and not on every pass of the loop.
+_waiting_for_copy: set[int] = set()
 
 
 def pause_worker() -> None:
@@ -368,10 +373,11 @@ def _recover_from_swap_record(job_id: int, file_id: int, record_json: str) -> bo
     as a success with what its own finish would have done: the revert point
     recorded, the original removed after a container change while it is
     still the file the job read, then _finish_job, which carries the
-    answers across and stores the new tracks, size and mtime. Before this a
-    crash in that window failed the job, and the next scan read the new
-    file as a replacement and forgot its answers; a conversion left the old
-    MKV beside the new MP4.
+    answers across, sets the languages given while the job ran and stores
+    the new tracks, size and mtime. Before this a crash in that window
+    failed the job, and the next scan read the new file as a replacement
+    and forgot its answers; a conversion left the old MKV beside the new
+    MP4.
 
     If it is not, nothing was replaced, and what the job did put in place
     is taken out again, as undo_own_files does on any other ending short of
@@ -649,9 +655,9 @@ async def _loop() -> None:
                 # Resume. Nothing running at this point means the forge
                 # check and the claim above both ran this pass and found
                 # nothing, so the queue is empty, except for a job the claim
-                # skips because a revert is rewriting its file. That one
-                # stays pending until the next Resume, as does one held for
-                # its hard links.
+                # skips because a revert is rewriting its file or because the
+                # file is still being copied. That one stays pending until the
+                # next Resume, as does one held for its hard links.
                 if not auto_start and total_active == 0:
                     logger.info("Queue finished with auto-start off")
                     pause_worker()
@@ -1224,14 +1230,15 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         return
 
     # ── What the job started from ──────────────────────────────────────────
-    # The source, and the name a container change will write to, as they
-    # are now. Checked again before the revert capture and once more after
-    # the output has been copied beside its destination, just before it
-    # replaces anything: if either has changed, something else wrote to
-    # the library while this job ran, and swapping the output in would
-    # overwrite or resurrect a file this job never read. Sonarr or Radarr
-    # importing an upgrade, deleting or renaming are the ordinary causes.
-    source_print = _fingerprint(input_path)
+    # The source, as it was before _load_job_data read it, and the name a
+    # container change will write to, as it is now. Checked again before the
+    # revert capture and once more after the output has been copied beside
+    # its destination, just before it replaces anything: if either has
+    # changed, something else wrote to the library while this job ran, and
+    # swapping the output in would overwrite or resurrect a file this job
+    # never read. Sonarr or Radarr importing an upgrade, deleting or renaming
+    # are the ordinary causes.
+    source_print = file_dict["source_print"]
     target_print = (_fingerprint(output_path)
                     if output_path != input_path else None)
     changed: list[str] = []    # why the job stopped, once it has
@@ -1309,6 +1316,12 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         swap_record["created_files"] = sorted(will_create)
         swap_record["moved_aside"] = [list(m) for m in moved_aside]
         swap_record["sidecars_before"] = held_before[0] if held_before else []
+        # For the end of the job, crash or not: the subtitles it extracts
+        # while their language is being asked about, one of which can be
+        # answered before then (answered_subtitles).
+        swap_record["asked_about"] = [
+            [m["stream_index"], m["extracted_path"]]
+            for m in decision.subtitle_language_mismatches if m["extracted_path"]]
         return await loop.run_in_executor(
             None, _write_swap_record, job_id, json.dumps(swap_record))
 
@@ -1893,17 +1906,27 @@ def _claim_next_locked() -> int | None:
         # back to processing, and the job ran.
         #
         # So the job is claimed only while it is still pending, and a miss
-        # looks again. The first UPDATE, even one that matched nothing, has
-        # begun the transaction holding SQLite's write lock (checked with
-        # the driver in both journal modes), so the second look sees the
-        # queue as it now is and nothing can change it before its UPDATE:
-        # the loop runs at most twice. Remembering which ids missed would
-        # add nothing for the same reason.
+        # looks again. The UPDATE has taken SQLite's write lock even when it
+        # matched nothing (checked with the driver in both journal modes), so
+        # a miss lets go of it first: the next job's file is read before its
+        # own UPDATE.
+        #
+        # A job whose file is still being copied into the library is passed
+        # over, not the queue, and is looked at again on the next pass
+        # (unfinished.py). Asked here and not at pickup, it stays "pending"
+        # all along and takes no slot from the others.
         while True:
             job = query.first()
             if job is None:
                 return None
             job_id = job.id
+            if job.media_file and still_being_copied(job.media_file.path):
+                if job_id not in _waiting_for_copy:
+                    _waiting_for_copy.add(job_id)
+                    logger.info("Job %d waits: %s is still being copied into the library",
+                                job_id, job.media_file.path)
+                query = query.filter(QueueItem.id != job_id)
+                continue
             claimed = (
                 db.query(QueueItem)
                 .filter(QueueItem.id == job_id, QueueItem.status == "pending")
@@ -1918,7 +1941,9 @@ def _claim_next_locked() -> int | None:
             )
             if claimed:
                 db.commit()
+                _waiting_for_copy.discard(job_id)
                 return job_id
+            db.rollback()
             logger.info("Job %d stopped waiting while it was being claimed; "
                         "claiming the next", job_id)
     except Exception:
@@ -2114,7 +2139,7 @@ def _load_job_data(job_id: int):
         # checked against the file first. A record can stop describing its
         # file in two ways nothing else catches here: the file replaced
         # between queueing and pickup (the job's own size-and-mtime check
-        # starts only once it runs), and a record that was already wrong
+        # starts only here, below), and a record that was already wrong
         # when the job was queued, as for files processed before a job
         # stored its output's tracks (2f3c521) and re-checked since from
         # that record. Decided from those tracks, a job would run against
@@ -2131,6 +2156,15 @@ def _load_job_data(job_id: int):
         # A probe failure decides from the stored tracks, as before this
         # check existed: FFmpeg reports an unreadable file when the job
         # runs, and failing it here would be a new way to fail.
+        #
+        # The size and mtime _run_job holds the file to until the swap, from
+        # before anything is read of it. They were taken when the run began,
+        # about half a second later on a real library, and an upgrade put at
+        # the same name in between passed for the file the job had read: it
+        # got the old release's plan, and lost its English audio where the
+        # old one had its French. None when the file is gone at this moment,
+        # and then no file put there since is the one that was read.
+        source_print = _fingerprint(media.path)
         try:
             probe_data = probe_file(media.path, app_settings.FFPROBE_PATH)
         except ProbeError as exc:
@@ -2197,7 +2231,9 @@ def _load_job_data(job_id: int):
             for row in db.query(Track).filter(Track.file_id == media.id):
                 row.language_ietf = regions.get(row.stream_index, "")
 
-        file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media)
+        # Locked from here to the commit of whichever outcome follows, so the
+        # answers it is decided from are the ones there are when it is saved.
+        file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media, lock=True)
         decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
 
         if decision.is_manual_review:
@@ -2272,7 +2308,7 @@ def _load_job_data(job_id: int):
         return (
             {"id": job.id, "is_dry_run": job.is_dry_run},
             {"id": media.id, "path": media.path, "filename": media.filename,
-             "size": media.size},
+             "size": media.size, "source_print": source_print},
             tracks,
             app_cfg,
             decision,
@@ -2567,6 +2603,23 @@ def _sidecar_is_recorded(sidecar_path: str) -> bool:
         return True
 
 
+def _answers_as_they_are_now(db, media: MediaFile) -> None:
+    """
+    Read a file's stored answers again as its job ends, with SQLite's write
+    lock held from here to the caller's commit. The flush takes it, as the
+    job's outcome is waiting to be written by now.
+
+    `media` was loaded before the finished file was probed, and an answer
+    given since is not in it. One being stored now waits for the commit, and
+    then finds the job over (_language_review.apply_answers). Without this, an
+    answer that landed here was overwritten with the ones read before it, or
+    it had deleted a question the job was about to move, and the job was
+    recorded as failed after it had replaced its file.
+    """
+    db.flush()
+    db.refresh(media, ANSWER_COLUMNS)
+
+
 def _finish_job(
     job_id:      int,
     success:     bool,
@@ -2594,7 +2647,11 @@ def _finish_job(
         job.output_path   = output_path
         job.output_size   = output_size
         job.error_message = error
-        job.swap_record   = None   # only a job left at processing needs it
+        # Of the record, only the subtitles asked about are for here. The
+        # rest is for a job a crash leaves at processing.
+        asked_about = dict(json.loads(job.swap_record or "{}").get("asked_about", []))
+        answered: dict[int, str] = {}
+        job.swap_record   = None
 
         media: MediaFile | None = db.get(MediaFile, job.file_id)
         if media:
@@ -2704,6 +2761,8 @@ def _finish_job(
                         track_list = with_bcp47(extract_tracks(probe_data),
                                                 bcp47_languages(final_path, probe_data))
 
+                        _answers_as_they_are_now(db, media)
+
                         # The rows about to be replaced are what the stored
                         # answers and the Language Review questions are
                         # keyed against, so both are carried across first.
@@ -2728,8 +2787,11 @@ def _finish_job(
                                 before, track_list,
                                 {si for _kind, si in removals}, final_path)
                             if has_answers:
+                                # First, as the next line drops the answers
+                                # of the subtitles that left the file.
+                                answered = answered_meanwhile(db, media, asked_about)
                                 rekey_media_answers(media, before, track_list, mapping)
-                            if has_flags:
+                            if has_flags or answered:
                                 rekey_language_flags(
                                     db, media.id, mapping,
                                     {si for kind, si in removals
@@ -2770,6 +2832,12 @@ def _finish_job(
                             "probed again",
                             final_path, exc,
                         )
+                        # The subtitles the job extracted are beside the
+                        # file whatever the probe says, and as they are no
+                        # longer in it, no later look at it brings their
+                        # questions back.
+                        _answers_as_they_are_now(db, media)
+                        answered = answered_meanwhile(db, media, asked_about)
                         clear_media_answers(media, "the processed file could not be probed")
                         # The rows still describe the file before the job,
                         # and the size and mtime written above are the new
@@ -2793,6 +2861,8 @@ def _finish_job(
         logger.info("Job %d → %s%s", job_id,
                     "success" if success else "failed",
                     f" ({error})" if error else "")
+        if answered:
+            settle_answered(db, job_id, answered)
     except Exception as exc:
         db.rollback()
         logger.exception("Failed to finalise job %d", job_id)
@@ -2950,12 +3020,13 @@ def _emergency_fail_job(job_id: int, reason: str) -> None:
 def _reevaluate_after_job(job_id: int) -> None:
     """
     Look at the job's file again if it was marked while the job ran or as it
-    finished (MediaFile.reevaluate_after_job): a language answered, a scan
-    that reached the file, or a post-job probe that failed.
+    finished (MediaFile.reevaluate_after_job): a language answered, a
+    confirmation cleared, a scan that reached the file, or a post-job probe
+    that failed.
 
-    The job decided before the first two, and _finish_job has just recorded
+    The job decided before the first three, and _finish_job has just recorded
     the file's new size and mtime, so no delta scan would look; after the
-    third the stored tracks still describe the file before the job.
+    last the stored tracks still describe the file before the job.
     queue_single_file re-probes and re-decides the way a webhook does, and
     _process_file clears the mark once its probe works; nothing is running
     for the file any more.
@@ -3879,18 +3950,18 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
     # a write that never happened describes nothing.
     captured: list[CapturedRevertPoint] = []
 
-    # The file as the run found it, checked the way _run_job checks its
-    # source: first in the staging hook and again just before the swap.
-    # Sonarr or Radarr importing an upgrade at this name, or deleting or
-    # renaming the file, while FFmpeg ran used to end in a success that
-    # overwrote the upgrade with the forged old file, or wrote a deleted
-    # file back. A change fails the run (undo_failed for an undo), where a
-    # job in the same position is cancelled: a cancelled forge job is not
-    # listed in the Forge panel, so nobody would learn of it, and a failed
-    # add puts the file back among the candidates. The Forge panel shows
-    # the filename above the first 60 characters of the error, so the
+    # The file as it was before load_forge_job_data probed it, checked the
+    # way _run_job checks its source: first in the staging hook and again
+    # just before the swap. Sonarr or Radarr importing an upgrade at this
+    # name, or deleting or renaming the file, while FFmpeg ran used to end
+    # in a success that overwrote the upgrade with the forged old file, or
+    # wrote a deleted file back. A change fails the run (undo_failed for an
+    # undo), where a job in the same position is cancelled: a cancelled forge
+    # job is not listed in the Forge panel, so nobody would learn of it, and
+    # a failed add puts the file back among the candidates. The Forge panel
+    # shows the filename above the first 60 characters of the error, so the
     # message starts with what happened.
-    source_print = _fingerprint(input_path)
+    source_print = job_data["source_print"]
 
     def changed_on_disk() -> str | None:
         now = _fingerprint(input_path)

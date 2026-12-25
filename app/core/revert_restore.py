@@ -254,6 +254,9 @@ class _Plan:
     manifest: dict
     original_path: str
     destination: str
+    # Size and mtime of the file _plan's checks passed, which must still be
+    # there at the swap.
+    source_print: tuple[int, float] | None = None
 
 
 def _plan(db, point_id: int) -> tuple[_Plan | None, str | None]:
@@ -274,6 +277,10 @@ def _plan(db, point_id: int) -> tuple[_Plan | None, str | None]:
         return None, f"This revert point's manifest is unreadable: {exc}"
 
     # ── Preconditions ───────────────────────────────────────────────────
+    # The size and mtime first: a file put there after the checks is not the
+    # one that passed them.
+    from app.core.worker import _fingerprint
+    source_print = _fingerprint(media.path)
     problem = restore_blocked_reason(point, media.path, manifest)
     if problem:
         return None, problem
@@ -287,6 +294,7 @@ def _plan(db, point_id: int) -> tuple[_Plan | None, str | None]:
         manifest=manifest,
         original_path=original_path,
         destination=restore_destination(original_path, media.path),
+        source_print=source_print,
     ), None
 
 
@@ -574,22 +582,21 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         _discard(cover_paths)
         return RestoreOutcome(success=False, error=str(exc))
 
-    # What the revert starts from, as _run_job keeps it: the processed file,
-    # and the destination when that is another name. Checked again just
-    # before the restored file is swapped in. Sonarr or Radarr importing an
-    # upgrade meanwhile used to be overwritten by the restored original, or,
-    # after a container change, deleted below as the processed copy.
+    # What _plan found, looked at again just before the restored file is
+    # swapped in: the processed file, and nothing at the destination when
+    # that is another name. Sonarr or Radarr importing an upgrade meanwhile
+    # used to be overwritten by the restored original, or, after a container
+    # change, deleted below as the processed copy. Both were noted only here,
+    # after the probes above, and one imported during those was still
+    # overwritten, by a file holding tracks of the two releases.
     from app.core.worker import _fingerprint
-    source_print = _fingerprint(plan.current_path)
-    target_print = (_fingerprint(plan.destination)
-                    if plan.destination != plan.current_path else None)
 
     async def unchanged() -> str | None:
-        if _fingerprint(plan.current_path) != source_print:
+        if _fingerprint(plan.current_path) != plan.source_print:
             detail = (f"{os.path.basename(plan.current_path)} was replaced, "
                       f"modified or removed while it was being reverted")
         elif (plan.destination != plan.current_path
-              and _fingerprint(plan.destination) != target_print):
+              and os.path.lexists(plan.destination)):
             detail = (f"{os.path.basename(plan.destination)} appeared at the "
                       f"name the revert writes to while it ran")
         else:
@@ -670,7 +677,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     # read: something can replace it in the moment after the swap, and that
     # file is not the revert's to delete.
     if plan.destination != plan.current_path and os.path.exists(plan.current_path):
-        if _fingerprint(plan.current_path) != source_print:
+        if _fingerprint(plan.current_path) != plan.source_print:
             logger.warning(
                 "Not removing %s after reverting: it changed while the revert "
                 "ran and is not the file the revert read", plan.current_path,

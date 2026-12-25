@@ -55,6 +55,7 @@ from app.core.subprocess_runner import (
     staging_percent,
     subprocess_percent,
 )
+from app.core.unfinished import still_being_copied
 
 logger = logging.getLogger(__name__)
 
@@ -666,6 +667,17 @@ def get_candidates(
     return {"total": total, "items": result}
 
 
+def add_refusal(db: Session, path: str) -> str | None:
+    """
+    Why AC3 Forge may not add a track to this file now, or None. Asked when
+    the file is queued and again when its turn comes. An undo does not ask.
+    """
+    if still_being_copied(path):
+        return ("This file looks like it is still being copied into the library. "
+                "It was not changed. Add it again once the copy has finished.")
+    return forge_refusal(get_app_settings(db), path)
+
+
 def queue_forge_job(db: Session, file_id: int):
     """
     Create and persist a pending forge job. Returns the new Ac3ForgeJob.
@@ -678,7 +690,7 @@ def queue_forge_job(db: Session, file_id: int):
     media = db.get(MediaFile, file_id)
     if not media:
         raise ValueError(f"MediaFile {file_id} not found")
-    refusal = forge_refusal(get_app_settings(db), media.path)
+    refusal = add_refusal(db, media.path)
     if refusal:
         raise ValueError(refusal)
 
@@ -1014,8 +1026,9 @@ def load_forge_job_data(job_id: int) -> dict | None:
     An ADD resolves the AAC 5.1 track and the audio count from the probe
     via resolve_forge_aac_for_add, and stores them on the job in place of
     the values recorded when it was queued. No AAC 5.1 track left fails
-    the job, file untouched. So does a file with another hard link while
-    Hold Hard-Linked Files is on, before the probe.
+    the job, file untouched. So does a file that is still being copied, or
+    has another hard link while Hold Hard-Linked Files is on, before the
+    probe.
 
     For UNDO jobs it resolves the forge AC3's CURRENT position via
     resolve_forge_ac3_for_undo (see its docstring for why the stored
@@ -1039,6 +1052,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
       • only audio track     → the same: an undo never leaves a file
                                 with no audio.
     """
+    from app.core.worker import _fingerprint
     from app.database.models import Ac3ForgeJob, MediaFile
 
     db = SessionLocal()
@@ -1052,12 +1066,19 @@ def load_forge_job_data(job_id: int) -> dict | None:
             finish_forge_job(job_id, False, None, "File not found on disk")
             return None
 
-        # Asked when the job was queued as well. The link, or the setting,
-        # can have come since.
-        refusal = None if job.is_undo else forge_refusal(get_app_settings(db), media.path)
+        # Asked when the job was queued as well. The link, the setting or a
+        # new file being copied to the name can have come since.
+        refusal = None if job.is_undo else add_refusal(db, media.path)
         if refusal:
             finish_forge_job(job_id, False, None, refusal)
             return None
+
+        # The size and mtime the run holds the file to until the swap, from
+        # before the probe its tracks are picked from. Taken when the run
+        # began, they could be of an upgrade put at the same name after that
+        # probe, and an undo then removed whatever track stood where the old
+        # file had its AC3.
+        source_print = _fingerprint(media.path)
 
         undo_audio_output_index: int | None = None
         try:
@@ -1178,6 +1199,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
             "file_id":            job.file_id,
             "is_undo":            job.is_undo,
             "file_path":          media.path,
+            "source_print":       source_print,
             "filename":           media.filename,
             # As stored, with no fallback. This was `or "mkv"`, so an empty
             # value had the forge write Matroska into the file whatever it

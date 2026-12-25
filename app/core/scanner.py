@@ -2559,7 +2559,7 @@ def _get_forged_ac3_audio_index(db: Session, file_id: int) -> int | None:
     return job.audio_track_count if job else None
 
 
-def _build_analysis_inputs(db: Session, media: MediaFile):
+def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False):
     """
     Build (file_info, tracks, analyze_file-kwargs) for deciding a stored
     MediaFile again from its Track rows. The worker decides a job from
@@ -2580,6 +2580,18 @@ def _build_analysis_inputs(db: Session, media: MediaFile):
     forced full rescan. A scan of the identical file would have queued it.
     Those three became this function in queue.py; the worker's copy, line
     for line the same, was folded into it when it moved here.
+
+    With `lock` the answers are read again once the disk has been, holding
+    SQLite's write lock from there to the caller's commit, for the reason and
+    by the rule _process_file gives under "The answers as they are now".
+    `media` was loaded before the worker's probe of the file, about half a
+    second a job on a real library, and a language confirmed as correct in
+    that time was asked about again until a re-check. One set in it was
+    applied by a second job. An answered review locks for the same reason
+    (queue._answer_subtitle_review), and puts its own answer in after this,
+    as reading the stored ones again would undo it. The other callers do
+    without: the preview and the Ask again check only read, and must not wait
+    for a writer or keep one waiting.
     """
     # In stream order, as the scanner's probe gives them: analyze_file reads
     # position (the last audio track is the forge copy), and a job's FFmpeg
@@ -2587,19 +2599,25 @@ def _build_analysis_inputs(db: Session, media: MediaFile):
     tracks_raw = (db.query(Track).filter(Track.file_id == media.id)
                     .order_by(Track.stream_index).all())
     tracks = [_track_to_dict(t) for t in tracks_raw]
-    file_info = _file_info_for(media)
+    # Everything the disk is read for comes before the lock.
+    folder_entries = _folder_entries(media.path)
     faststart = (
         is_faststart_mp4(media.path)
         if (media.container or "").lower() == "mp4"
         else None
     )
+    packed = packed_divx_for(media.path, media.container, tracks)
+    ordered = ordered_chapters_for(media.path, media.container)
+    if lock and _lock_if_unchanged(db, media):
+        db.refresh(media, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
+    file_info = _file_info_for(media, folder_entries)
     kwargs = dict(
         subtitle_overrides=_load_subtitle_overrides(media, tracks),
         audio_language_overrides=_load_audio_language_overrides(media, tracks),
         subtitle_language_overrides=_load_subtitle_language_overrides(media, tracks),
         has_faststart=faststart,
-        has_packed_bframes=packed_divx_for(media.path, media.container, tracks),
-        has_ordered_chapters=ordered_chapters_for(media.path, media.container),
+        has_packed_bframes=packed,
+        has_ordered_chapters=ordered,
         forged_ac3_audio_index=_get_forged_ac3_audio_index(db, media.id),
     )
     return file_info, tracks, kwargs

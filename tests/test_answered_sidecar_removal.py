@@ -7,7 +7,7 @@ with English kept, is dropped (test_language_answers_keep.py). One answered
 after its job had extracted it is no longer in the file, and the answer used
 to rename it and keep it, so the same answer left a German sidecar or none
 depending on when it was given. It is now removed by the answer itself
-(_language_review._remove_if_not_kept), by the rule the decision uses
+(answered_subtitles._remove_if_not_kept), by the rule the decision uses
 (decision.subtitle_language_kept), and the reply lists it for the Review
 page to say so.
 

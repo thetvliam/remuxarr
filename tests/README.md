@@ -1,11 +1,12 @@
 # Remuxarr test suite
 
-3935 tests across 170 test files, plus 1200 frontend tests under
+4035 tests across 172 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
 The file count is the modules `pytest` collects, not the `.py` files under
-`tests/`: `conftest.py`, `engine_disposal.py`, `app_module_names.py` and
+`tests/`: `conftest.py`, `engine_disposal.py`, `finished_file.py`,
+`app_module_names.py` and
 `sample_library/parse_ffprobe_dump.py` are fixtures and helpers, contain no
 tests, and are not counted. Both readings were in use at once until this was
 written down.
@@ -160,7 +161,10 @@ that had failed, and a gate's review replaced the question.
 `test_reads_before_writes.py` looks at the database's write lock at each read a
 scan, a retry or a language answer makes of a file: the file was recorded, or
 its old job deleted, first, so a disk slow to answer kept every other save
-waiting until it failed.
+waiting until it failed. A job's pickup is covered with them: a language
+confirmed or set while the worker read the file was not seen by the job. So is
+an answer on the Review page, saved to the review as it stood before the file
+was read: with both Apply buttons pressed at once, that failed the request.
 `test_scan_during_job.py` runs a Re-check during a real job and over a waiting
 one: a review raised mid-job named the tracks as they were before the job, so
 an answer landed on another track, and a skip left a waiting job in the queue.
@@ -190,7 +194,8 @@ acts on it.
 `test_uncopyable_audio.py`, `test_uncopyable_audio_rescan.py`,
 `test_subtitle_extraction_routing.py`,
 `test_subtitle_cascade_review.py`, `test_staging_progress.py`,
-`test_source_changed_mid_job.py`, `test_output_name_taken.py`,
+`test_source_changed_mid_job.py`, `test_unfinished_copy.py`,
+`test_output_name_taken.py`,
 `test_existing_subtitle_files.py`, `test_sidecar_renames.py`,
 `test_sidecar_restore.py`, `test_timeout_logging.py`,
 `test_mp4_track_titles.py`, `test_stream_flags.py`,
@@ -203,6 +208,14 @@ acts on it.
 real subprocess against real temp files; a few need real ffmpeg/ffprobe and
 skip when the binaries are absent (CI installs them, so they always run
 there).
+`test_source_changed_mid_job.py` replaces, renames or deletes a file while its
+job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
+was overwritten, deleted, or processed by the old file's plan, and the job was
+recorded as a success.
+`test_unfinished_copy.py` covers a film found while it is still being copied
+into the library: a pause in the copy was enough for its job to replace it
+with the part that was there, as a success. It waits in the queue now, and AC3
+Forge refuses it.
 `test_attachment_preservation.py` pins the `-map` arguments against the bug
 that let every remux, including a pure language re-tag, silently destroy a
 file's fonts while reporting success. It also covers Matroska cover art, which
@@ -375,9 +388,10 @@ progress. A stop used to leave the run going until the event loop was torn
 down, and the next start failed it as a crash, though the file was
 untouched.
 `test_forge_source_changed.py` replaces or deletes the file while a real
-forge add or undo is running, as `test_source_changed_mid_job.py` does for a
-job: the run used to swap its output in regardless, overwriting an upgrade
-Sonarr had just imported or writing a deleted file back.
+forge add or undo is running, or as it begins, as
+`test_source_changed_mid_job.py` does for a job: the run used to swap its
+output in regardless, overwriting an upgrade Sonarr had just imported or
+writing a deleted file back.
 `test_forge_unexpected_errors.py` injects an error where a forge run had no
 handling for one. Before the file was touched the job stayed at Processing
 until the next start; after the add, the restart failed it and a second add
@@ -436,8 +450,9 @@ nothing.
 `test_subtitle_rename.py`, `test_font_attachment_review.py`,
 `test_font_attachment_pipeline.py`, `test_review_reason.py`,
 `test_answers_follow_tracks.py`, `test_language_answer_during_job.py`,
-`test_review_keeps_language_flags.py`, `test_undefined_audio_confirmation.py`,
-`test_answered_sidecar_removal.py`, `test_language_answers_together.py`.
+`test_subtitle_answer_during_job.py`, `test_review_keeps_language_flags.py`,
+`test_undefined_audio_confirmation.py`, `test_answered_sidecar_removal.py`,
+`test_language_answers_together.py`.
 `test_subtitle_rename.py` covers what the others cannot reach: an
 extracted subtitle is no longer in the mux, so a language chosen in review has
 to rename the file on disk rather than re-extract the track, and the filename
@@ -473,7 +488,13 @@ was given for and a revert carries it back. `test_job_finalisation.py` and
 `test_language_answer_during_job.py` covers a language answered while the
 file's job runs. The job had already decided, and when it ended it recorded the
 file's new size and mtime, so no delta scan looked again: the question was gone
-and only a Full Scan applied the answer. It runs the real worker and scanner.
+and only a Full Scan applied the answer. It runs the real worker and scanner,
+and does the same with a confirmation taken back by Clear Confirmation.
+`test_subtitle_answer_during_job.py` covers the subtitles that job extracts,
+for which looking again was not enough: they have left the file, and their
+answers were dropped with them. The end of the job renames or removes their
+files now, and the tests give the answer at each moment of a real job, the
+milliseconds in which it is recorded included.
 `test_review_keeps_language_flags.py` covers a file sent to manual review
 while it has language questions. The review decision carries no language
 findings, so the scan and the review answer leave the questions alone, and

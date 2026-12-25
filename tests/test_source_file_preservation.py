@@ -90,7 +90,8 @@ def scenario(tmp_path, monkeypatch):
 
         def fake_load(_job_id):
             job_dict = {"is_dry_run": False}
-            file_dict = {"id": 1, "path": str(source), "size": 0}
+            file_dict = {"id": 1, "path": str(source), "size": 0,
+                         "source_print": worker._fingerprint(str(source))}
             return job_dict, file_dict, [], {"job_timeout_minutes": 0}, decision
 
         async def fake_execute(**kwargs):
@@ -310,7 +311,8 @@ def dry_run_scenario(tmp_path, monkeypatch):
 
         def fake_load(_job_id):
             job_dict  = {"is_dry_run": True}
-            file_dict = {"path": str(source), "size": 0}
+            file_dict = {"path": str(source), "size": 0,
+                         "source_print": worker._fingerprint(str(source))}
             return job_dict, file_dict, [], {"job_timeout_minutes": 0}, decision
 
         async def fake_execute(**kwargs):

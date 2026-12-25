@@ -60,20 +60,12 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Changed
-
-- Language answers on the Review page now wait until you press Apply. SET LANGUAGE and CONFIRM CORRECT used to act at once, one language at a time; now they mark the tracks, and one Apply carries out every answer in both language lists, so a file with several untagged tracks is processed once.
-- Leaving the Review page with something you have not applied, a language answer or a choice on a subtitle card, now asks first, as Settings does. Those choices used to be dropped without a word.
-- With Prefer MP4 Container on, a Matroska whose chapters set the order it plays in (ordered chapters, as when one file holds two cuts of a film) now stays Matroska. It used to become an MP4, which plays straight through from start to end. A file already converted can be reverted if it has a revert point.
-
 ## Fixed
 
-- Setting languages for many files at once no longer stops partway when one of them is settled elsewhere meanwhile, in another tab for instance. The files after it used to be left undone, with an error.
-- A job on a Matroska with titles on its chapter editions, as a film holding two named cuts can have, no longer fails saying it would lose tags. It depended on which program had made the file.
-- A job or an AC3 Forge add on a Matroska no longer fails over a tag it keeps. Some files mark a tag in a language, such as an English title, as the default one, and Remuxarr took the mark going for the tag going. An AC3 Forge add no longer fails over a comment with Windows line breaks or a blank tag either.
-- Scans leave a file alone when its job failed for either reason, so press Retry on it in History. An AC3 Forge add can be queued again.
-- Reverting a Matroska that was converted to MP4 no longer leaves a few milliseconds of encoder padding at the start of its audio (23 ms for some AAC). It needs a revert point made from this version on.
-- Reverting a file that AC3 Forge has added a track to no longer gives back the wrong audio. An AC3 5.1 track a job had removed, such as one in another language, came back as a copy of the track Forge made, and the stored original was deleted. A revert point where this has already happened is not repaired.
-- Matching a renamed file to its entry under Unmatched in the Recycle Bin no longer fails saying the two do not belong together. It did when the job had removed a track of the same kind as one it gave a language, or one that ran longer than the rest. An entry refused for this can be matched now.
-- With Prefer MP4 Container on, a Matroska is no longer left alone over tags an MP4 can hold: the comment and encoder MKVToolNix 76 and later writes when it is given an MP4, and a title or comment given in one language. An empty tag no longer holds one back either. A file already left alone for this is picked up by Force Full Rescan in Settings, not by an ordinary scan.
-- A Matroska that FFmpeg has to write, as when a track you keep is tagged `fra` or `deu`, no longer loses its regional languages, extra chapter editions and tags in a job.
+- The language you set for an untagged subtitle while its file is being processed is no longer lost. The subtitle kept `und` in its name and was not asked about again. One this has happened to can be renamed by hand, or its file reverted and processed again.
+- Setting a language no longer renames a subtitle file of your own. With Existing Subtitle Files on Replace or Embedded first, it did when the file was at the name the extracted subtitle would have been given, so your `Film.und.srt` became `Film.en.srt`.
+- A language you confirm with Confirm Correct just as its file starts being processed is no longer asked about again. An audio language set at that moment no longer has the file processed twice.
+- Clear Confirmation on the Review page now also works for a file that is being processed. Its untagged audio tracks did not come back to Audio Language Review until you ran Re-check Scanned Files.
+- A file that Sonarr or Radarr replaces just as its job starts no longer gets the changes meant for the old file, which could remove the audio track you keep. The job now stops and the new file is checked by itself; AC3 Forge and a revert stop as well.
+- On the Review page, pressing both Apply buttons right after each other no longer fails with an error that leaves files in review. A language set or confirmed at that moment could also be asked about again.
+- A film found while it is still being copied into your library now waits in the queue until the copy is finished. If the copy paused for a few seconds, the film was cut short at that point and shown as successful; AC3 Forge did the same.

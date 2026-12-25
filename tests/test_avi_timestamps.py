@@ -31,6 +31,7 @@ from app.core.decision import Action, ProcessingDecision, analyze_file
 from app.core.ffmpeg import build_ffmpeg_command
 from conftest import make_file_info, make_track
 from tests import test_quicktime_files as _qt
+from tests.finished_file import finished
 from tests.test_quicktime_files import _run_job, needs_ffmpeg
 
 # That file's fixture: a file-backed database every session points at,
@@ -115,7 +116,7 @@ def test_an_xvid_avi_converted_to_mp4_keeps_its_frame_order(rig):
     with rig.Session() as db:
         db.merge(AppSetting(key="prefer_mp4_container", value=json.dumps(True)))
         db.commit()
-    clip = _xvid(rig.library / "Clip.avi")
+    clip = finished(_xvid(rig.library / "Clip.avi"))
     pictures = _pictures(clip, "-fps_mode", "passthrough")
     assert len(pictures) == FRAMES
     assert None in _frame_times(clip), "fixture changed: every frame has a time"

@@ -160,12 +160,12 @@ class MediaFile(Base):
     subtitle_language_ignored   = Column(Boolean, default=False)
 
     # Set when this file needs deciding again once its job is over, and a
-    # delta scan would not see it: a language answer, or a scan, landing
-    # while the job runs (the job decided before either, and records the
-    # file's new size and mtime when it ends), or the probe after a job
-    # failing (worker._finish_job), which leaves the tracks of the file as
-    # it was before the job beside the new size and mtime. The worker
-    # re-checks the file straight after a successful job
+    # delta scan would not see it: a language answer, a confirmation taken
+    # back, or a scan, landing while the job runs (the job decided before any
+    # of them, and records the file's new size and mtime when it ends), or
+    # the probe after a job failing (worker._finish_job), which leaves the
+    # tracks of the file as it was before the job beside the new size and
+    # mtime. The worker re-checks the file straight after a successful job
     # (worker._reevaluate_after_job); otherwise a scan does, once no job is
     # running for it (scanner._process_file), which clears it once its
     # probe works.
@@ -268,10 +268,12 @@ class QueueItem(Base):
     # What a running job is about to swap into place, written just before
     # the swap (worker._write_swap_record): each output's path with the size
     # and mtime of its staged copy, which the rename keeps, the source's
-    # path and fingerprint, and the revert point waiting to be recorded.
+    # path and fingerprint, the revert point waiting to be recorded, and the
+    # subtitles extracted while their language is being asked about.
     # Startup recovery reads it for a job a crash left at "processing" to
     # tell whether the output replaced anything, and finishes the job if it
-    # did (worker._recover_from_swap_record). Cleared when the job finishes.
+    # did (worker._recover_from_swap_record). The end of every job reads the
+    # last part (answered_subtitles) and clears the record.
     swap_record    = Column(Text)
     progress       = Column(Float, default=0.0)  # 0–100
     # One of the four strings ffmpeg._describe_action returns, e.g.

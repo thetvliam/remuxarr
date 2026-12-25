@@ -34,6 +34,7 @@ import json
 import logging
 import os
 import re
+from collections import deque
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -43,16 +44,15 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.core.scanner import (ScanStats, _load_track_answers, _process_file, probe_ahead,
-                              _track_to_dict, descriptors_by_stream)
-from app.core.decision import subtitle_language_kept
-from app.core.langcodes import canonical, two_letter
+from app.core.answered_subtitles import _remove_if_not_kept, _rename_extracted_subtitle
+from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS, ScanStats,
+                              _load_track_answers, _lock_if_unchanged, _process_file,
+                              probe_ahead, _track_to_dict, descriptors_by_stream)
+from app.core.langcodes import canonical
 from app.core.hard_links import job_is_held
 from app.core.plex import refresh_in_background
 from app.core import revert_lock
-from app.core.revert_capture import created_file_changed, repoint_created_file
-from app.core.sidecar_names import next_free_name, other_code, pending_original
-from app.database.models import MediaFile, QueueItem, RenamedSidecar, Track
+from app.database.models import MediaFile, QueueItem, Track
 from app.database.session import get_app_settings, get_db
 
 logger = logging.getLogger(__name__)
@@ -128,242 +128,6 @@ def row_stamp(row) -> str | None:
     question's id, and the answer was stored for that film.
     """
     return row.created_at.isoformat() if row.created_at else None
-
-
-def _language_component(parts: list[str], detected: str) -> int | None:
-    """
-    Where the language sits in an extracted subtitle's name, split on dots
-    (Show.und.forced.srt: 1), or None when the name does not carry it. The
-    last match, as the language comes after the video's own name, which can
-    hold the same letters, and before any suffix the extraction added.
-
-    The name may carry either form of the detected code, so the raw one and
-    its mapping are both tried. In practice subtitle flags are always "und"
-    (unmapped, identical both ways); an audio-side caller with a real code
-    would otherwise silently fail to find it.
-    """
-    for needle in (detected, two_letter(detected)):
-        try:
-            return len(parts) - 1 - parts[::-1].index(needle)
-        except ValueError:
-            continue
-    return None
-
-
-def _remove_if_not_kept(flag, lang: str, cfg: dict, db) -> str:
-    """
-    Remove a flagged track's extracted subtitle when its answer is a
-    language the settings do not keep: "removed", "failed" (logged; the
-    question stays), or "rename" for one the caller renames as before.
-
-    A subtitle answered while still in the file goes by Keep Subtitle
-    Languages in the job the answer queues (decision.py, "Language Review
-    answers"): one answered German, with English kept, is dropped. One
-    answered after its job extracted it is no longer in the file for a job
-    to drop, so the answer settles it here, by the same rule
-    (decision.subtitle_language_kept). Renamed and kept, as it used to be,
-    the same answer left a German sidecar or none depending on whether it
-    came before the job or after.
-
-    Renamed instead, not removed:
-
-      • a language the settings keep, a forced subtitle under Keep Forced
-        Subtitles included (the name says forced, as the extraction wrote
-        it after the language);
-      • a name that does not carry the language it was extracted under, so
-        is not recognisably the file the question is about; the rename then
-        declines and the question stays;
-      • a file a revert point records with a different size or modification
-        time, edited or replaced since the job wrote it
-        (revert_capture.created_file_changed): a revert leaves such a file
-        alone, and so does this.
-
-    With revert on, the job's revert point still holds the track, and a
-    revert puts it back in the file; its record of the sidecar is left as
-    it is, as a revert passes over a created file that has gone. With
-    revert off nothing holds it: the answer, given beside the file's name
-    on the Review page, is the decision.
-    """
-    path = flag.extracted_path
-    parts = os.path.basename(path).split(".")
-    index = _language_component(parts, flag.detected_language or "und")
-    if index is None:
-        return "rename"
-    if subtitle_language_kept(cfg, lang, "forced" in parts[index + 1:-1]):
-        return "rename"
-    if created_file_changed(db, flag.file_id, path):
-        logger.info(
-            "Not removing %s, answered %s: it has changed since the job "
-            "wrote it, so it is renamed instead", path, lang,
-        )
-        return "rename"
-    try:
-        os.remove(path)
-    except OSError as exc:
-        logger.warning("Could not remove %s: %s", path, exc)
-        return "failed"
-    logger.info(
-        "Removed %s: answered %s in Subtitle Language Review, which Keep "
-        "Subtitle Languages does not keep", path, lang,
-    )
-    return "removed"
-
-
-def _rename_extracted_subtitle(flag, lang: str, video_path: str, db=None,
-                               mode: str = "keep_both") -> str | None:
-    """
-    Rename a flagged track's extracted .srt to carry the chosen language.
-
-    A name that is already taken is dealt with by Existing Subtitle Files
-    (`mode`, existing_srt_handling), the setting extraction uses for the same
-    clash, with one exception. Under keep_both the sidecar takes the next
-    free number (Show.2.en.srt); under embedded_first it takes the name, and
-    the file that held it moves to the next free number. Under replace it is
-    numbered too, as under keep_both: a rename never overwrites. The name it
-    wants can belong to another subtitle Remuxarr extracted from the same
-    video (its English track as Show.en.srt, when the untagged one is
-    answered English), and replacing that would leave the track's only copy
-    outside the video gone. Extraction never meets that case, because it
-    numbers its own tracks apart, so the setting's Replace was never about
-    it. This used to refuse every taken name.
-
-    Returns the sidecar's path once its name carries the language: the new
-    path after a rename, or the unchanged one when the name already did.
-    None means it does not: there is no sidecar, its name does not hold the
-    language it was extracted under, the new name is taken, or the rename
-    failed. Each of those is logged here. The caller keeps the question
-    for a None, because the filename is the only thing left that can carry
-    the answer; it used to treat a None like a rename and delete it, so the
-    sidecar kept "und" with nothing offering to correct it.
-
-    Only ever acts on the path recorded when the file was extracted. The
-    name cannot be reconstructed at this point: extraction removes the
-    track from the mux, so the forced / SDH / dub suffixes that shaped the
-    filename are gone from the file along with it, and guessing would
-    rename someone else's subtitle.
-
-    Never raises. The language override has already been committed and is
-    the part that matters; a sidecar that will not rename is a wrong
-    filename, not a lost choice, and failing the request would leave the
-    user unsure whether their answer was recorded at all.
-    """
-    old_path = getattr(flag, "extracted_path", None)
-    if not old_path or not os.path.exists(old_path):
-        return None
-
-    directory, name = os.path.split(old_path)
-    # The language sits between the base name and any suffixes the
-    # extraction added, so only that one component is replaced — a file
-    # named Show.und.forced.srt has to become Show.en.forced.srt and keep
-    # being the forced one.
-    #
-    # Written as the 2-letter ISO 639-1 code, via langcodes.two_letter as
-    # _build_srt_path does, NOT the 3-letter code the user picked. Both
-    # paths that can fix an extracted subtitle's language have to agree on
-    # the filename or the same track ends up named two different ways
-    # depending on which one got there — and this function exists solely to
-    # make Plex read the correction, so writing the form the other path
-    # deliberately avoids defeats its own purpose. "und" is unmapped and
-    # passes through, which is how it got into the name to begin with.
-    lang_tag = two_letter(lang)
-
-    parts = name.split(".")
-    index = _language_component(parts, flag.detected_language or "und")
-    if index is None:
-        logger.info(
-            "Not renaming %s: its name does not carry the language it was "
-            "extracted under", old_path,
-        )
-        return None
-
-    parts[index] = lang_tag
-    new_path = os.path.join(directory, ".".join(parts))
-    if new_path == old_path:
-        return old_path
-
-    # A name another subtitle of this file was renamed away from when the
-    # video's path changed, and which waits to be put back, is still the
-    # path Sonarr or Radarr hold for the old video until they scan again:
-    # a file put there now is recycled at that scan (sidecar_names). This
-    # one takes the other form of the code instead and is recorded the same
-    # way, so the scheduled restore gives it the two-letter name later.
-    held_for = None
-    if db is not None:
-        held_for = pending_original(db, flag.file_id, new_path)
-        swapped = other_code(lang_tag) if held_for is not None else None
-        if swapped:
-            wanted = new_path
-            parts[index] = swapped
-            new_path = os.path.join(directory, ".".join(parts))
-        else:
-            held_for = None
-
-    # (old name, new name) of a file embedded_first moved out of the way.
-    moved_aside = None
-    if os.path.exists(new_path):
-        # Something is already there, quite possibly a subtitle the user
-        # downloaded for exactly this language, so it is never overwritten.
-        if mode == "embedded_first":
-            aside = next_free_name(new_path, video_path)
-            try:
-                os.rename(new_path, aside)
-            except OSError as exc:
-                logger.warning(
-                    "Not renaming %s: could not move %s aside to %s: %s",
-                    old_path, new_path, aside, exc,
-                )
-                return None
-            moved_aside = (new_path, aside)
-            logger.info("Moved existing %s to %s", new_path, aside)
-        else:
-            numbered = next_free_name(new_path, video_path)
-            logger.info("%s already exists; using %s", new_path, numbered)
-            new_path = numbered
-
-    try:
-        os.rename(old_path, new_path)
-    except OSError as exc:
-        logger.warning(
-            "Could not rename %s to %s: %s", old_path, new_path, exc,
-        )
-        if moved_aside is not None:
-            # Put back, so a failed rename leaves the folder as it was found.
-            try:
-                os.rename(moved_aside[1], moved_aside[0])
-            except OSError as back_exc:
-                logger.warning("Could not move %s back to %s: %s",
-                               moved_aside[1], moved_aside[0], back_exc)
-        return None
-
-    # Kept even though the only production caller deletes this row moments
-    # later, so the value is never read back. It is not there for that
-    # caller: it keeps the in-memory object agreeing with the filesystem,
-    # so a future caller that renames WITHOUT answering the flag does not
-    # end up holding a row that points at a path no longer on disk. The
-    # cost is one assignment; the cost of it being absent is a bug that
-    # only appears once someone adds that caller.
-    flag.extracted_path = new_path
-    logger.info("Renamed %s → %s", old_path, new_path)
-    if held_for is not None:
-        stat = os.stat(new_path)
-        db.add(RenamedSidecar(
-            file_id=flag.file_id, original_path=wanted, renamed_path=new_path,
-            from_video_path=held_for.from_video_path,
-            video_path=held_for.video_path,
-            size=stat.st_size, mtime=stat.st_mtime))
-
-    if db is not None:
-        if moved_aside is not None:
-            # The file moved aside can be one Remuxarr extracted itself, the
-            # video's English track say, with a revert entry of its own that
-            # has to follow it. First, because both are found by path: once
-            # this sidecar's entry has been repointed onto the name, moving
-            # the name's entries to the new number would carry it off too.
-            # No question can name that file, as a question's sidecar always
-            # carries "und" and the name taken carries the answer.
-            repoint_created_file(db, flag.file_id, *moved_aside)
-        repoint_created_file(db, flag.file_id, old_path, new_path)
-    return new_path
 
 
 def checked_language(value: str, field: str) -> str:
@@ -442,6 +206,13 @@ def _question(db: Session, answer: Answer):
     return flag
 
 
+def _has_job(db: Session, file_id: int, *statuses: str) -> bool:
+    """Whether the file has a job in one of these states."""
+    return (db.query(QueueItem.id)
+              .filter(QueueItem.file_id == file_id, QueueItem.status.in_(statuses))
+              .first()) is not None
+
+
 def _slugs(kinds) -> str:
     """Which lists these are, for a log line."""
     return " and ".join(dict.fromkeys(kind.slug for kind in kinds))
@@ -502,12 +273,18 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
     for answer in answers:
         by_file.setdefault(answer.file_id, []).append(answer)
 
-    for file_id, given in by_file.items():
+    turns = deque(by_file.items())
+    while turns:
+        file_id, given = turns.popleft()
         media = db.get(MediaFile, file_id)
         if not media:
             results["errors"].append({"file_id": file_id, "error": "File not found"})
             continue
-        if not os.path.exists(media.path):
+        # A conversion removes the original before its job is recorded, so a
+        # file whose job is running can be missing under the name it is
+        # recorded by. Its answers are stored all the same, for the end of
+        # that job to carry out.
+        if not os.path.exists(media.path) and not _has_job(db, file_id, "processing"):
             results["errors"].append({"file_id": file_id, "error": "File no longer exists on disk"})
             continue
 
@@ -564,17 +341,52 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
         # was re-probed under the page and this row describes something
         # that is not there in any form. That file is reported and left
         # alone, flags and all.
-        in_file, extracted, stale = [], [], []
+        #
+        # A track still in the file can have a file at the path its question
+        # records, too. That is where its job is to write the subtitle, so
+        # while one is waiting or running the file is not for an answer to
+        # touch. It can be one of the user's own, whose name Existing Subtitle
+        # Files lets the job take (Replace, Embedded first), or one the job
+        # has written already, as a job with nothing to do but extract writes
+        # them before the video. The first was renamed to a language nobody
+        # had given it. The second is found again by its name, to take it away
+        # if the job fails or is reverted, and renamed it stayed beside a
+        # video that still held the subtitle.
+        #
+        # With no such job, the question can be one that was not moved when
+        # its track left the file (rekey_language_flags), as after a job whose
+        # file could not be probed. Another track has its position by now, and
+        # the file is its own.
+        in_file, extracted, stale, displaced = [], [], [], []
         for flag in flags:
             sidecar = getattr(flag, "extracted_path", None)
+            on_disk = bool(sidecar) and os.path.exists(sidecar)
             if flag.stream_index in descriptors:
                 in_file.append(flag)
-            elif sidecar and os.path.exists(sidecar):
+                if on_disk and not _has_job(db, file_id, "pending", "manual_review",
+                                            "processing"):
+                    displaced.append(flag)
+            elif on_disk:
                 extracted.append(flag)
             else:
                 stale.append(flag)
 
+        # The end of a job moves a file's questions, tracks and stored answers
+        # together, holding SQLite's write lock (worker._finish_job). The lock
+        # is taken here as well, so that a job ends before the reading above
+        # or after the storing below, and never between the two. After, it
+        # reads the answers stored here and carries them out. Before, the
+        # record has changed since it was read, and the file's turn starts
+        # again: an answer for the tracks from before a job, stored after it,
+        # went to another track.
+        if not _lock_if_unchanged(db, media):
+            db.rollback()   # lets go of the lock
+            results["gone"] -= len(given) - len(asked)   # counted again
+            turns.appendleft((file_id, given))
+            continue
+
         if stale:
+            db.rollback()   # lets go of the lock
             results["errors"].append({
                 "file_id": file_id,
                 "error": (
@@ -585,6 +397,9 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
             })
             continue
 
+        # Under the lock too, as another request can have stored an answer
+        # for this file, or confirmed it, since the record was read.
+        db.refresh(media, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
         for kind in dict.fromkeys(kind for kind, _, _ in asked):
             # Each list has a column of answers and switches of its own.
             of_kind = [(flag, lang) for k, flag, lang in asked if k is kind]
@@ -643,7 +458,9 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
             # and the response reported success. The helper logs why; the
             # file is reported among the errors, which the Review page
             # counts. An answer for a track still in the file is stored
-            # above and needs no file, so its question goes regardless.
+            # above and needs no file, so its question goes regardless: the
+            # next job reads the answer, or the end of the one running does
+            # (answered_subtitles).
             #
             # An extracted subtitle answered in a language the settings
             # do not keep is removed rather than renamed, as the track
@@ -663,6 +480,8 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
                     if outcome == "failed":
                         not_removed.append(flag)
                         continue
+                elif flag not in displaced:
+                    continue
                 settled = _rename_extracted_subtitle(flag, lang, media.path, db, srt_mode)
                 if flag in extracted and settled is None:
                     not_renamed[flag] = lang
@@ -768,17 +587,22 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
             # looked at again once nothing is running for it: straight after
             # a successful job by the worker, otherwise by the next scan. See
             # MediaFile.reevaluate_after_job.
-            processing = (
-                db.query(QueueItem)
-                .filter(QueueItem.file_id == file_id,
-                        QueueItem.status == "processing")
-                .first()
-            )
-            if processing:
+            if _has_job(db, file_id, "processing"):
                 media.reevaluate_after_job = True
                 db.commit()
                 results["deferred"].append(file_id)
                 continue
+
+            # A job that ended since the answers were stored has recorded the
+            # file anew, a conversion under another name. _process_file is to
+            # look for it there, and to compare it with what its record says
+            # now, so the record is read again. One deleted meanwhile leaves
+            # the path it had.
+            path = media.path
+            db.expire(media)
+            media = db.get(MediaFile, file_id)
+            if media is not None:
+                path = media.path
 
             # Clear any existing WAITING QueueItem(s) so _process_file starts
             # fresh. Filtered to "pending"/"manual_review" only — a file can
@@ -828,7 +652,7 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
         try:
             stats = ScanStats()
             _process_file(
-                db, media.path, app_cfg,
+                db, path, app_cfg,
                 force_probe=True,
                 dry_run=dry_run,
                 stats=stats,
@@ -882,7 +706,7 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
                 # Plex itself, and another review is not an ending. Dry
                 # run is refresh_in_background's to check.
                 if first_seen and (stats.skipped or job_is_held(db, file_id)):
-                    left_alone.append(media.path)
+                    left_alone.append(path)
         except Exception as exc:
             # Without this, one bad file (e.g. the ValueError decision.py
             # raises for genuinely unknown container info) kills the whole
@@ -890,7 +714,7 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
             # file still selected behind it — defeating the per-file error
             # collection this endpoint is otherwise built around.
             logger.exception("Failed to apply %s language to %s",
-                             _slugs(kind for kind, _, _ in asked), media.path)
+                             _slugs(kind for kind, _, _ in asked), path)
             results["errors"].append({"file_id": file_id, "error": str(exc)})
             # Only undoes the delete-old-item step above plus whatever
             # _process_file started before raising — the override commit

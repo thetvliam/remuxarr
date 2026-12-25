@@ -12,18 +12,19 @@ into place, so every one of those ended as a success that had done damage:
   • a deleted file was written back;
   • a renamed file left two copies of the episode, under both names.
 
-The job now records the source's size and mtime when it starts, and the
-same for the name a container change writes to, and checks them twice:
-before the revert capture, and after the output has been copied beside its
-destination, just before it replaces anything. A mismatch cancels the job
-with nothing written, and whatever is at the path now is decided afresh.
+The job now records the source's size and mtime before its pickup reads the
+file, and the same for the name a container change writes to when it starts,
+and checks them twice: before the revert capture, and after the output has
+been copied beside its destination, just before it replaces anything. A
+mismatch cancels the job with nothing written, and whatever is at the path
+now is decided afresh.
 
 Everything here runs the real worker against real FFmpeg and a file-backed
 database (the worker does its database work on executor threads). The
 change is injected at a chosen point rather than raced: inside the revert
-capture call, which runs after the first check and before the copy, or
-just before the first check. A fixed point is what makes each test pin one
-check rather than whichever happened to fire.
+capture call, which runs after the first check and before the copy, just
+before the first check, or during the pickup. A fixed point is what makes
+each test pin one check rather than whichever happened to fire.
 
 Confirmed unprotected before these tests were written: 19 mutations to the
 new code, each run against the whole 1711-test suite, all 19 survived. The
@@ -42,6 +43,18 @@ test_source_file_preservation.py.
 
 A file gone before its job's turn came later and is covered under "Gone
 before its turn"; its mutation record is in test_job_preflight.py.
+
+The source's size and mtime were first recorded as the job started, once its
+pickup had read the file and decided it. By two logs of a real library that
+takes 0.33 and 0.61 s on average, up to the first FFmpeg command. A file
+replaced in between passed for the one that was read and got its plan: on the
+real server, 41 of 60 films replaced within 0.35 s of being picked up lost
+their English audio, in jobs that ended as successes. "Replaced as its job is
+picked up" covers that. Three mutants, each surviving the whole suite as it
+stood (3979 tests, the jobs some of them build by hand given the new value)
+and killed by those tests: recorded once the pickup has read the file;
+recorded as the run starts, as before; and a file that was gone at that moment
+taken as it is when the run starts.
 """
 import asyncio
 import glob
@@ -135,6 +148,15 @@ def _make(path, *, title="OLD", seconds=1, audio=("eng",), subtitle=False):
     if subtitle:
         os.remove(path + ".input.srt")
     return path
+
+
+def _audio(path):
+    """The language of each audio track, in order."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+         "stream_tags=language", "-of", "csv=p=0", path],
+        capture_output=True, text=True, check=True)
+    return out.stdout.split()
 
 
 def _sha(path):
@@ -417,6 +439,68 @@ def test_a_file_gone_with_its_folder_still_fails_and_is_counted(lib):
     assert job.status == "failed", (job.status, job.error)
     assert "check that it is mounted" in job.error
     assert _failures_counted(lib) == 1
+
+
+# ── Replaced as its job is picked up ─────────────────────────────────────────
+
+def once(monkeypatch, step, change):
+    """Make `change` happen once, right after this function of the worker."""
+    real, left = getattr(worker, step), [change]
+
+    def step_then_change(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if left:
+            left.pop()()
+        return result
+
+    monkeypatch.setattr(worker, step, step_then_change)
+
+
+@pytest.mark.parametrize("ext", ["mp4", "mkv"], ids=["in place", "converted"])
+@pytest.mark.parametrize("step", ["probe_file", "_load_job_data"],
+                         ids=["once it is probed", "once it is decided"])
+def test_an_upgrade_as_the_job_is_picked_up_is_not_given_the_old_files_plan(
+        lib, monkeypatch, step, ext):
+    """
+    The French audio is second in the old release and first in the new one.
+    A plan drops tracks by their place, so the new one lost its English.
+    """
+    _settings(lib, keep_audio_languages=["eng"])
+    source = _make(lib.library / f"Show - S01E08.{ext}", audio=("eng", "fre"))
+    upgrade = _make(lib.downloads / f"upgrade.{ext}", title="NEW", audio=("fre", "eng"))
+    upgrade_sha = _sha(upgrade)
+    job_id = _queue(lib, source)
+    once(monkeypatch, step, lambda: os.replace(upgrade, source))
+
+    _run_next(lib)
+
+    assert_cancelled_cleanly(lib, job_id, "was replaced or modified")
+    assert _sha(source) == upgrade_sha, "the upgrade was overwritten"
+
+    _run_next(lib)      # decided again, by its own tracks
+
+    assert _audio(source[:-4] + ".mp4") == ["eng"]
+
+
+def test_an_upgrade_not_there_yet_when_the_job_looks_is_noticed_too(lib, monkeypatch):
+    """
+    The old file goes first and the new one follows. The pickup had seen the
+    old one, found nothing left to probe, and went on from the stored
+    tracks, as it does after any probe that fails.
+    """
+    _settings(lib, keep_audio_languages=["eng"])
+    source = _make(lib.library / "Show - S01E09.mp4", audio=("eng", "fre"))
+    upgrade = _make(lib.downloads / "upgrade.mp4", title="NEW", audio=("fre", "eng"))
+    upgrade_sha = _sha(upgrade)
+    job_id = _queue(lib, source)
+    # Asked last before the pickup looks at the file.
+    once(monkeypatch, "must_hold", lambda: os.remove(source))
+    once(monkeypatch, "_load_job_data", lambda: os.replace(upgrade, source))
+
+    _run_next(lib)
+
+    assert_cancelled_cleanly(lib, job_id, "was replaced or modified")
+    assert _sha(source) == upgrade_sha, "the upgrade was overwritten"
 
 
 # ── What counts as changed ───────────────────────────────────────────────────

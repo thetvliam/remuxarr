@@ -50,6 +50,7 @@ from app.core.decision import analyze_file
 from app.core.probe import has_packed_divx_signature, is_packed_divx
 from conftest import make_file_info, make_track
 from tests import test_quicktime_files as _qt
+from tests.finished_file import finished
 from tests.test_quicktime_files import _WS
 
 # That file's fixture: a file-backed database every session points at,
@@ -224,7 +225,7 @@ def test_the_worker_does_not_convert_one_either(rig):
     with rig.Session() as db:
         db.merge(AppSetting(key="prefer_mp4_container", value=json.dumps(True)))
         db.commit()
-    clip = _xvid(rig.library / "Clip.avi", packed=True)
+    clip = finished(_xvid(rig.library / "Clip.avi", packed=True))
     before = clip.read_bytes()
     with rig.Session() as db:
         scanner.queue_single_file(db, str(clip))

@@ -86,6 +86,13 @@ against the files that reach a hold, two survived and are each killed by a test
 written for it: Hold Hard-Linked Files, and Dry Run, read before the count. The
 third, the count passed in and not used, was killed already by the test that
 the count is read before the writes. The four above were run again: all killed.
+
+An answered review is decided under SQLite's write lock since
+(test_reads_before_writes.py), so its links are counted before it is known what
+the answer comes to: for every answer, those that queue nothing too, and only
+with Hold on. Two mutants, each surviving the whole suite as it stood and
+killed by a test written for it: counted with Hold off, and Hold turned on in
+between missed. The others of the seven were run again: all killed.
 """
 import asyncio
 import errno
@@ -113,6 +120,7 @@ from app.core.decision import ProcessingDecision
 from app.database.models import (Ac3ForgeJob, AppSetting, Base, MediaFile,
                                  QueueItem, RevertPoint)
 from tests.engine_disposal import dispose_after_test
+from tests.finished_file import finished
 
 
 def _probe_mkv():
@@ -152,6 +160,7 @@ def lib(tmp_path, monkeypatch):
     def film(name, linked=False):
         path = root / name
         path.write_bytes(b"\0" * 64)
+        finished(path)
         if linked:
             link(name)
         return str(path)
@@ -616,21 +625,23 @@ def test_a_review_answer_holds_a_linked_file(lib):
     assert (lib.item("Linked.mkv").new, lib.item("Single.mkv").new) == (False, True)
 
 
-def _answered_in_review(lib, decided):
-    """Linked.mkv put back in review and answered with decided, in a session
-    with nothing written yet, as /review/apply has for each file."""
+def _answered_in_review(lib, monkeypatch, decided):
+    """Linked.mkv put back in review, and answered on the Review page with an
+    answer that comes to this decision."""
     with lib.Session() as db:
         db.query(QueueItem).update({"status": "manual_review", "held_for_links": False})
         db.commit()
-        row = db.query(QueueItem).one()
-        queue_routes._apply_decision_to_item(db, row, row.media_file, decided)
-        db.commit()
+    monkeypatch.setattr(queue_routes, "analyze_file", lambda *_a, **_kw: decided)
+    with lib.Session() as db:
+        reply = queue_routes.apply_review_decisions(queue_routes.ReviewApplyRequest(
+            files=[queue_routes.ReviewFileDecision(file_id=1, answers={})]), db)
+    assert reply["errors"] == []
 
 
-def test_a_review_answer_reads_the_links_before_it_writes(lib, monkeypatch, tmp_path):
-    """The link count is a stat of the file, and the answer's first write
-    takes SQLite's write lock until /review/apply commits the file. Read
-    after it, a stat slowed to 2 s kept another save waiting 2.04 s."""
+def test_a_review_answer_reads_the_links_before_it_locks(lib, monkeypatch, tmp_path):
+    """The link count is a stat of the file, and the answer holds SQLite's
+    write lock until /review/apply commits the file. Read under it, a stat
+    slowed to 2 s kept another save waiting 2.04 s."""
     lib.film("Linked.mkv", linked=True)
     lib.scan()
     locked = []
@@ -649,25 +660,47 @@ def test_a_review_answer_reads_the_links_before_it_writes(lib, monkeypatch, tmp_
         return real(path)
 
     monkeypatch.setattr(hard_links, "link_count", count)
-    _answered_in_review(lib, ProcessingDecision(
+    _answered_in_review(lib, monkeypatch, ProcessingDecision(
         should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
 
     assert locked == [False]
     assert lib.waiting() == {"Linked.mkv": True}
 
 
-def test_a_review_answer_that_skips_the_file_does_not_read_its_links(lib, monkeypatch):
-    """Nothing is queued, so nothing can be held: the stat would only make
-    the answer slower."""
+def test_a_review_answer_does_not_read_the_links_with_hold_off(lib, monkeypatch):
+    """They are read before the answer is decided, so for one that leaves
+    nothing to do as well, but only for the setting that asks."""
     lib.film("Linked.mkv", linked=True)
     lib.scan()
+    lib.settings(hold_hard_linked_files=False)
     asked = []
     monkeypatch.setattr(hard_links, "link_count", lambda path: asked.append(path) or 2)
 
-    _answered_in_review(lib, ProcessingDecision(should_process=False, reason="Nothing to do"))
+    _answered_in_review(lib, monkeypatch, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
 
     assert asked == []
-    assert lib.item("Linked.mkv").status == "skipped"
+    assert lib.waiting() == {"Linked.mkv": False}
+
+
+def test_hold_turned_on_as_a_review_is_answered_holds_its_job(lib, monkeypatch):
+    """With it off the links were not read. Turning it on looks at the jobs
+    waiting, and this one was not waiting yet."""
+    lib.film("Linked.mkv", linked=True)
+    lib.scan()
+    lib.settings(hold_hard_linked_files=False)
+    real = queue_routes._build_analysis_inputs
+
+    def turned_on(*args, **kwargs):
+        lib.settings(hold_hard_linked_files=True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(queue_routes, "_build_analysis_inputs", turned_on)
+
+    _answered_in_review(lib, monkeypatch, ProcessingDecision(
+        should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
+
+    assert lib.waiting() == {"Linked.mkv": True}
 
 
 @pytest.mark.parametrize("changed, now", [
@@ -686,7 +719,7 @@ def test_a_setting_changed_while_the_links_are_read_counts(lib, monkeypatch, cha
         return 2
 
     monkeypatch.setattr(hard_links, "link_count", count)
-    _answered_in_review(lib, ProcessingDecision(
+    _answered_in_review(lib, monkeypatch, ProcessingDecision(
         should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
 
     with lib.Session() as db:
@@ -694,14 +727,14 @@ def test_a_setting_changed_while_the_links_are_read_counts(lib, monkeypatch, cha
         assert (row.held_for_links, row.is_dry_run) == now
 
 
-def test_a_review_answer_does_not_hold_a_dry_run(lib):
+def test_a_review_answer_does_not_hold_a_dry_run(lib, monkeypatch):
     """Dry run on as the answer is given, though not at the scan: the job
     only writes a preview, so it is not held."""
     lib.film("Linked.mkv", linked=True)
     lib.scan()
     lib.settings(dry_run_mode=True)
 
-    _answered_in_review(lib, ProcessingDecision(
+    _answered_in_review(lib, monkeypatch, ProcessingDecision(
         should_process=True, reason="Convert MKV → MP4", actions=[], target_container="mp4"))
 
     assert lib.waiting() == {"Linked.mkv": False}

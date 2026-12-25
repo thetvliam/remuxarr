@@ -54,6 +54,8 @@ from app.core import scanner
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 from app.database.models import AppSetting, Base, NotificationState, QueueItem
 
+from tests.finished_file import finished
+
 
 # An argument no other process on the box will have: the process id makes
 # it this run's own. It was a fixed "29.123", which another run of this file
@@ -110,6 +112,7 @@ def env(tmp_path, monkeypatch):
     media = tmp_path / "library" / "Show - S01E01.mkv"
     media.parent.mkdir()
     media.write_bytes(b"\0" * 64)
+    finished(media)
 
     def queue():
         with factory() as db:

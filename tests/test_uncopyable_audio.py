@@ -199,7 +199,8 @@ def rig(monkeypatch, tmp_path):
     def fake_load(job_id):
         return (
             {"id": job_id, "is_dry_run": False},
-            {"id": 1, "path": rig.path, "filename": "Show.mkv", "size": 0},
+            {"id": 1, "path": rig.path, "filename": "Show.mkv", "size": 0,
+             "source_print": worker._fingerprint(rig.path)},
             [],
             {},
             decision_with(*rig.actions),
