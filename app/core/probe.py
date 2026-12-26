@@ -382,8 +382,9 @@ def lost_file_tags(source: dict | None, output: dict | None,
     tags and no others (mov_write_ilst_box, libavformat/movenc.c, FFmpeg
     8.1.3): an MP4 rewritten as an MP4 lost an iTunes-style file's content
     rating ("iTunEXTC"), cast ("iTunMOVI"), purchase date, rating and sort
-    name, measured with a real job. No revert could give them back, as a
-    revert writes an MP4 the same way.
+    name, measured with a real job. Those are put back before this looks
+    (itunes_tags); an MP4's tags of another kind are not, and no revert could
+    give them back, as a revert writes an MP4 the same way.
 
     creation_time counts as kept when the output has the same date and time
     to the second (_same_second). An MP4 holds the date in whole seconds,
@@ -487,13 +488,24 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     path, given for a Matroska, adds what a job writes of its tags under
     the MP4's own names (mkvtoolnix.mp4_tags), as the job does, so a show,
     season, episode, release date or comment an MP4 holds keeps no file back.
+
+    Given for an MP4, the tags a job puts back are put into the tiny one too
+    (itunes_tags.put_back), so a content rating or a cast keeps no file back
+    either. Of more than can be put back, those FFmpeg would not write as they
+    are count as lost, by their names in the file.
     """
-    from app.core import mkvtoolnix
+    from app.core import itunes_tags, mkvtoolnix
     from app.core.ffmpeg import output_muxer
 
     tags = ((probe_data or {}).get("format") or {}).get("tags") or {}
     own = {key: value for key, value in tags.items()
            if not _is_rewritten(key)}
+    items = itunes_tags.to_put_back(path) if path else []
+    if items is None:
+        return None
+    room = itunes_tags.room_for(items)
+    if items and not room:
+        return itunes_tags.not_written(items)
     if not own:
         return []
     if ffmpeg_bin is None:
@@ -502,7 +514,7 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     if path and "matroska" in ((probe_data or {}).get("format") or {}).get("format_name", ""):
         mapped = mkvtoolnix.mp4_tags_of(path)
     metadata = []
-    for key, value in [*own.items(), *mapped.metadata.items()]:
+    for key, value in [*own.items(), *mapped.metadata.items(), *room.items()]:
         metadata += ["-metadata", f"{key}={value}"]
 
     # In TEMP_DIR, where Remuxarr keeps its temp files, when it can be
@@ -532,6 +544,10 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
         if result.returncode != 0:
             logger.warning("Could not find out which tags an MP4 would keep: %s",
                            result.stderr.strip())
+            return None
+        problem = itunes_tags.put_back(items, written) if room else None
+        if problem:
+            logger.warning("Could not find out which tags an MP4 would keep: %s", problem)
             return None
         output = probe_file(written, ffprobe_bin)
     except (subprocess.TimeoutExpired, OSError, ProbeError) as exc:

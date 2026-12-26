@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4072 tests across 173 test files, plus 1200 frontend tests under
+4124 tests across 174 test files, plus 1200 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -79,7 +79,9 @@ chapters set its order is left as it was. `test_matroska_tag_values.py` covers
 what FFmpeg and ffprobe show one of: a tag given more than once, and the file's
 own title beside a `TITLE` tag. Real jobs keep them all in a Matroska,
 and an MP4 gets the file's own title, with whatever it cannot hold counted as
-lost.
+lost. `test_itunes_tags.py` covers an MP4's own tags as they are in the file,
+of which FFmpeg drops or changes some and ffprobe shows some: a job, an AC3
+Forge run and a revert put them back byte for byte, or leave the file alone.
 
 **Scanning and the database** — `test_scan_and_cancellation.py`,
 `test_scan_stats_and_subtitle_classifier.py`, `test_media_file_deletion.py`,

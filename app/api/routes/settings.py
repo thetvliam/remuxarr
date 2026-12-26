@@ -727,11 +727,11 @@ SETTINGS_SCHEMA = [
                        "reverting it gives a Matroska its tags back. Keep its "
                        "container: it stays as it is, a Matroska for one, and "
                        "anything else planned for it, such as removing a "
-                       "track, still happens. A file that is already an MP4 is "
-                       "left as it is whatever this says, when rewriting it "
-                       "would lose tags: the content rating and cast of an "
-                       "iTunes-tagged file cannot be written back by a revert "
-                       "either. Has no effect while "
+                       "track, still happens. A file that is already an MP4 "
+                       "keeps its tags, the content rating and cast of an "
+                       "iTunes-tagged one included, and is left as it is, "
+                       "whatever this says, when rewriting it would lose any. "
+                       "Has no effect while "
                        + mark("Prefer MP4 Container") + " is off.",
     },
     {

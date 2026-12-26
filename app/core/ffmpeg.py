@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from app.config import settings as app_settings
-from app.core import mkvtoolnix
+from app.core import itunes_tags, mkvtoolnix
 from app.core.decision import ProcessingDecision, dropped_covers
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, DolbyVision, ProbeError,
                             dolby_vision, probe_file)
@@ -1352,6 +1352,10 @@ def _format_tag_args(manifest: dict) -> list[str]:
     tag is written back. A tag the muxer owns, such as Matroska's ENCODER,
     may still be overwritten by it.
 
+    An MP4 original's own items ("itunes_tags") are put back over the last
+    one here once the file is written, which makes room for them
+    (itunes_tags.put_back, from revert_restore).
+
     A manifest from before they were recorded has no "format_tags" key at
     all, as opposed to an empty dict for a file that had none. For those the
     processed file's tags are copied: exact after a job that kept the
@@ -1360,7 +1364,8 @@ def _format_tag_args(manifest: dict) -> list[str]:
     if "format_tags" not in manifest:
         return ["-map_metadata:g", "0:g"]
     args = ["-map_metadata:g", "-1"]
-    for key, value in manifest["format_tags"].items():
+    room = itunes_tags.room_for(itunes_tags.unpack(manifest))
+    for key, value in [*manifest["format_tags"].items(), *room.items()]:
         args += ["-metadata", f"{key}={value}"]
     return args
 
@@ -1447,7 +1452,7 @@ async def execute_ffmpeg(
                                mp4_tags=extra.mp4_tags,
                                chapter_titles=extra.chapter_titles)
 
-    logger.info("FFmpeg command:\n  %s", " ".join(cmd))
+    logger.info("FFmpeg command:\n  %s", itunes_tags.for_log(cmd))
 
     async def on_progress_line(progress_kv: dict[str, str]) -> None:
         if not progress_callback or not duration:
@@ -1855,7 +1860,7 @@ async def execute_ffmpeg_combined(
             srt_tmp,
         ]
 
-    logger.info("FFmpeg command (combined):\n  %s", " ".join(main_cmd))
+    logger.info("FFmpeg command (combined):\n  %s", itunes_tags.for_log(main_cmd))
 
     # ── Progress adapter ───────────────────────────────────────────────────
     async def on_progress_line(progress_kv: dict[str, str]) -> None:
@@ -2565,8 +2570,13 @@ async def _prepare_extra_streams(
                                        decision.preferred_languages)
     if fmt == "mp4":
         mp4_covers = [index for index in find_mp4_covers(probe) if index not in dropped]
+        # An MP4's own tags are put back once the file is written
+        # (worker._put_back_mp4_tags), over a tag that makes room for them.
+        room = itunes_tags.room_for(
+            await loop.run_in_executor(None, itunes_tags.to_put_back, input_path))
         return ExtraStreams([], mp4_covers, find_data_streams(probe), None, made,
-                            dolby_vision(probe), mkvtoolnix.mp4_tags(info).metadata, titles)
+                            dolby_vision(probe), {**mkvtoolnix.mp4_tags(info).metadata, **room},
+                            titles)
     found, attachments = find_matroska_covers(probe)
     covers, error = await copy_out_cover_art(
         input_path, [cover for cover in found if cover.index not in dropped],

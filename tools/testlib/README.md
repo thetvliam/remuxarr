@@ -17,7 +17,8 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   two languages, a Matroska that converts to MP4 with nothing dropped, one
   with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
   comment, one whose title and comment are in English, one whose German AC3
-  is like the track AC3 Forge makes of the English one, an audio-only file
+  is like the track AC3 Forge makes of the English one, an MP4 tagged like an
+  iTunes series episode, with two genres and episode 300, an audio-only file
   and a zero-byte one.
   Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
   write what they hold, so building the library needs MKVToolNix as well. A
@@ -312,6 +313,13 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     chapters say. File 51 is one, holding two cuts of a film. Checks 31 to
     33 would list what an MP4 loses of it as an accepted loss, as they do
     for any other chapters.
+42. An MP4 that a job leaves an MP4 has its own tags as they were, byte for
+    byte and each as often, as read from the file here: ffprobe, which
+    check 30 compares by, shows one of two genres, the last byte of an
+    episode's number, and nothing of a tag FFmpeg does not know. Left out
+    are the covers and the name of the program that wrote the file. The
+    same goes after each revert of an MP4, and after each AC3 Forge add and
+    its undo. File 57 is one FFmpeg cannot write back.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its

@@ -61,7 +61,7 @@ import shutil
 from dataclasses import dataclass
 
 from app.config import settings as app_settings
-from app.core import mkvtoolnix
+from app.core import itunes_tags, mkvtoolnix
 from app.core.ffmpeg import (
     RestoreUnsupported,
     _pick_temp_dir,
@@ -646,6 +646,22 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             return f"{problem}. Nothing was changed."
         return None
 
+    # An MP4 original's own tags, over what FFmpeg wrote (itunes_tags). The
+    # command made the room (ffmpeg._format_tag_args).
+    own_items = itunes_tags.unpack(plan.manifest)
+
+    async def put_back_mp4_tags() -> str | None:
+        problem = await asyncio.get_running_loop().run_in_executor(
+            None, itunes_tags.put_back, own_items, temp_output)
+        if problem:
+            logger.warning("Revert point %d stopped: its tags could not be put back: %s",
+                           point_id, problem)
+            return f"The file's own tags could not be put back: {problem}. Nothing was changed."
+        return None
+
+    finish = (put_back_matroska if anything
+              else put_back_mp4_tags if own_items and layout.out_fmt == "mp4" else None)
+
     logger.info(
         "Reverting %s → %s", plan.current_path, plan.destination,
     )
@@ -657,7 +673,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             stderr_tail_lines=30,
             timeout_seconds=timeout_seconds,
             timeout_label="Revert",
-            before_staging=put_back_matroska if anything else None,
+            before_staging=finish,
             before_swap=unchanged,
             # The processed file's, which is the original's for any file a
             # job has written since jobs kept it. Capture records no owner,

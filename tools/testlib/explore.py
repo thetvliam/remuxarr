@@ -1397,6 +1397,54 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
             find(check, source, f"{f} {where}")
 
 
+def mp4_items(path: str) -> list[tuple[str, bytes]] | None:
+    """
+    Check 42: an MP4's own tags as they are in the file, each by its name
+    with the bytes of its values, in no order. Read here, not through
+    app/core/itunes_tags.py. Left out: the covers, which a job may remove,
+    the name of the program that wrote the file, and
+    empty room. None for a file that is not an MP4 or has no such list.
+    """
+    data = Path(path).read_bytes()
+
+    def inside(start: int, end: int):
+        while start + 8 <= end:
+            size, kind = int.from_bytes(data[start:start + 4], "big"), data[start + 4:start + 8]
+            head = 8
+            if size == 1:
+                size, head = int.from_bytes(data[start + 8:start + 16], "big"), 16
+            size = size or end - start
+            if size < head or start + size > end:
+                return
+            yield kind, start + head, start + size
+            start += size
+
+    at = (0, len(data))
+    for name in (b"moov", b"udta", b"meta", b"ilst"):
+        at = next(((a, b) for kind, a, b in inside(*at) if kind == name), None)
+        if at is None:
+            return None
+        if name == b"meta":
+            at = (at[0] + 4, at[1])
+    found = []
+    for kind, start, end in inside(*at):
+        if kind in (b"covr", b"\xa9too", b"free"):
+            continue
+        parts = [(k, data[a:b]) for k, a, b in inside(start, end)]
+        name = "".join(v[4:].decode("utf-8", "replace") for k, v in parts if k == b"name")
+        found.append((name or kind.decode("latin-1"), b"|".join(v for k, v in parts)))
+    return sorted(found)
+
+
+def lost_items(before: list[tuple[str, bytes]] | None, path: str) -> list[str]:
+    """Check 42: the names of the tags in `before` (mp4_items) that the MP4
+    at path has another number of, or with other bytes, and of any it has
+    besides."""
+    was, now = before or [], mp4_items(path) or []
+    return sorted({name for name, value in was + now
+                   if was.count((name, value)) != now.count((name, value))})
+
+
 def is_mp4(info: dict) -> bool:
     return "mp4" in ((info.get("format") or {}).get("format_name") or "")
 
@@ -1762,6 +1810,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
                 find(20, media.path, f"a Forge candidate was refused: {exc.detail}")
                 continue
             added[media.id] = {"job": job["id"], "path": media.path, "pre": pre,
+                               "pre_items": mp4_items(media.path) if is_mp4(pre) else None,
                                "pre_holds": pre_holds, "pre_meta": pre_meta}
     asyncio.run(run_forge_jobs())
 
@@ -1930,8 +1979,8 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
 def _forge_tag_checks(find, j: dict, post: dict, ac3: int | None, paired: bool,
                       where: str) -> None:
     """
-    Checks 26, 30 and 31 to 33 between a file before an AC3 Forge add
-    (j["pre"], j["pre_meta"]) and after the add or its undo (post), ac3
+    Checks 26, 30, 31 to 33 and 42 between a file before an AC3 Forge add
+    (j["pre"], j["pre_meta"], j["pre_items"]) and after the add or its undo (post), ac3
     being the stream the add made (None after an undo). A Forge run copies
     every track into the same container, so nothing here is an accepted
     loss: the worker refuses one that would lose a file's own tag before it
@@ -1943,6 +1992,8 @@ def _forge_tag_checks(find, j: dict, post: dict, ac3: int | None, paired: bool,
     lost = lost_own_tags(pre, post, whole_seconds=is_mp4(post))
     if lost:
         find(30, path, f"lost or changed its own tag(s) {', '.join(lost)} {where}")
+    if is_mp4(pre) and (lost := lost_items(j["pre_items"], path)):
+        find(42, path, f"its own tag(s) {', '.join(lost)} are not as they were {where}")
     if paired:
         kept = [st for st in post["streams"] if st["index"] != ac3]
         for s, t in zip(pre["streams"], kept):
@@ -2502,6 +2553,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         gained = sorted(k for k in own_tags(info) if k.lower() not in had)
         if gained:
             find(11, source, f"own tag(s) {', '.join(gained)} appeared after the revert")
+        # 42. And an MP4's as they are in the file.
+        kept_copy = pristine / rel(source)
+        if is_mp4(original) and is_mp4(info) and kept_copy.is_file() and (
+                lost := lost_items(mp4_items(str(kept_copy)), restored)):
+            find(42, source, f"its own tag(s) {', '.join(lost)} are not as they were "
+                             "after the revert")
         # 27. And each video stream's Dolby Vision record: its own check
         # rather than part of the signature, so that one number covers it
         # wherever it is lost.
@@ -2881,6 +2938,13 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     if unexplained:
         find(30, source, f"lost or changed its own tag(s) {', '.join(unexplained)} "
                          f"in {Path(output).name}")
+
+    # 42. An MP4 that stays one has its own tags as they were in the file:
+    # ffprobe, which 30 compares by, shows one value of each, and not all.
+    if is_mp4(info_before) and is_mp4(info_after) and kept_copy is not None and (
+            changed := lost_items(mp4_items(str(kept_copy)), output)):
+        find(42, source, f"its own tag(s) {', '.join(changed)} are not in {Path(output).name} "
+                         "as they were")
 
     # 37. An MP4 made from a Matroska holds its show, season, episode,
     # release date and title under the MP4's own names, the episode as the

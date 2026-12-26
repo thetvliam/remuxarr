@@ -73,7 +73,7 @@ command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
-for helper in make_pgs.py corrupt_aac.py make_chpl.py; do
+for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
 
@@ -858,8 +858,15 @@ f56() {  # Matroska whose German AC3 5.1 a job drops, beside the English AAC 5.1
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=spa \
     -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 "${MKV[@]}" "$OUT/56 - forge beside a dropped ac3.mkv"
 }
+f57() {  # MP4 tagged like an iTunes series episode, with tags FFmpeg cannot write or shows one of (make_itunes.py): two genres, two artists, episode 300, a content rating, a cast. English AAC 5.1, so AC3 Forge lists it, beside German stereo to drop. FFmpeg alone lost those of each that ffprobe does not show without a word, and a job left the file alone over the rest; they are put back after a job, a Forge run and a revert (check 42).
+  local a=(); add a video_in "57 itunes episode"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 \
+    -f mp4 "$A/f57.mp4"
+  "$PYTHON" "$SCRIPT_DIR/make_itunes.py" "$A/f57.mp4" "$A/cover.jpg" "$OUT/57 - itunes episode.mp4"
+}
 
-for n in $(seq -w 1 56); do
+for n in $(seq -w 1 57); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
