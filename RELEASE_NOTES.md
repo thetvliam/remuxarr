@@ -66,6 +66,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Fixed
 
+- **Process Now** on a dry run preview no longer just makes another preview while **Dry Run Mode** is on. The button is greyed out and says to turn Dry Run Mode off first.
 - A job that keeps a file as MKV no longer loses a tag that is there more than once, such as a second genre, or replaces the file's own title with a title tag that says something else.
 - An MKV converted to MP4 now keeps its own title, where a title tag that says something else, such as the show's name, used to replace it. A tag the MP4 would lose because it is there more than once, such as a second genre, now counts for **Tags an MP4 Can't Hold**, so by default such a file is left as it is.
 - An MP4 no longer loses tags when a job, AC3 Forge or a revert writes it again. The second of two genres or artists went, and so did tags such as the tempo, and an episode number above 255 became another one.

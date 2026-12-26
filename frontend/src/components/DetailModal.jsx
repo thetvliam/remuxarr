@@ -21,7 +21,7 @@ import { useArmedConfirm } from "../hooks/useArmedConfirm";
  * re-renders correctly on every prop change; memoising this with default
  * shallow comparison risks the enriched data silently failing to render.
  ═══════════════════════════════════════════════════════════════════════════ */
-export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDismiss, onAskAgain, onOpenReview, isMobile = false }) => {
+export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDismiss, onAskAgain, onOpenReview, dryRun = false, isMobile = false }) => {
   const { palette, type, space, radius, size, surface, actionCfg, statusColor } = useTheme();
 
   /* Ask again forgets every answer and confirmation stored for the file,
@@ -54,8 +54,10 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
     const handler = (e) => {
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab") return;
+      // A disabled button cannot take focus. Counted as the last one, it was
+      // never the one with focus, and Tab went on to the page behind.
       const focusable = panelRef.current?.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
       if (!focusable?.length) return;
       const first = focusable[0], last = focusable[focusable.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -92,6 +94,11 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
   // every poll). null/undefined → still loading; [] → fetched but empty.
   const actions  = item.planned_actions;
   const loading  = actions === undefined || actions === null;
+  /* A preview is processed for real only with dry run off: with it on the
+   * worker made another preview of it (worker._load_job_data), so the button
+   * did nothing and nothing said why. The server refuses it too
+   * (queue._retry_with_reprobe). */
+  const previewOnly = item.status === "dry_run" && dryRun;
   const topColor = (actions?.length > 0)
   ? (actionCfg[actions[0].action_type]?.text || palette.amber)
   : palette.amber;
@@ -332,6 +339,11 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
           justifyContent: "flex-end",
           background: palette.card,
         }}>
+        {onRetry && previewOnly && (
+          <span id="process-now-reason" style={{ flex: "1 0 100%", textAlign: "right", color: palette.muted, fontSize: type.size.md }}>
+          <SettingText text="Turn off ⟦Dry Run Mode⟧ to process this file." />
+          </span>
+        )}
         {onAskAgain && (
           <Btn
           label={askArmed ? "CLICK AGAIN TO CONFIRM" : "↺ ASK AGAIN"}
@@ -349,7 +361,10 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
         )}
         {onRetry && (
           item.status === "dry_run" ? (
-            <Btn label="▶ PROCESS NOW" color={palette.green} bg={alpha(palette.green, ALPHA.low)} onClick={onRetry} />
+            <Btn label="▶ PROCESS NOW" color={palette.green}
+            bg={previewOnly ? undefined : alpha(palette.green, ALPHA.low)}
+            disabled={previewOnly} describedBy={previewOnly ? "process-now-reason" : undefined}
+            onClick={onRetry} />
           ) : (
             <Btn label={`↻ ${retryLabel}`} color={palette.amber} bg={alpha(palette.amber, ALPHA.low)} onClick={onRetry} />
           )

@@ -192,7 +192,10 @@ export function useActions({
     if (!r?.ok) {
       // The reason is the server's: the file has gone, or could not be read.
       // It was dropped, so every refusal read the same.
-      toast(`Could not re-queue ${name}${body?.detail ? `: ${body.detail}` : ""}`, "error");
+      // One of them says what to do (turn off Dry Run Mode), hence the longer
+      // stay.
+      if (body?.detail) toast(`Could not re-queue ${name}: ${body.detail}`, "error", REASON_TOAST_MS);
+      else toast(`Could not re-queue ${name}`, "error");
       return;
     }
     setModal(null);

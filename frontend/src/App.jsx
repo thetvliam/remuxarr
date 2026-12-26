@@ -455,6 +455,7 @@ export default function App() {
               <DetailModal
               item={modal}
               isMobile={isMobile}
+              dryRun={dryRun}
               onClose={() => setModal(null)}
               onRetry={["failed", "cancelled", "dry_run", "success", "skipped"].includes(modal.status)
                 ? () => retryItem(modal) : null}

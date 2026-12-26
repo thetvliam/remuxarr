@@ -15,6 +15,7 @@ from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
 from app.core.hard_links import must_hold
 from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
+from app.core.setting_refs import mark
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
                               _clear_stale_status_records, _process_file,
@@ -83,7 +84,16 @@ def _retry_with_reprobe(db: Session, item: QueueItem) -> dict:
         raise HTTPException(400, f"File no longer exists on disk: {media.path}")
 
     if item.status == "dry_run":
-        # Explicit "Process Now" override — regardless of current setting.
+        # "Process Now". With Dry Run on, the worker would make another
+        # preview of it at pickup (worker._load_job_data), so the preview was
+        # deleted, an identical one took its place, and the reply said
+        # re-queued. Refused instead, before anything is deleted. The button
+        # is greyed out then; this is for a page that has not heard of the
+        # change, another tab's say.
+        if _current_dry_run_mode(db):
+            raise HTTPException(
+                409, f"{mark('Dry Run Mode')} is on. Turn it off to process "
+                     f"this file.")
         dry_run = False
     else:
         # failed / cancelled / success / skipped — honor dry_run_mode as

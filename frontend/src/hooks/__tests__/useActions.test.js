@@ -379,7 +379,8 @@ describe("useActions — what a retry says it did", () => {
 
     expect(deps.setModal).not.toHaveBeenCalled();
     expect(deps.toast).toHaveBeenCalledWith(
-      "Could not re-queue Movie.mkv: File no longer exists on disk: /media/Movie.mkv", "error");
+      "Could not re-queue Movie.mkv: File no longer exists on disk: /media/Movie.mkv", "error",
+      REASON_TOAST_MS);
   });
 
   it("reports a request that never arrived, with no reason to give", async () => {
