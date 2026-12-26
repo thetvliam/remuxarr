@@ -2,10 +2,23 @@
 
 ## 1. Add the container
 
+### From Community Apps
+
+1. Open the **Apps** tab, search for **Remuxarr** and install it. The port,
+   paths and variables below are filled in from Remuxarr's template.
+2. Change the **Movies** and **TV Shows** paths to your own shares.
+3. Fill in **TZ** with your IANA time zone, e.g. `Europe/London`. It is empty
+   to begin with, which means UTC; step 6 below says what that affects.
+4. Leave the rest as it is, or see the notes below on `/recycle` and
+   `/downloads`, which are optional. `/recycle` is mapped to begin with and
+   `/downloads` is not.
+5. Click **Apply**.
+
+### By hand
+
 1. Go to the **Docker** tab.
 2. Click **Add Container**.
-3. Fill in these fields directly — this is the exact, confirmed-working
-   configuration:
+3. Fill in these fields directly:
 
    | Field | Value |
    |---|---|
@@ -31,7 +44,9 @@
    never the video, so it is normally a small fraction of each file —
    defaults are a 7 day / 20GB window, both changeable in Settings.
 
-   Leave it unmapped and the recycle bin stays off and tells you why.
+   Mapping it is not enough on its own: turn on **Keep Removed Tracks** in
+   **Settings → Recycle Bin** as well, which is off by default. Leave it
+   unmapped and the recycle bin stays off and tells you why.
    Do **not** point it anywhere under `/tmp`: that is RAM-backed on Unraid,
    so the whole retention window would disappear on reboot.
 
@@ -75,7 +90,7 @@
    the app: those are converted by your browser and read correctly either
    way, which is exactly why a wrong time zone here is easy to miss.
 
-   `docker exec remuxarr date` after starting confirms it took effect.
+   `docker exec Remuxarr date` after starting confirms it took effect.
 
 7. Add three more variables, so Remuxarr runs as Unraid's `nobody:users`
    rather than as root:
@@ -97,13 +112,6 @@
 8. Click **Apply**. Unraid pulls the image and starts the container — the
    first pull can take a minute or two.
 
-There's also a template at [`templates/remuxarr.xml`](templates/remuxarr.xml)
-in this repo, loadable via the **Select a template** dropdown if you place
-the file in `/boot/config/plugins/dockerMan/templates-user/` first. Worth
-trying — it does correctly pre-fill Name and Repository — but in practice
-the path/port fields above may still need entering by hand regardless, so
-the table above is the version to actually rely on.
-
 ## 2. First-time configuration
 
 This part is identical no matter how you deployed Remuxarr — it all happens
@@ -122,8 +130,9 @@ in the web UI, not in Unraid itself.
 4. Trigger a scan. **Dry run is on by default** — this first scan shows you
    exactly what would happen to every file, without touching anything.
 5. Review the **Dry Run** tab. Once the planned actions look right, turn
-   dry run off in **Settings → Worker** — from here on, real processing
-   begins.
+   dry run off in **Settings → Worker** and scan again. Turning it off
+   starts nothing by itself: the next scan queues those files for real, and
+   they are processed as they are queued.
 6. Plex, email notifications and the Sonarr/Radarr rescan are off until
    you provide real connection details in Settings. Nothing is assumed
    enabled.
@@ -169,7 +178,7 @@ from either way.
 ### If your Remuxarr already runs as root
 
 Nothing has to change. A container without `PUID` and `PGID` runs as root,
-exactly as before, and keeps working through this update.
+exactly as before.
 
 To run it as `nobody:users` from now on:
 
@@ -215,8 +224,8 @@ To run it as `nobody:users` from now on:
    and settings.
 7. Open the container's log (click the icon, **Logs**) and look for the
    line beginning `Remuxarr entrypoint: running as 99:100`. Then, in
-   Remuxarr, check that the Revert page does not say the recycle bin is
-   unavailable, if you use it, and that the next job runs.
+   Remuxarr, check that **Settings → Recycle Bin** does not say the recycle
+   bin is unavailable, if you use it, and that the next job runs.
 
 Everything else stays as it was: your settings, queue, history and revert
 points are in the same database, and the files in your library are not

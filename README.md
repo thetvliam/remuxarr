@@ -18,7 +18,7 @@ A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr l
 - **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.
 - **Review, not guesswork** - ambiguous files wait for your decision, resolvable in bulk or by a standing policy, and Audio Language Review corrects mistagged tracks across the library.
 - **Preview and undo** - dry run is on by default, and Revert to Original (off by default, needs a volume) puts a processed file back.
-- **AC3 Forge** - AAC 5.1 to AC3 for older receivers, on files you pick, with an undo. It is the one thing that encodes.
+- **AC3 Forge** - adds an AC3 5.1 track for older receivers, made from the AAC 5.1 one, which stays. On files you pick, with an undo. It is the one thing that encodes.
 - **Sonarr, Radarr and Plex** - reacts to imports and upgrades by webhook, translates paths between them, and refreshes Plex after each job.
 
 ---
@@ -48,29 +48,31 @@ A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr l
   <tr>
     <td width="33%">
       <a href="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_detail_panel.png">
-        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_detail_panel.png" width="100%" alt="Detail panel listing every track in a file and the action planned for each">
+        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_detail_panel.png" width="100%" alt="Detail panel listing what a job does with each of a file's tracks">
       </a>
     </td>
     <td width="67%">
       <strong>Detail Panel</strong><br>
-      Every track in the file - codec, language, channel layout, default and
-      forced flags - next to exactly what is going to happen to it and why.
-      Nothing is inferred silently: if a track is being dropped, retagged or
-      left alone, the reason is on screen before the job runs.
+      The whole plan for a file: each audio and subtitle track, with its codec
+      and language, and whether it is copied, dropped or extracted. A change of
+      container or a language tag is listed too, and it is all on screen before
+      the job runs. A file left alone says why.
     </td>
   </tr>
   <tr>
     <td width="33%">
       <a href="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_review.png">
-        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_review.png" width="100%" alt="Review page asking whether to remove image-based subtitles from a file">
+        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_review.png" width="100%" alt="Review page asking what to do with styled subtitles in files with embedded fonts">
       </a>
     </td>
     <td width="67%">
       <strong>Review</strong><br>
       Genuinely ambiguous files are held for a person rather than guessed at -
-      several undefined-language audio tracks, or image-based subtitles (PGS,
-      VobSub) that cannot be converted to SRT. Decide once and apply it in bulk,
-      or set a policy so the same case resolves itself from then on.
+      image-based subtitles (PGS, VobSub) that cannot be converted to SRT, or
+      styled subtitles that use fonts embedded in the file. Decide once and
+      apply it in bulk, or set a policy so the same case resolves itself from
+      then on. Tracks with no language can be asked about here too, without
+      holding the file.
     </td>
   </tr>
   <tr>
@@ -82,15 +84,15 @@ A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr l
     <td width="67%">
       <strong>AC3 Forge</strong><br>
       The one deliberate exception to never re-encoding. Older AV receivers need
-      AC3 to bitstream 5.1 over optical, so Forge finds AAC 5.1 files and
-      converts <em>just</em> the audio, on files you pick. It is separate from
-      the main pipeline, never automatic, and every conversion can be undone.
+      AC3 to bitstream 5.1 over optical, so Forge finds AAC 5.1 files and adds
+      an AC3 track made from the AAC, which stays, on files you pick. It is
+      separate from the main pipeline, never automatic, and can be undone.
     </td>
   </tr>
   <tr>
     <td width="33%">
       <a href="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_settings.png">
-        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_settings.png" width="100%" alt="Settings page showing the language and subtitle rules for the library">
+        <img src="https://raw.githubusercontent.com/thetvliam/remuxarr/refs/heads/main/images_and_demo/Screenshot_settings.png" width="100%" alt="Settings page showing the library paths and what to exclude from them">
       </a>
     </td>
     <td width="67%">
@@ -137,7 +139,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Waits for a copy to finish** - a file found while it is still being copied into the library stays in the queue until the copy is over, and the others go ahead. One that does not say how long it is, such as a TS or an AVI, is processed once it has been left alone for 30 seconds, and one whose copy broke off once it has been for 10 minutes. AC3 Forge does not add to such a file.
 - **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does.
 - **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on; see Settings → Integrations → Plex Analyze Backlog for why.
-- **AC3 Forge** - AAC 5.1 → AC3 for older receivers, on files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
+- **AC3 Forge** - adds an AC3 5.1 track for older receivers, made from the AAC 5.1 one, which stays. On files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above. While they wait they are listed in the queue as well, marked REVIEW.
 - **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or set the right language on every matching track at once. Your answers wait beside their tracks until you press **Apply**, which carries out the audio and the subtitle ones together, so a whole backlog can be answered first and a file with several untagged tracks is processed once. A track you name in a language Keep Audio Languages doesn't hold is then removed, as a track tagged that way would be, and the next Re-check Scanned Files applies a change to the keep list to tracks you have already named. Subtitle Language Review, for untagged subtitles, does the same with Keep Subtitle Languages, and Keep Forced Subtitles still keeps a forced one. A subtitle already extracted to a file beside the video is deleted when you name it in a language the list doesn't keep. With revert on, a revert brings the track back inside the video, and a file you have changed since its job wrote it is renamed instead.
 - **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
@@ -151,7 +153,7 @@ An AVI whose Xvid or DivX video stores its B-frames packed stays AVI, as its fra
 
 ## Installation
 
-Prebuilt images are published to **both** the GitHub Container Registry (GHCR) and Docker Hub - you do not need to clone this repository to run Remuxarr. The two are identical, built from the same commit in the same workflow; use whichever your setup prefers. Unraid's Community Apps and template ecosystem lean toward Docker Hub, so that's the one to use there unless you have a reason not to.
+Prebuilt images are published to **both** the GitHub Container Registry (GHCR) and Docker Hub - you do not need to clone this repository to run Remuxarr. The two are identical, built from the same commit in the same workflow; use whichever your setup prefers. Unraid's Community Apps and template ecosystem lean toward Docker Hub, so that's the one to use there unless you have a reason not to. Both are for x86-64 (amd64) only; there is no ARM image.
 
 | Branch | Docker Hub | GHCR |
 | --- | --- | --- |
@@ -162,7 +164,7 @@ Every build also publishes an immutable `:<short-commit-sha>` tag (e.g. `:37a726
 
 ### Unraid
 
-See [`UNRAID_DEPLOYMENT.md`](UNRAID_DEPLOYMENT.md) for a step-by-step GUI walkthrough. Use `thetvliam/remuxarr:latest` as the Repository value in the template.
+Install **Remuxarr** from the **Apps** tab (Community Apps), which fills in the port, paths and variables for you. See [`UNRAID_DEPLOYMENT.md`](UNRAID_DEPLOYMENT.md) for what to check before you start it, and for adding the container by hand.
 
 ### Docker Compose
 
@@ -293,7 +295,7 @@ Only those, by name: nothing else in those folders, nothing in your library, and
 
    It lists the folders that do not belong to that user, are not writable by that group and are not writable by everyone. Give each one it lists to the user (`chown 1000:1000 "<folder>"`). Files that belong to root need nothing: in a folder the user can write to, a job on one works, as below. A library Remuxarr worked on before 23 November 2026 will have some, as versions before then left every file they wrote belonging to root.
 4. Recreate the container: `docker compose up -d`, or remove and re-run it with `docker run`. A restart alone keeps the old environment.
-5. Check the log (`docker logs remuxarr`) for the line beginning `Remuxarr entrypoint: running as`, then that the Revert page does not say the recycle bin is unavailable, if you use it, and that the next job runs.
+5. Check the log (`docker logs remuxarr`) for the line beginning `Remuxarr entrypoint: running as`, then that **Settings → Recycle Bin** does not say the recycle bin is unavailable, if you use it, and that the next job runs.
 
 Your settings, queue, history and revert points stay as they were, and the change itself touches nothing in your library. What a job does afterwards differs in one way: Remuxarr gives each file it writes the owner, group and permissions of the file it came from, but changing a file's owner needs root. Running as another user, a processed file that already belonged to that user still does; one that belonged to anyone else now belongs to that user, and the log has a line saying it could not give the file its old owner.
 
@@ -309,6 +311,11 @@ Only needed if you want to modify the code:
 git clone https://github.com/thetvliam/remuxarr.git
 cd remuxarr
 cp .env.example .env      # required — the bundled compose file reads it
+```
+
+Change the two library paths in `docker-compose.yml`, `/path/to/your/movies` and `/path/to/your/tv`, to your own, then build and start it:
+
+```bash
 docker compose up -d --build
 ```
 
@@ -329,8 +336,8 @@ Everything from here happens in the web UI, not in any config file:
 1. Go to **Settings → Library & Processing → Library** and set your scan paths - this is empty on a fresh install, deliberately, so nothing happens until you point it at your actual library. Use the container-side paths (e.g. `/media/movies`, `/media/tv`), not your host paths. Trailers and other extras are skipped by default; anything else Remuxarr should leave alone goes in **Exclude Patterns** on the same page, and anything those catch that you do want processed goes in **Always Include**.
 2. If you keep audio/subtitles in a language other than English, set that in **Settings → Library & Processing → Audio / Subtitles** - both default to English.
 3. Trigger a scan. **Dry run is on by default** - this first scan shows you exactly what would happen to every file, without touching anything.
-4. Review the **Dry Run** tab. Once the planned actions look right, turn dry run off in **Settings → Worker** - real processing begins from here.
-5. **Auto-start is on by default**, meaning the queue processes itself once dry run is off. If you'd rather review the queue manually before anything runs, turn this off in **Settings → Worker**.
+4. Review the **Dry Run** tab. Once the planned actions look right, turn dry run off in **Settings → Worker** and scan again. Turning it off starts nothing by itself: the previews stay previews, and the next scan queues those files for real. To try a single file first, turn dry run off, open the file in the Dry Run tab and press **Process Now**.
+5. **Auto-start is on by default**, meaning files are processed as soon as that scan queues them. If you'd rather review the queue before anything runs, turn this off in **Settings → Worker** first, and press **Resume** when you're ready.
 6. Plex, email and the Sonarr/Radarr rescan are all off until you provide real connection details - nothing is assumed enabled. To have Sonarr and Radarr send each import straight to Remuxarr, see Connecting Sonarr and Radarr below.
 
 ## Connecting Sonarr and Radarr
@@ -354,8 +361,9 @@ Imports are ignored until **Media Library Paths** are set (**Settings → Librar
 ## Reverting a processed file
 
 Remuxarr can keep whatever a job removed, so a file can be put back the way it
-was. It is off by default and needs the `/recycle` volume mounted - see
-Installation above.
+was. It is off by default. To use it, mount the `/recycle` volume (see
+Installation above), then turn on **Keep Removed Tracks** in **Settings →
+Recycle Bin**.
 
 Nothing it does is destructive on its own - it only ever adds a copy of what a
 job removed - but treat a revert point as a convenience rather than a backup,
@@ -377,8 +385,8 @@ index to the front for streaming does not count.
 
 **What it costs.** Bounded twice, in **Settings → Recycle Bin**: 7 days and
 20GB by default. Both apply - whichever is reached first. Set either to 0 to
-disable that limit. **Clear Database** in Settings → Danger Zone also empties
-the recycle bin.
+disable that limit. **Clear Database** in **Settings → Backup & Danger
+Zone** also empties the recycle bin.
 
 **Reverting.** Each entry in **Settings → Recycle Bin** puts back what the file
 had: every track back, in the original order, with the original

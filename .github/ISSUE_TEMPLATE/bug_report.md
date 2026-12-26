@@ -10,7 +10,7 @@ assignees: ""
 A clear description of what's wrong.
 
 **To reproduce**
-Steps to reproduce, including relevant settings (Settings → Library/Audio/Subtitles/etc.).
+Steps to reproduce, including relevant settings (such as those under **Settings → Library & Processing**).
 
 **Expected behavior**
 What you expected to happen instead.
@@ -24,4 +24,4 @@ Relevant output from the in-app Log Viewer (**Settings → Maintenance & Logs**)
 - Sonarr/Radarr/Plex versions (if relevant):
 
 **Media file details (if relevant)**
-Output of `ffprobe` on the affected file, or the file's track list from the UI.
+Output of `ffprobe` on the affected file, or the planned actions from its details window in the UI.

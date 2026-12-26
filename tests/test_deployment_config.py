@@ -76,6 +76,35 @@ all 11 together surviving the suite as it stood first:
                                                mapping_is_the_path_the_
                                                setting_suggests
 
+What the user guides say (the six tests after the webhook URLs' one), verified by mutation, 17 applied, 17 killed, all
+17 surviving the suite as it stood first, on the corrected guides:
+
+  • the README's Backup & Danger Zone made Danger Zone, its Metadata section
+    renamed, the bug report's Library & Processing made Library, the guide's
+    Recycle Bin made Revert, its Subtitles made Captions, or the Settings
+    page's Scheduled Scans card renamed → killed by test_every_settings_page_
+                                          a_guide_names_exists
+  • Keep Removed Tracks dropped from the
+    README, or from the guide             → killed by test_both_guides_name_the_
+                                            setting_that_turns_reverting_on
+  • the guide's docker exec in lower case,
+    the README's docker logs in capitals,
+    the template's Name changed, or the
+    quick reference's                     → killed by test_docker_commands_name_
+                                            the_container_each_guide_creates
+  • the guide's temp folder row removed,
+    or a path added to the template alone → killed by test_the_unraid_guide_and_
+                                            template_describe_the_same_container
+  • an ARM platform added to publish.yml,
+    or the README's x86-64 line dropped   → killed by test_the_readme_says_which_
+                                            processors_the_image_is_for
+  • the step naming the compose file's
+    paths dropped                         → killed by test_building_from_source_
+                                            says_which_paths_to_change
+
+Not claimed: a Settings category renamed in the page alone is caught by the
+frontend's tests as well.
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
@@ -587,6 +616,147 @@ def test_the_webhook_urls_are_given_where_a_user_sets_them_up():
     missing = [f"{url} in {where}" for url in urls
                for where, text in places.items() if url not in text]
     assert not missing, "webhook URL not given: " + "; ".join(missing)
+
+
+# Pages the guides name that belong to another program: Sonarr's and Radarr's
+# webhook page, and the time zone on the Unraid host.
+_OTHER_PROGRAMS_PAGES = ("Connect", "Date & Time")
+
+
+def _settings_pages():
+    """{category: [the sections in it]}, from the Settings page's source. A
+    category drawn by a component of its own lists no groups there, so its
+    sections are the card titles in that component."""
+    folder = "frontend/src/components/settings"
+    pages = {}
+    for label, groups in re.findall(
+            r'\{ id: "\w+",\s+label: "([^"]+)",\s+(?:groups: \[([^\]]*)\]|custom: "\w+")',
+            _read(f"{folder}/SettingsPage.jsx")):
+        pages[label] = re.findall(r'"([^"]+)"', groups)
+    pages["Maintenance & Logs"] = re.findall(
+        r"^\s*([A-Z][\w -]+)\n\s*</div>",
+        _read(f"{folder}/MaintenanceSection.jsx"), re.M)
+    return pages
+
+
+def _starts_with_one_of(text, names):
+    """The longest of `names` that `text` begins with, whole words only."""
+    return next((n for n in sorted(names, key=len, reverse=True)
+                 if re.match(re.escape(n) + r"(?![\w/]| &)", text)), None)
+
+
+@pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md",
+                                  ".github/ISSUE_TEMPLATE/bug_report.md"])
+def test_every_settings_page_a_guide_names_exists(name):
+    """
+    The README sent readers to a Danger Zone page and the bug report template
+    to a Library one, and the Settings page has neither by that name. The
+    names are read from its source, so renaming one there fails this until
+    the guides follow.
+    """
+    pages = _settings_pages()
+    # Markdown's bold marks and line breaks fall anywhere in a path.
+    text = " ".join(_read(name).replace("*", "").split())
+
+    places = [text[m.end():m.end() + 80]
+              for m in re.finditer("Settings → ", text)]
+    assert places, f"{name} names no Settings page, so this checks nothing"
+
+    wrong = []
+    for place in places:
+        page = _starts_with_one_of(place, [*pages, *_OTHER_PROGRAMS_PAGES])
+        if page is None:
+            wrong.append(place)
+            continue
+        # "→ Audio", "→ Audio / Subtitles" and "→ Audio / → Subtitles".
+        rest = place[len(page):]
+        while step := re.match(r" (?:/ )?→ | / ", rest):
+            section = _starts_with_one_of(rest[step.end():], pages.get(page, ()))
+            if section is None:
+                wrong.append(place)
+                break
+            rest = rest[step.end() + len(section):]
+    assert not wrong, f"{name} names Settings pages that do not exist: {wrong}"
+
+
+def test_both_guides_name_the_setting_that_turns_reverting_on():
+    """
+    Reverting is off by default, and mapping /recycle does not turn it on.
+    Neither guide named the setting that does, and the Unraid one read as if
+    the mapping were enough.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+
+    label = next(f["label"] for f in SETTINGS_SCHEMA
+                 if f["key"] == "revert_enabled")
+    readme = _read("README.md")
+    reverting = readme[readme.index("## Reverting a processed file"):
+                       readme.index("## Development")]
+    assert f"**{label}**" in reverting
+    assert f"**{label}**" in _read("UNRAID_DEPLOYMENT.md")
+
+
+def test_docker_commands_name_the_container_each_guide_creates():
+    """
+    Docker's container names are case-sensitive (tried with a real daemon),
+    and the two guides give the container different ones: Unraid's template
+    calls it Remuxarr, the compose example remuxarr. The Unraid guide's
+    docker exec used the compose one, and failed with "No such container".
+    """
+    def commanded(text):
+        return set(re.findall(r"`docker (?:exec|logs) ([\w.-]+)", text))
+
+    guide, readme = _read("UNRAID_DEPLOYMENT.md"), _read("README.md")
+    unraid = ET.fromstring(_read("templates/remuxarr.xml")).findtext("Name")
+    compose = re.search(r"container_name: (\S+)", readme).group(1)
+
+    assert commanded(guide) == {unraid}
+    assert commanded(readme) == {compose}
+    # Where the guide gives the name: its table and its quick reference.
+    assert f"| Name | `{unraid}` |" in guide
+    assert re.search(rf"^Name: +{re.escape(unraid)}$", guide, re.M)
+
+
+def test_the_unraid_guide_and_template_describe_the_same_container():
+    """
+    Community Apps fills the container in from the template; the guide's
+    tables are for someone adding it by hand. Each has to offer what the
+    other does, or the two installs differ.
+    """
+    guide = _read("UNRAID_DEPLOYMENT.md")
+    by_hand = guide[guide.index("### By hand"):
+                    guide.index("## 2. First-time configuration")]
+    in_guide = set(re.findall(r"^ *\| `([^`]+)` \|", by_hand, re.M))
+    in_template = {c.get("Target") for c in
+                   ET.fromstring(_read("templates/remuxarr.xml")).findall("Config")}
+    assert in_guide == in_template
+
+
+def test_the_readme_says_which_processors_the_image_is_for():
+    """
+    The image is built for x86-64 alone, as publish.yml explains, and nothing
+    said so to someone about to pull it on an ARM machine. A `platforms:` line
+    there means the README has to change with it.
+    """
+    assert "x86-64 (amd64) only" in _read("README.md")
+    assert not re.search(r"^\s*platforms:", _read(".github/workflows/publish.yml"),
+                         re.M), (
+        "publish.yml builds for more than the README says the image is for")
+
+
+def test_building_from_source_says_which_paths_to_change():
+    """
+    The bundled compose file maps placeholder library paths. The README's
+    steps for building from source went straight from the clone to
+    `docker compose up` without mentioning them.
+    """
+    mapped = re.findall(r"^\s*- (/path/to/[^:]+):", _read("docker-compose.yml"), re.M)
+    assert mapped, "docker-compose.yml maps no placeholder paths"
+    readme = _read("README.md")
+    steps = readme[readme.index("### Building from source"):
+                   readme.index("## First-time configuration")]
+    missing = [path for path in mapped if f"`{path}`" not in steps]
+    assert not missing, f"not said to change: {missing}"
 
 
 def test_the_documented_test_counts_are_current():
