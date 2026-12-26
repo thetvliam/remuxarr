@@ -301,7 +301,7 @@ Your settings, queue, history and revert points stay as they were, and the chang
 
 **To go back to root**, remove both `PUID` and `PGID` and recreate the container. Root can read and change everything the other user left behind, so nothing else is needed.
 
-> **SELinux hosts (Fedora, RHEL, some Synology setups):** append `:Z` to the `/config` mount and `:z` to each media mount - the media ones are shared with your Sonarr/Radarr/Plex containers, so they must use the lowercase shared label. Both are harmless no-ops on non-SELinux hosts like stock Unraid. See this repo's own `docker-compose.yml` for a fully annotated example.
+> **SELinux hosts (Fedora, RHEL, some Synology setups):** append `:Z` to the `/config` and `/recycle` mounts and `:z` to each media mount - the media ones are shared with your Sonarr/Radarr/Plex containers, so they must use the lowercase shared label. The downloads mount is shared too, and already ends in `:ro`, so it becomes `:ro,z`. The labels are harmless no-ops on non-SELinux hosts like stock Unraid. See this repo's own `docker-compose.yml` for a fully annotated example.
 
 ### Building from source
 

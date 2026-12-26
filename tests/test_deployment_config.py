@@ -1748,6 +1748,31 @@ def test_the_docker_hub_page_gives_the_readmes_compose_example():
     assert _compose_example(_DOCKERHUB_PAGE) == _compose_example("README.md")
 
 
+@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md"])
+def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
+    """
+    The README's note labelled /config and the library and left out /recycle,
+    which SELinux can then keep Remuxarr from writing to. docker-compose.yml
+    labels every mount, so the note is held to it.
+
+    Verified by mutation, 4 applied, 4 killed, each surviving the tests that
+    read these files first: /recycle dropped from the README's note, or from
+    the page's; the compose file sharing /recycle; and the README's :ro,z
+    written :ro:z, which Compose refuses ("too many colons").
+    """
+    labels = dict(re.findall(r"^\s*(?:# )?- \S+?:(/[\w/]+):(\S+)$",
+                             _read("docker-compose.yml"), re.M))
+    private = {path for path, options in labels.items() if options == "Z"}
+    assert private, "docker-compose.yml labels nothing as private"
+
+    note = re.search(r"append `:Z` to the (.+?) mounts? and `:z` to each media mount.*",
+                     _read(name))
+    assert note, f"{name} does not say how to label the mounts"
+    assert set(re.findall(r"`([^`]+)`", note[1])) == private
+    if "downloads" in note[0]:
+        assert f"`:{labels['/downloads']}`" in note[0]
+
+
 def test_the_docker_hub_page_gives_names_as_the_readme_does():
     """
     What the page puts in bold or in code is what someone looks for in the
