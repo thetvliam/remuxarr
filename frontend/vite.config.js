@@ -15,9 +15,8 @@ export default defineConfig({
     globals: true,
     setupFiles: "./src/test/setup.js",
     include: ["src/**/*.test.{js,jsx}"],
-    // The suite must stay fast enough to run on every commit, like the
-    // backend's 3s one. Nothing here should touch the network or a timer
-    // it does not control.
+    // Nothing here should touch the network or a timer it does not control:
+    // the suite runs on every commit.
     testTimeout: 5000,
   },
   server: {

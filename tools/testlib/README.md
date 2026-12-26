@@ -20,8 +20,9 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   is like the track AC3 Forge makes of the English one, an MP4 tagged like an
   iTunes series episode, with two genres and episode 300, an audio-only file
   and a zero-byte one.
-  Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
-  write what they hold, so building the library needs MKVToolNix as well. A
+  Some files are put together with mkvmerge or edited with mkvpropedit, as
+  FFmpeg cannot write what they hold, so building the library needs MKVToolNix
+  as well. A
   folder layout of copies covers the extras rules, an existing sidecar and an
   output name that is already taken. The comment above each `fNN` function
   says what that file is built to exercise.
@@ -197,7 +198,7 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     AVI by its first timed packet brought the video back 80 ms late with
     every packet the same. No AVI here loses a track, as FFmpeg cannot tag
     an AVI track's language and Remuxarr drops no audio from a file whose
-    tracks carry none (tried with a two-track AVI in all 22 profiles), so
+    tracks carry none (tried with a two-track AVI in every profile), so
     that case is covered by `tests/test_revert_timing.py` instead.
 30. Every processed file keeps its own tags, as opposed to its streams'
     (check 26): each name, matched ignoring case as a Matroska stores names
@@ -360,8 +361,8 @@ route function, and the worker runs the Forge jobs:
 
 Checks 26, 27, 30 and 31 to 33 above run after each add and each undo too.
 
-Then, in each profile with revert on (17 of the 24; pairwise, so every value
-of every other setting meets revert on at least once), every revert point is
+Then, in each profile with revert on (pairwise, so every value of every
+other setting meets revert on at least once), every revert point is
 restored through the app's own `restore_revert_point`, and:
 
 9. A file has a revert point exactly when its job lost a track or an

@@ -499,9 +499,10 @@ the invariants every shipped theme must satisfy:
 cd frontend && npm ci && npm test
 ```
 
-Both run in CI on every push, alongside pyflakes and eslint. A few backend
-tests exercise a real FFmpeg/ffprobe and skip if the binaries are missing - CI
-installs them so they always run.
+Both run in CI on every push to `main` or `testing` and on pull requests,
+alongside pyflakes and eslint. The backend suite needs FFmpeg and MKVToolNix
+on your `PATH`: without them many of its tests skip and some fail. CI installs
+the versions the image ships, which the `Dockerfile` names.
 
 See [`tests/README.md`](tests/README.md) for more detail.
 

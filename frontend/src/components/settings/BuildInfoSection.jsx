@@ -8,9 +8,9 @@ import { useTheme } from "../../theme";
  * logs together, and someone filing one should not have to visit two places
  * to answer it.
  *
- * The version is the git ref the image was built from — a release tag, or a
- * branch name for images built from main/testing. The commit is what actually
- * identifies the build; the ref is there to make it readable. A source
+ * The version is the git ref the image was built from: the branch, main or
+ * testing, or a tag when a build is started from one by hand. The commit is
+ * what actually identifies the build; the ref is there to make it readable. A source
  * checkout reports "dev"/"unknown" because nothing stamped it, which is the
  * honest answer rather than a version number that was never true.
  *

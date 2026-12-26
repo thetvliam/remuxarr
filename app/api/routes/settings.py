@@ -3,6 +3,7 @@ Settings API
 ============
 GET  /api/settings               — all settings as a flat dict
 GET  /api/settings/schema        — field metadata for the Settings UI
+GET  /api/settings/languages     — the languages the Review page offers
 GET  /api/settings/export        — settings as a downloadable JSON file
 POST /api/settings/import        — replace settings from an uploaded file
 GET  /api/settings/test-sonarr   — probe the configured Sonarr
@@ -16,7 +17,7 @@ PUT  /api/settings               — bulk update (body = {key: value, ...})
 
 Every literal GET is declared above GET /{key} so the catch-all cannot
 swallow it, and PUT / sits above PUT /{key} for the same reason. Add new
-literal GETs above line 238. POST /clear-database is the exception: it is
+literal GETs above GET /{key} too. POST /clear-database is the exception: it is
 declared below the {key} routes and is safe only because no POST /{key}
 exists — adding one would shadow it.
 

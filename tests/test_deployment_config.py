@@ -105,9 +105,19 @@ What the user guides say (the six tests after the webhook URLs' one), verified b
 Not claimed: a Settings category renamed in the page alone is caught by the
 frontend's tests as well.
 
+What the developer docs list, verified by mutation, 4 applied, 4 killed, all
+four surviving the 4137-test suite with the lists put right: a test module
+dropped from tests/README.md, and one named there that does not exist, by
+test_the_test_readme_names_every_test_module; an endpoint dropped from a route
+module's list, and one listed that does not exist, by
+test_a_route_module_lists_exactly_its_endpoints. GET /api/scan/excluded renamed
+without its list is killed there too, but was already by test_exclude_scan.py.
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
+import ast
+import importlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -757,6 +767,48 @@ def test_building_from_source_says_which_paths_to_change():
                    readme.index("## First-time configuration")]
     missing = [path for path in mapped if f"`{path}`" not in steps]
     assert not missing, f"not said to change: {missing}"
+
+
+def test_the_test_readme_names_every_test_module():
+    """
+    tests/README.md says what each module covers. 23 of 174 had been added
+    without a word there, and nothing noticed.
+    """
+    named = set(re.findall(r"\btest_\w+\.py\b", _read("tests/README.md")))
+    present = {p.name for p in (ROOT / "tests").glob("test_*.py")}
+    assert not present - named, (
+        f"tests/README.md does not say what these cover: {sorted(present - named)}")
+    assert not named - present, (
+        f"tests/README.md names modules that do not exist: {sorted(named - present)}")
+
+
+def _route_modules_with_a_list():
+    """The module name and the endpoints its docstring lists, for each route
+    module whose docstring lists any, one to a line: "GET  /api/scan/status"."""
+    listed = []
+    for path in sorted((ROOT / "app" / "api" / "routes").glob("*.py")):
+        doc = ast.get_docstring(ast.parse(path.read_text())) or ""
+        lines = re.findall(r"^(GET|POST|PUT|DELETE)\s+(/api/\S+)", doc, re.M)
+        if lines:
+            listed.append(pytest.param(path.stem, lines, id=path.stem))
+    return listed
+
+
+@pytest.mark.parametrize("name, listed", _route_modules_with_a_list())
+def test_a_route_module_lists_exactly_its_endpoints(name, listed):
+    """
+    The list at the top of a route module is where its endpoints are looked
+    up. Two of the lists had each missed one. A path parameter's name and a
+    slash at the end do not count.
+    """
+    module = importlib.import_module(f"app.api.routes.{name}")
+
+    def plain(method, path):
+        return method, re.sub(r"\{\w+\}", "{}", path).rstrip("/")
+
+    real = {plain(method, route.path) for route in module.router.routes
+            for method in route.methods}
+    assert {plain(*entry) for entry in listed} == real
 
 
 def test_the_documented_test_counts_are_current():

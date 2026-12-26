@@ -68,10 +68,10 @@ class Settings(BaseSettings):
     # like it had been answered. "dev"/"unknown" are at least honest that
     # nobody stamped them.
     #
-    # VERSION is the git ref the image was built from: a release tag on a
-    # tagged build, otherwise the branch. COMMIT is the full SHA and is the
-    # part that actually identifies a build — the ref is there to make it
-    # readable. Displayed short; kept full so it can be pasted into a
+    # VERSION is the git ref the image was built from: the branch, main for a
+    # release (publish.yml says when it can be a tag). COMMIT is the full SHA
+    # and is the part that actually identifies a build — the ref is there to
+    # make it readable. Displayed short; kept full so it can be pasted into a
     # checkout without ambiguity.
     VERSION: str = "dev"
     COMMIT: str = "unknown"
