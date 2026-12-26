@@ -958,11 +958,12 @@ async def _lost_tags_error(input_path: str, produced_path: str,
             return LOST_PLAY_ORDER
     # A Matroska written as an MP4 holds some of its tags under the MP4's
     # names (mkvtoolnix.mp4_tags), which the job wrote there.
-    kept_as = {}
+    tags = mkvtoolnix.Mp4Tags({}, {})
     if (from_matroska
             and "mp4" in ((output.get("format") or {}).get("format_name") or "")):
-        kept_as = (await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)).kept_as
-    lost = [tag for tag in lost_file_tags(source, output, kept_as) if tag not in dropped]
+        tags = await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)
+    lost = [tag for tag in lost_file_tags(source, output, tags.kept_as, tags.others)
+            if tag not in dropped]
     if lost:
         return f"{LOST_TAGS} It would lose: {', '.join(lost)}."
     return None

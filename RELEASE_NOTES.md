@@ -63,3 +63,4 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - A job that keeps a file as MKV no longer loses a tag that is there more than once, such as a second genre, or replaces the file's own title with a title tag that says something else.
+- An MKV converted to MP4 now keeps its own title, where a title tag that says something else, such as the show's name, used to replace it. A tag the MP4 would lose because it is there more than once, such as a second genre, now counts for **Tags an MP4 Can't Hold**, so by default such a file is left as it is.

@@ -1186,7 +1186,7 @@ def expected_muxer(was: dict, info_before: dict, kept: set[int], retagged: set[i
     return True, f"mkvmerge keeps its {', '.join(gains)} and nothing stops it"
 
 
-def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
+def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, list]:
     """
     Checks 30 and 37, worked out from mkvextract's tags here, not taken
     from app/core/mkvtoolnix.py: what an MP4 made from a Matroska holds of
@@ -1194,18 +1194,21 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     their levels. The show is TITLE at 70; the season PART_NUMBER at 60
     and, with a show or a season, the episode PART_NUMBER at 50, each a
     number, the episode also the track number (none with a season and no
-    episode); the date DATE_RELEASED at 50; and the title TITLE at 50 when
-    it names its level (EPISODE) and the file has no title of its own.
+    episode); the date DATE_RELEASED at 50; and the title the file's own
+    where a TITLE tag says another, else TITLE at 50.
     Any other tag at 50 that names its level (MOVIE/COMMENT) or is in a
     language (TITLE-eng) is held under the name alone, unless the file has
     another value by that name, its own title included.
     Returns (MP4 key: value, None for none), and for each source tag held
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
-    also comes as (level, name, value), for check 33.
+    also comes as (level, name, value), for check 33. Last, every other tag
+    of the file, as (its name as ffprobe would show it, its value): ffprobe
+    shows one of several by a name.
     """
     root = _mkv_xml(path, "tags")
     own, named, said = [], [], {"title": {own_title}} if own_title else {}
+    every = []
     for tag in [] if root is None else root.findall("Tag"):
         targets = tag.find("Targets")
         aims = {c.tag for c in ([] if targets is None else targets) if c.tag.endswith("UID")}
@@ -1221,6 +1224,8 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
         for simple in tag.findall("Simple"):
             value = simple.findtext("String") or ""
             language = simple.findtext("TagLanguage") or "und"
+            if language == "und" and value.strip():
+                every.append((level, kind, simple.findtext("Name") or "", value))
             if level == "50":
                 name = (simple.findtext("Name") or "").lower()
                 full = f"{kind}/{name}".lower() if kind else name
@@ -1241,11 +1246,13 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     episode, title = first("50", "PART_NUMBER", True), first("50", "TITLE")
     series = show is not None or season is not None
     pairs = [(show, "show"), (season, "season_number"), (first("50", "DATE_RELEASED"), "date")]
-    if title is not None and title[1] and not own_title:
+    if title is not None and not own_title:
         pairs.append((title, "title"))
     if series:
         pairs += [(episode, "episode_sort"), (episode, "track")]
     expected, moved = {}, {}
+    if own_title and said["title"] != {own_title}:
+        expected["title"] = own_title
     for o, key in pairs:
         if o is None:
             continue
@@ -1258,7 +1265,9 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     for full, name, value in named:
         if said[name] == {value}:
             moved.setdefault((full, value), (name, value))
-    return expected, moved
+    return expected, moved, [(shown(o), o[3]) for o in every
+                             if (shown(o), o[3]) not in moved
+                             and not _is_mkv_statistic(o[2])]
 
 
 def chapter_name_problems(was_chapters: list[dict], chapters: list[dict],
@@ -2853,11 +2862,14 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     to_mp4 = is_mp4(info_after) and not is_mp4(info_before)
     rel_source = Path(source).relative_to(lib).as_posix()
     was_meta = meta_before(rel_source) if meta_before else None
-    expected_tags, moved = ({}, {})
+    expected_tags, moved, rest = ({}, {}, [])
     if to_mp4 and was_meta is not None and kept_copy is not None:
-        expected_tags, moved = mp4_tag_expectations(
+        expected_tags, moved, rest = mp4_tag_expectations(
             str(kept_copy), (was_meta.get("identity") or {}).get("title"))
     lost = lost_own_tags(info_before, info_after, whole_seconds=is_mp4(info_after), moved=moved)
+    now_held = {k.lower(): "\n".join(v.splitlines()) for k, v in own_tags(info_after).items()}
+    lost += [name for name, value in rest if now_held.get(name) != "\n".join(value.splitlines())
+             and name not in {t.lower() for t in lost}]
     allowed = set()
     if to_mp4 and cfg.get("mp4_lost_tag_handling") == "drop_tags":
         allowed = {t.lower() for t in entry.get("mp4_lost_tags") or []} - {"creation_time"}

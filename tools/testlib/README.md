@@ -289,10 +289,12 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
 37. An MP4 made from a Matroska holds, under the MP4's own names, the
     show (TITLE at level 70), season (PART_NUMBER at 60), episode
     (PART_NUMBER at 50, as the track number too, never the season's),
-    release date (DATE_RELEASED at 50) and, where FFmpeg writes none, the
-    title, read from the Matroska's file-level tags in no language. FFmpeg
-    alone wrote the season's number as the track number and dropped the
-    rest. Check 30 counts these as kept under their MP4 names.
+    release date (DATE_RELEASED at 50) and title, the file's own or, without
+    one, TITLE at 50, read from the Matroska's file-level tags in no
+    language. FFmpeg alone wrote the season's number as the track number,
+    took a TITLE tag before the file's own title, and dropped the rest.
+    Check 30 counts these as kept under their MP4 names, and looks for every
+    other such tag too, as ffprobe shows one of several by a name.
 38. A chapter named in several languages, in a file FFmpeg wrote, carries
     the name in the first language Keep Audio then Keep Subtitle Languages
     names that it has, or its first name. FFmpeg alone took the last.

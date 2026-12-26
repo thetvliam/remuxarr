@@ -22,6 +22,26 @@ suite as it stood (4035 tests), in two runs of several together:
   • one value given twice counted           → one value twice
   • an edition's title passed over          → an edition's title
   • a blank TITLE tag passed over           → a blank title tag
+
+A conversion to MP4 lost the same, and gave an episode its show's title where
+a TITLE tag gives that. The MP4 now gets the file's own title
+(mkvtoolnix.mp4_tags), and a value that would still go counts as lost, though
+ffprobe does not show it: at the scan, for Tags an MP4 Can't Hold, and before
+the file is replaced (probe.lost_file_tags). Verified by mutation, 7 applied,
+7 killed, each surviving the same suite first, but for the tests of two files
+that hold the mapping's whole answer, brought to the new one:
+
+  • the file's own title not written        → loses nothing, two titles
+  • an episode's title written only with
+    its level named                         → the show's after the episode's
+  • the others not looked for by the scan   → counts as lost
+  • nor by the job's check                  → did not know
+  • a blank one looked for                  → a blank one beside it
+  • only the film's own level looked at     → at two levels
+  • one aimed at an edition passed over     → every other tag
+
+One more was already caught, by those two files: a value the MP4 has under
+another name looked for.
 """
 import shutil
 import subprocess
@@ -161,3 +181,95 @@ def test_an_mp4s_comment_can_still_go_back_into_an_mp4_after_a_job(rig):
 
     assert _kt._audio(film) == ["eng"]
     assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == []
+
+
+# ── Jobs that make it an MP4 ─────────────────────────────────────────────────
+
+SHOW = ("TITLE", "The Show", 70, None)
+
+
+@pytest.mark.parametrize("tags, title, expected", [
+    ([_tag("50", "TITLE", "")], "The Film", "The Film"),
+    ([_tag("50", "TITLE", "Another Name")], "The Film", "The Film"),
+    ([_tag("70", "TITLE", "The Show")], "The Episode", "The Episode"),
+    ([_tag("50", "TITLE", "The Episode"), _tag("70", "TITLE", "The Show")], None, "The Episode"),
+    ([_tag("50", "TITLE", "The Film")], "The Film", None),
+], ids=["a blank title tag", "another", "the show's", "the episode's in a tag",
+        "FFmpeg writes it itself"])
+def test_the_title_an_mp4_is_given(tags, title, expected):
+    assert mkv.mp4_tags(_info(*tags, title=title)).metadata.get("title") == expected
+
+
+def test_every_other_tag_of_the_file_is_looked_for():
+    """Not one that is in the MP4 under another name, nor a track's."""
+    found = mkv.mp4_tags(_info(
+        _tag("70", "TITLE", "The Show"), _tag("50", "GENRE", "Drama", aims={"edition"}),
+        _tag("50", "Genre", "Comedy"), _tag("50", "GENRE", "Mix", aims={"track"})))
+    assert found.others == (("genre", "Drama"), ("genre", "Comedy"))
+
+
+@needs_tools
+@pytest.mark.parametrize("tags, title, expected", [
+    ([("TITLE", "&#32;")], "The Film", {"title": "The Film"}),
+    ([SHOW], "The Episode", {"title": "The Episode", "show": "The Show"}),
+    ([("TITLE", "The Episode"), SHOW], None, {"title": "The Episode", "show": "The Show"}),
+    ([("GENRE", "Drama"), ("GENRE", "Drama")], None, {"genre": "Drama"}),
+    ([("GENRE", "&#32;"), ("GENRE", "Drama")], None, {"genre": "Drama"}),
+    ([("GENRE", "Drama&#13;&#10;Comedy")], None, {"genre": "Drama\r\nComedy"}),
+], ids=["a blank title tag", "the show's title", "the show's after the episode's",
+        "one value twice", "a blank one beside it", "Windows line breaks"])
+def test_a_conversion_that_loses_nothing_is_made(rig, tags, title, expected):
+    _kt._set(rig, prefer_mp4_container=True)
+    _film(rig, *tags, title=title)
+
+    jobs, _ = _kt._scan_and_run(rig)
+
+    assert jobs == [("success", None)]
+    held = _kt._file_tags(rig.library / "Film.mp4")
+    assert {k: held.get(k) for k in ("title", "show", "genre") if k in held} == expected
+
+
+TWO_GENRES = [("GENRE", "Drama"), ("GENRE", "Comedy")]
+
+
+@needs_tools
+@pytest.mark.parametrize("tags, title, named", [
+    (TWO_GENRES, None, ["GENRE"]),
+    ([("TITLE", "Another Name")], "The Film", ["TITLE"]),
+    ([("GENRE", "Drama", 70, None), ("GENRE", "Comedy")], None, ["GENRE"]),
+], ids=["two genres", "two titles", "at two levels"])
+def test_a_tag_that_would_go_counts_as_lost(rig, tags, title, named):
+    """ffprobe shows one of them, so it has to be looked for."""
+    _kt._set(rig, prefer_mp4_container=True)
+    film = _film(rig, *tags, title=title)
+    before = _kt._digest(film)
+
+    assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == named
+    assert _kt._scan_and_run(rig)[0] == [("skipped", None)]
+    assert _kt._digest(film) == before
+
+
+@needs_tools
+def test_told_to_drop_them_a_job_converts_with_the_files_own_title(rig):
+    _kt._set(rig, prefer_mp4_container=True, mp4_lost_tag_handling="drop_tags")
+    _film(rig, *TWO_GENRES, ("TITLE", "Another Name"), title="The Film")
+
+    jobs, _ = _kt._scan_and_run(rig)
+
+    assert jobs == [("success", None)]
+    held = _kt._file_tags(rig.library / "Film.mp4")
+    assert (held["title"], held["genre"]) == ("The Film", "Comedy")
+
+
+@needs_tools
+def test_a_job_that_did_not_know_is_stopped(rig, monkeypatch):
+    _kt._set(rig, prefer_mp4_container=True)
+    _kt._not_known_beforehand(monkeypatch)
+    film = _film(rig, *TWO_GENRES)
+    before = _kt._digest(film)
+
+    [(status, error)], _ = _kt._scan_and_run(rig)
+
+    assert status == "failed"
+    assert "It would lose: GENRE." in error
+    assert _kt._digest(film) == before

@@ -248,10 +248,13 @@ class Mp4Tags(NamedTuple):
     back under another name, the tag as ffprobe shows it on the source
     (name lower-cased, value) and the MP4 key and value it comes back as,
     which the checks that refuse a lost tag count as kept
-    (probe.lost_file_tags).
+    (probe.lost_file_tags); and others, every other tag of the file, shown
+    or not, as (name as ffprobe would show it, value), which those checks
+    look for as well, since ffprobe shows one value for a name.
     """
     metadata: dict[str, str]
     kept_as: dict[tuple[str, str], tuple[str, str]]
+    others: tuple[tuple[str, str], ...] = ()
 
 
 def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
@@ -269,9 +272,9 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
     track number is the episode's, or none. A season or episode that is not
     a number is left out, as the MP4 holds a number there.
 
-    The title only where FFmpeg writes none: a TITLE that names its level,
-    in a file with no title of its own (the segment's), which FFmpeg writes
-    otherwise. All of these only from tags in no particular language
+    A file's own title (the segment's) comes before the TITLE at 50. FFmpeg
+    writes it, unless it read a TITLE tag in its place (_title_hidden): then
+    it is written here. All of these only from tags in no particular language
     (TagLanguage und, or none), as one in a language can be a translation.
 
     Then the film's or episode's other tags (level 50) that FFmpeg shows
@@ -304,9 +307,7 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
     show, season = first("70", "TITLE"), number(first("60", "PART_NUMBER"))
     episode = number(first("50", "PART_NUMBER"))
     series = show is not None or season is not None
-    title = first("50", "TITLE")
-    if title is not None and (not title.type or info.title):
-        title = None
+    title = None if info.title else first("50", "TITLE")
     wanted = [(title, "title"), (show, "show"), (season, "season_number"),
               (first("50", "DATE_RELEASED"), "date")]
     if series:
@@ -322,6 +323,8 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
         kept_as.setdefault((_shown_as(tag), tag.value), (key, value))
     if series and episode is None:
         metadata["track"] = ""
+    if _title_hidden(info):
+        metadata["title"] = info.title
 
     values: dict[str, set[str]] = {"title": {info.title}} if info.title else {}
     for tag in info.tags:
@@ -338,7 +341,10 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
             if (name, tag.value) not in kept_as:
                 metadata.setdefault(key, tag.value)
                 kept_as[(name, tag.value)] = (key, tag.value)
-    return Mp4Tags(metadata, kept_as)
+    others = tuple((_shown_as(tag), tag.value) for tag in info.tags
+                   if not tag.aims - {"edition"} and (tag.language or "und") == "und"
+                   and (_shown_as(tag), tag.value) not in kept_as)
+    return Mp4Tags(metadata, kept_as, others)
 
 
 def _title_hidden(info: MatroskaInfo) -> bool:

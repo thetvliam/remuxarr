@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping, NamedTuple
+from typing import Mapping, NamedTuple, Sequence
 
 from app.config import settings as app_settings
 
@@ -368,7 +368,8 @@ def _is_rewritten(name: str) -> bool:
 
 
 def lost_file_tags(source: dict | None, output: dict | None,
-                   kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None) -> list[str]:
+                   kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+                   others: Sequence[tuple[str, str]] = ()) -> list[str]:
     """
     The source's own tags, as ffprobe shows them on the file, that the
     output does not have with the same value, by the source's names. Names
@@ -398,6 +399,11 @@ def lost_file_tags(source: dict | None, output: dict | None,
     season, the episode, the release date, a tag shown with its level or a
     language), and the MP4 key and value it comes back as: kept when the
     output has that.
+
+    others are the rest of that Matroska's tags (mkvtoolnix.Mp4Tags). ffprobe
+    shows the last of several by a name, so a film with two genres lost one
+    in the conversion, and nothing here saw it. They come through XML, which
+    leaves their line breaks plain.
 
     A Matroska's tag in a language that is marked as the default for it is
     shown twice, under its name and under its name with the language (TITLE
@@ -435,7 +441,10 @@ def lost_file_tags(source: dict | None, output: dict | None,
         if moved is not None and kept.get(moved[0]) == moved[1]:
             return False
         return not (name == "creation_time" and _same_second(value, kept.get(name)))
-    return [key for key, value in tags(source).items() if lost(key, value)]
+    unseen = {name for name, value in others
+              if value.strip() and value != kept.get(name)}
+    return [key for key, value in tags(source).items()
+            if lost(key, value) or key.lower() in unseen]
 
 
 def _same_second(made: str, kept: str | None) -> bool:
@@ -534,7 +543,7 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
                 os.unlink(written)
             except OSError:
                 pass
-    return lost_file_tags(probe_data, output, mapped.kept_as)
+    return lost_file_tags(probe_data, output, mapped.kept_as, mapped.others)
 
 
 def creation_time(probe_data: dict | None) -> str | None:
