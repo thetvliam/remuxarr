@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4147 tests across 174 test files, plus 1206 frontend tests under
+4154 tests across 174 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -599,6 +599,10 @@ which is still restored the old way.
 Among other things, CI and the image install the frontend with `npm ci`, from
 a lockfile that matches `package.json`: both ran `npm install`, which ignored
 the lock, and it fell so far behind that `npm ci` refused it.
+It holds the guides to the code too, and `DOCKERHUB.md`, the short version of the
+README that Docker Hub shows, to the README: the same sections, names and compose
+example, links that work from there, and no more than the 25,000 bytes Docker Hub
+takes.
 
 **Sample library** — `test_sample_library.py` runs the real pipeline against a
 fixed set of probed media files (`tests/sample_library/`) and compares against
