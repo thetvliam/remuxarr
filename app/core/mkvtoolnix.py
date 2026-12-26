@@ -112,6 +112,8 @@ class Tag:
     # Its TagLanguage: FFmpeg shows a tag with one other than und under its
     # name and the language (TITLE-eng).
     language: str | None = field(default=None, compare=False)
+    # The UIDs its targets name: two tracks' comments are not one tag twice.
+    uids: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -216,8 +218,9 @@ def read_matroska(path: str) -> MatroskaInfo | None:
     for tag in [] if tags is None else tags.findall("Tag"):
         targets = tag.find("Targets")
         level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
-        aims = frozenset(child.tag[:-3].lower() for child in (targets if targets is not None else [])
-                         if child.tag.endswith("UID"))
+        aimed = [child for child in (targets if targets is not None else [])
+                 if child.tag.endswith("UID")]
+        aims = frozenset(child.tag[:-3].lower() for child in aimed)
         for simple in tag.findall("Simple"):
             name = simple.findtext("Name") or ""
             if is_statistics_tag(name):
@@ -227,7 +230,8 @@ def read_matroska(path: str) -> MatroskaInfo | None:
                              type=(targets.findtext("TargetType") if targets is not None
                                    else None) or None,
                              value=simple.findtext("String") or "",
-                             language=simple.findtext("TagLanguage")))
+                             language=simple.findtext("TagLanguage"),
+                             uids=frozenset(child.text or "" for child in aimed)))
     return MatroskaInfo(tracks=tracks, editions=editions, tags=tuple(found),
                         title=(container.get("properties") or {}).get("title") or None,
                         attachments=tuple((a["id"], a.get("file_name") or "")
@@ -335,6 +339,17 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
                 metadata.setdefault(key, tag.value)
                 kept_as[(name, tag.value)] = (key, tag.value)
     return Mp4Tags(metadata, kept_as)
+
+
+def _title_hidden(info: MatroskaInfo) -> bool:
+    """
+    Whether FFmpeg reads another title than the file's own (the segment's):
+    it takes a TITLE tag in its place, a blank one too, and an episode's then
+    gives way to its show's. One aimed at an edition counts among the file's.
+    """
+    return bool(info.title) and any(
+        tag.name.upper() == "TITLE" and not tag.type and not tag.aims - {"edition"}
+        and tag.value != info.title for tag in info.tags)
 
 
 def _shown_as(tag: Tag) -> str:
@@ -929,6 +944,18 @@ def benefits(info: MatroskaInfo, kept: Sequence[int], retagged: dict[int, str]) 
         reasons.append("ordered, hidden or linked chapters")
     if any(t.level != "50" or t.aims - {"track"} or t.nested for t in info.tags):
         reasons.append("tags at other levels or aimed at chapters")
+    # FFmpeg holds one value for a name, the last it reads.
+    values: dict[tuple[frozenset[str], str], set[str]] = {}
+    for t in info.tags:
+        values.setdefault((t.uids, t.name.upper()), set()).add(t.value)
+    if any(len(said) > 1 for said in values.values()):
+        reasons.append("a tag given more than once")
+    if _title_hidden(info):
+        reasons.append("a title of its own beside a TITLE tag")
+    # It writes the level into the name, MOVIE/COMMENT, which nothing then
+    # reads as a comment (mp4_tags).
+    if any(t.type for t in info.tags):
+        reasons.append("tags that name their level")
     return reasons
 
 
