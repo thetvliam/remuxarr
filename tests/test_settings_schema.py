@@ -65,6 +65,13 @@ Language without choices, or with the regions, by that test as changed; the
 route with the regions, or not declared, which survived, by
 test_the_languages_route_gives_the_choices_without_regions; and the common
 languages left out, already killed by test_language_codes.py.
+
+What two descriptions say came later: the rescan note naming Force Full
+Rescan again, the card it names renamed on the page, and Dry Run Mode's
+exceptions dropped. 3 applied, 3 killed, all three surviving the 4132-test
+suite with the descriptions already corrected. AC3 Forge or a revert refused
+while Dry Run is on was already killed, by the two modules
+test_dry_run_says_what_it_does_not_cover names.
 """
 import re
 from pathlib import Path
@@ -302,7 +309,8 @@ def test_the_container_path_example_is_what_the_translation_does(service):
 #
 # A routine scan skips a file whose size and mtime are unchanged, so a change
 # to a setting the decision engine reads reaches only waiting jobs and files
-# scanned afterwards; the rest keep their result until a Force Full Rescan.
+# scanned afterwards; the rest keep their result until a scan that decides
+# every file again (Re-check Scanned Files, or Force Full Rescan).
 # Reproduced against a real server: with Keep Audio Languages narrowed from
 # English and French to English, a routine scan left a seen file's French
 # track in place and only Force Full Rescan removed it. Nothing said so
@@ -343,6 +351,38 @@ def test_each_of_those_settings_says_it():
 
     assert all(described[key].endswith(RESCAN_NOTE) for key in APPLIES_ON_RESCAN)
     assert all(RESCAN_NOTE not in described[key] for key in NAMING_ONLY)
+
+
+def test_the_note_names_the_card_that_applies_a_change():
+    """
+    The note sent readers to Force Full Rescan for two months after Re-check
+    Scanned Files came, which does the same without probing every file. The
+    card is looked for in the page's source, so renaming it there fails this.
+    """
+    from app.api.routes.settings import RESCAN_NOTE
+
+    named = re.search(r"until you run (.+?) \(Settings, (.+?)\)\.$", RESCAN_NOTE)
+    assert named, "the note no longer says what to run, and where"
+    card, category = named.groups()
+    assert card == "Re-check Scanned Files"
+
+    maintenance = SETTINGS_PAGE.with_name("MaintenanceSection.jsx").read_text()
+    assert re.search(rf"^\s*{re.escape(card)}\n\s*</div>", maintenance, re.M), (
+        f"the Maintenance page has no card called {card}")
+    assert f'label: "{category}"' in SETTINGS_PAGE.read_text()
+
+
+def test_dry_run_says_what_it_does_not_cover():
+    """
+    AC3 Forge and reverts never consult Dry Run, by design (worker.py's
+    _load_job_data): each is started by hand. The setting said no file would
+    be modified, and both change one with it on, as the default settings of
+    test_forge_selection_and_counts.py and test_revert_routes.py already have
+    them do.
+    """
+    text = next(e["description"] for e in SETTINGS_SCHEMA
+                if e["key"] == "dry_run_mode")
+    assert "AC3 Forge and reverting a file are not covered" in text
 
 
 def test_the_settings_page_is_told_which_saves_to_offer_a_recheck_for():

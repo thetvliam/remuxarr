@@ -42,7 +42,10 @@ A job that removed no track can still have changed something a restore
 puts back (restorable_changes); its point stores no tracks. One that lost
 attachments alone, the fonts of a Matroska made an MP4, stores them behind
 a placeholder track (ffmpeg.sidecar_placeholder). These never block a job,
-whatever revert_require_point says.
+whatever revert_require_point says, once the volume is known to be there:
+that is looked at first, before anything is known about what the job
+changed, so with it missing and revert_require_point on every job is
+refused. A full disk stops only a job with something to store.
 
 UNAVAILABLE — the volume is not mounted, the disk is full, FFmpeg failed.
 The user asked for a revert point and the system could not provide one.

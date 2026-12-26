@@ -666,9 +666,9 @@ SETTINGS_SCHEMA = [
         "group":       "Library",
         "label":       "Prefer MP4 Container",
         "type":        "boolean",
-        "description": "Remux to .mp4 when all tracks are compatible. "
-                       "Files with incompatible tracks (DTS, PGS subs, etc.) stay as-is, "
-                       "and so does a Matroska whose chapters set the order it plays in "
+        "description": "Remux to .mp4 when every track kept is compatible. "
+                       "A file that keeps an incompatible track (DTS, PGS subs, etc.) "
+                       "stays in its container, and so does a Matroska whose chapters set the order it plays in "
                        "(ordered chapters), as an MP4 plays straight through. "
                        "An MP4 keeps a Matroska's chapters as one flat list, each "
                        "chapter named in the first language you keep where it has "
@@ -681,9 +681,8 @@ SETTINGS_SCHEMA = [
                        "language's region (en-GB becomes English). It keeps "
                        "which audio track is the default, though Plex ignores "
                        "that and usually starts on the first. "
-                       "When the job also removes a track or a font and "
-                       + mark("Keep Removed Tracks") + " is on, reverting it "
-                       "gives the Matroska all of them back.",
+                       "With " + mark("Keep Removed Tracks") + " on, reverting "
+                       "the conversion gives the Matroska all of them back.",
     },
     {
         "key":         "convert_dolby_vision_to_mp4",
@@ -721,9 +720,8 @@ SETTINGS_SCHEMA = [
                        "it is: nothing is done to it, and History says which "
                        "tags kept it. Convert to MP4 and drop them: the job "
                        "drops exactly those tags, and is refused as before if "
-                       "anything else would be lost; when the job also "
-                       "removes a track and " + mark("Keep Removed Tracks")
-                       + " is on, "
+                       "anything else would be lost; with "
+                       + mark("Keep Removed Tracks") + " on, "
                        "reverting it gives a Matroska its tags back. Keep its "
                        "container: it stays as it is, a Matroska for one, and "
                        "anything else planned for it, such as removing a "
@@ -1012,11 +1010,7 @@ SETTINGS_SCHEMA = [
         "description": "What to do with a kept image-based subtitle track "
                        "(PGS, VOBSUB, DVD/DVB) when "
                        + mark("Extract Subtitles to External SRT") + " is "
-                       "on and it can't be converted to SRT. Only "
-                       "applies going forward — existing items already "
-                       "sitting in manual review for this reason can be "
-                       "resolved in bulk from the Review tab once this is "
-                       "set to Always Keep or Always Remove.",
+                       "on and it can't be converted to SRT.",
     },
     {
         "key":     "font_attachment_handling",
@@ -1098,9 +1092,9 @@ SETTINGS_SCHEMA = [
                        "tracks — volume missing, disk full — fail the job and "
                        "leave the file untouched rather than processing it "
                        "with no way back. Off by default, deliberately: this "
-                       "reads as the safe choice and turns a full disk into "
-                       "every subsequent job failing. Jobs that remove nothing "
-                       "are never affected.",
+                       "reads as the safe choice, but a missing volume then "
+                       "fails every job, one that removes nothing included, "
+                       "and a full disk every job with something to store.",
     },
     # ── Worker ─────────────────────────────────────────────────────────────
     {
@@ -1151,8 +1145,13 @@ SETTINGS_SCHEMA = [
         "group":       "Worker",
         "label":       "Dry Run Mode",
         "type":        "boolean",
-        "description": "Populate the queue with planned actions but do NOT "
-                       "execute FFmpeg or modify any files.",
+        "description": "Show what a job would do to each file, in the Dry "
+                       "Run tab, without changing any of them. Turning this "
+                       "off starts nothing by itself: the previews stay "
+                       "previews, and the next scan queues those files for "
+                       "real. AC3 Forge and reverting a file are not covered: "
+                       "you start those yourself, and they change the file "
+                       "with this on too.",
     },
     # ── Sonarr ─────────────────────────────────────────────────────────────
     {
@@ -1496,9 +1495,15 @@ SETTINGS_SCHEMA = [
 # change to one of these reaches only jobs still waiting (the worker
 # re-decides at pickup, worker._load_job_data) and files scanned afterwards.
 # A file seen before, skipped, processed or held in Review, keeps the result
-# it had until a Force Full Rescan re-decides it. Nothing said so except the
-# Force Full Rescan card itself, so a changed language list appeared to do
+# it had until a scan that decides every file again. Nothing said so except
+# the Force Full Rescan card, so a changed language list appeared to do
 # nothing to the library.
+#
+# The note names Re-check Scanned Files, which decides them from their stored
+# tracks. It named Force Full Rescan, from before the re-check existed, which
+# probes every file and applies a setting no differently: with one setting
+# changed at a time, both planned the same for every file of the test library
+# they were tried on.
 #
 # These are the settings analyze_file reads, less existing_srt_handling:
 # that one only names the subtitles a job extracts, so changing it can make
@@ -1509,7 +1514,8 @@ SETTINGS_SCHEMA = [
 RESCAN_NOTE = (
     " A change reaches files waiting in the queue and any scanned from now "
     "on. Files scanned before, including ones held in Review, keep their "
-    "result until you run Force Full Rescan (Settings, Maintenance & Logs)."
+    "result until you run Re-check Scanned Files (Settings, Maintenance & "
+    "Logs)."
 )
 
 _SCHEMA_BY_KEY = {entry["key"]: entry for entry in SETTINGS_SCHEMA}
