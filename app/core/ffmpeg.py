@@ -21,8 +21,8 @@ from typing import NamedTuple
 from app.config import settings as app_settings
 from app.core import itunes_tags, mkvtoolnix
 from app.core.decision import ProcessingDecision, dropped_covers
-from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, DolbyVision, ProbeError,
-                            dolby_vision, probe_file)
+from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, UNTIMED_IN_AVI, DolbyVision,
+                            ProbeError, dolby_vision, probe_file)
 from app.core.probe import creation_time as source_creation_time
 from app.core.subprocess_runner import (
     STAGING_ACTION,
@@ -346,7 +346,16 @@ def build_ffmpeg_command(
     # presentation times. Packed B-frames, which many Xvid encoders write,
     # are not fixed by this alone: tested on a synthetic file, they also
     # need unpacking (mpeg4_unpack_bframes) in a pass of their own first.
-    genpts = ["-fflags", "+genpts"] if decision.source_container == "avi" else []
+    #
+    # Not for H.264 or HEVC (UNTIMED_IN_AVI). FFmpeg then gives every frame
+    # the time of the one stored after it, so the whole video played a frame
+    # late against its sound. Only one without B-frames is converted
+    # (decision.analyze_file), and its frames are stored in the order they
+    # are shown, so the time each is stored with is the right one.
+    genpts = (["-fflags", "+genpts"]
+              if decision.source_container == "avi"
+              and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)
+              else [])
 
     cmd = [
         app_settings.FFMPEG_PATH,

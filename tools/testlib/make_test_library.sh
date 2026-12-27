@@ -872,8 +872,13 @@ f58() {  # Matroska FFmpeg made of an MP4, whose brands it holds as tags (MAJOR_
     -f mp4 -brand mp42 "$A/f58.mp4"
   "${FF[@]}" -i "$A/f58.mp4" -map 0 -c copy "${MKV[@]}" "$OUT/58 - made from an mp4.mkv"
 }
+f59() {  # H.264 AVI from x264, tagged H264, with B-frames as x264 usually writes them (-bf, as the ultrafast preset turns them off) -> stays AVI, as FFmpeg cannot time those frames for an MP4.
+  local a=(); add a video_in "59 h264 avi with b-frames"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a libmp3lame -b:a 96k \
+    "$OUT/59 - h264 with b-frames.avi"
+}
 
-for n in $(seq -w 1 58); do
+for n in $(seq -w 1 59); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

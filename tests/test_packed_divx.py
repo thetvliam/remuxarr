@@ -11,7 +11,7 @@ back the original; most Plex clients transcode MPEG-4 Part 2 video anyway.
 So such a file is not converted (decided by the user, PARKED 12).
 
 probe.is_packed_divx reads the encoder's signature the way FFmpeg does;
-scanner.packed_divx_for reads it for an AVI with MPEG-4 Part 2 video wherever
+scanner.untimed_bframes_for reads it for an AVI with MPEG-4 Part 2 video wherever
 a decision is made (the scan, the worker at pickup, the queue routes); and
 analyze_file keeps such a file out of MP4 as an incompatible codec does.
 
@@ -35,6 +35,10 @@ whole suite as it stood (2506 tests), which all twelve survived:
   • the tag sentence's hint kept with it    → both reasons
   • it named as the reason with Prefer
     MP4 Container off                       → Prefer MP4 off
+
+Run again, with the same result, when H.264 and HEVC joined packed video in
+scanner.untimed_bframes_for (test_avi_reordered_frames.py). The worker and
+the queue routes read through one line by then, so 11 edits made the 12.
 
 Not mutated: reading the extradata with the packet (dump_extra). libxvid
 writes the signature in both, so no file here tells the two apart.
@@ -99,18 +103,19 @@ def test_only_in_user_data():
 
 
 def test_only_an_avi_with_mpeg4_video_is_read(monkeypatch):
-    """Anything else is not read at all: packing is only read where it
-    stops a conversion doing harm."""
+    """Anything else is not read for packing: it is only read where it stops
+    a conversion doing harm. H.264 and HEVC are read for any B-frames
+    (test_avi_reordered_frames.py)."""
     import app.core.scanner as scanner
 
     read = []
     monkeypatch.setattr(scanner, "is_packed_divx", lambda path, ffmpeg: read.append(path) or True)
     mpeg4 = [{"track_type": "video", "codec": "mpeg4"}]
 
-    assert scanner.packed_divx_for("/x/a.mkv", "mkv", mpeg4) is None
-    assert scanner.packed_divx_for("/x/b.avi", "avi", [{"track_type": "video", "codec": "h264"}]) is None
+    assert scanner.untimed_bframes_for("/x/a.mkv", "mkv", mpeg4) is None
+    assert scanner.untimed_bframes_for("/x/b.avi", "avi", [{"track_type": "video", "codec": "mjpeg"}]) is None
     assert read == []
-    assert scanner.packed_divx_for("/x/c.avi", "avi", mpeg4) is True
+    assert scanner.untimed_bframes_for("/x/c.avi", "avi", mpeg4) is True
     assert read == ["/x/c.avi"]
 
 
@@ -128,8 +133,8 @@ def test_a_packed_avi_is_not_converted(settings):
     settings.update(prefer_mp4_container=True)
     file_info, tracks = _avi(("mp3", "eng"))
 
-    unpacked = analyze_file(file_info, tracks, settings, has_packed_bframes=False)
-    packed = analyze_file(file_info, tracks, settings, has_packed_bframes=True)
+    unpacked = analyze_file(file_info, tracks, settings, has_untimed_bframes=False)
+    packed = analyze_file(file_info, tracks, settings, has_untimed_bframes=True)
 
     assert unpacked.target_container == "mp4"
     assert (packed.should_process, packed.actions, packed.reason) == (False, [], PACKED_REASON)
@@ -141,7 +146,7 @@ def test_one_that_needs_other_changes_gets_them_as_an_avi(settings):
                     keep_default_audio=False)
     file_info, tracks = _avi(("mp3", "eng"), ("mp3", "fre"))
 
-    decision = analyze_file(file_info, tracks, settings, has_packed_bframes=True)
+    decision = analyze_file(file_info, tracks, settings, has_untimed_bframes=True)
 
     assert decision.should_process is True
     assert decision.target_container == "avi"
@@ -155,7 +160,7 @@ def test_with_a_tag_it_cannot_keep_it_says_both(settings):
     settings.update(prefer_mp4_container=True, fix_undefined_language_audio="always_fix")
     file_info, tracks = _avi(("mp3", "und"))
 
-    decision = analyze_file(file_info, tracks, settings, has_packed_bframes=True)
+    decision = analyze_file(file_info, tracks, settings, has_untimed_bframes=True)
 
     assert decision.reason == (PACKED_REASON + " AVI files cannot store language tags, "
                                "so this one's are left as they are.")
@@ -165,7 +170,7 @@ def test_with_prefer_mp4_off_the_packing_is_not_the_reason(settings):
     settings.update(prefer_mp4_container=False, fix_undefined_language_audio="always_fix")
     file_info, tracks = _avi(("mp3", "und"))
 
-    decision = analyze_file(file_info, tracks, settings, has_packed_bframes=True)
+    decision = analyze_file(file_info, tracks, settings, has_untimed_bframes=True)
 
     assert decision.reason == ("AVI files cannot store language tags, so this one's are "
                                "left as they are. Turn on ⟦Prefer MP4 Container⟧ to convert it.")
@@ -255,4 +260,4 @@ def test_the_queue_routes_read_the_packing(rig):
         scanner.queue_single_file(db, str(clip))
         _, _, kwargs = _build_analysis_inputs(db, db.query(MediaFile).one())
 
-    assert kwargs["has_packed_bframes"] is True
+    assert kwargs["has_untimed_bframes"] is True

@@ -67,3 +67,4 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - An FLV whose conversion to MP4 removed a track got a Recycle Bin entry that could never be reverted, and later jobs on the same file could not be reverted either. It gets no entry now, and later jobs get their own. An entry already in your Recycle Bin says why it cannot be used, and the next job that changes the file's tracks replaces it. With **Fail Jobs That Cannot Be Reverted** on, such an FLV is now left as it was.
+- An AVI with H.264 or HEVC video was converted to MP4 with its frames at the wrong times: out of order where the video has B-frames, as most does, and one frame late against the sound where it has none. An AVI with B-frames now stays AVI, and the others are converted correctly. An MP4 already made from such an AVI is not corrected.

@@ -1006,6 +1006,48 @@ def is_packed_divx(path: str, ffmpeg_bin: str | None = None) -> bool | None:
     return has_packed_divx_signature(result.stdout)
 
 
+# Of the video an MP4 takes here (decision.MP4_COMPATIBLE_VIDEO), the codecs
+# whose frames FFmpeg cannot time from an AVI, by the name shown for each. An
+# AVI stores the order of its frames and no presentation time. For the others
+# FFmpeg works the times out from where the B-frames are; for these it does
+# not try (onein_oneout in compute_pkt_fields, libavformat/demux.c, FFmpeg
+# 8.1.3), so frames stored out of display order cannot be put right.
+UNTIMED_IN_AVI = {"h264": "H.264", "hevc": "HEVC"}
+
+
+def has_reordered_frames(path: str, ffprobe_bin: str | None = None) -> bool | None:
+    """
+    Whether the file's first video stream stores frames in another order
+    than they are shown in, as video with B-frames does.
+
+    Read for an AVI whose codec is in UNTIMED_IN_AVI. Such a file is not
+    converted to MP4 (decision.analyze_file): on six seconds of x264's
+    default output, 69 of 150 frames went back in time in the MP4, with
+    -fflags +genpts or without.
+
+    has_b_frames is FFmpeg's count of the frames it has to hold back to show
+    them in order, taken from the stream's headers, or from decoding its
+    first frames where the headers do not say. None when it cannot be read.
+    With no binary given it runs the one REMUXARR_FFPROBE_PATH names.
+    """
+    if ffprobe_bin is None:
+        ffprobe_bin = app_settings.FFPROBE_PATH
+    cmd = [ffprobe_bin, "-v", "error", "-select_streams", "v:0",
+           "-show_entries", "stream=has_b_frames", "-print_format", "json", path]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        logger.warning("Could not read the video of %s for B-frames: %s", path, exc)
+        return None
+    # ffprobe prints an empty object for a file it cannot open.
+    streams = json.loads(result.stdout or "{}").get("streams")
+    if not streams:
+        logger.warning("Could not read the video of %s for B-frames: %s", path,
+                       result.stderr.strip()[:200])
+        return None
+    return streams[0].get("has_b_frames", 0) > 0
+
+
 def is_faststart_mp4(path: str, max_boxes: int = 64) -> bool | None:
     """
     Determine whether an MP4/MOV file has the 'moov' atom before 'mdat'

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4238 tests across 175 test files, plus 1206 frontend tests under
+4251 tests across 176 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -74,6 +74,11 @@ DivX 5 and Xvid encoders wrote them: generated times cannot fix those, so
 the file is not converted. It checks the encoder's signature is read as
 FFmpeg reads it, and that the scan, the worker and the queue routes all
 leave such a file an AVI. Its real-file tests need FFmpeg with libxvid.
+`test_avi_reordered_frames.py` covers H.264 and HEVC in an AVI, whose times
+FFmpeg does not work out at all: with B-frames the file is not converted
+either, and without them it is converted with the times it was stored with. A
+job used to put the first kind's frames out of order and start the second's
+picture a frame late.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the

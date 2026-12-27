@@ -16,7 +16,7 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.sidecar_names import numbered_form
-from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
+from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI
 from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
@@ -567,7 +567,7 @@ def analyze_file(
     subtitle_language_overrides: dict[int, str] | None = None,
     has_faststart: bool | None = None,
     forged_ac3_audio_index: int | None = None,
-    has_packed_bframes: bool | None = None,
+    has_untimed_bframes: bool | None = None,
     has_ordered_chapters: bool | None = None,
 ) -> ProcessingDecision:
     """
@@ -609,9 +609,10 @@ def analyze_file(
         (non-MP4 container, probe failed, or setting disabled).  Only
         relevant for existing MP4 files; new MP4 outputs from a container
         conversion always get +faststart from the FFmpeg command builder.
-    has_packed_bframes : bool | None
-        Whether the file's MPEG-4 Part 2 video has packed B-frames
-        (scanner.packed_divx_for, read from the file like has_faststart).
+    has_untimed_bframes : bool | None
+        Whether an AVI's video has B-frames an MP4 would show at the wrong
+        times (scanner.untimed_bframes_for, read from the file like
+        has_faststart): any in H.264 or HEVC, packed ones in MPEG-4 Part 2.
         True keeps the file out of MP4; None means not read, as for any
         file but an AVI with such video.
     has_ordered_chapters : bool | None
@@ -1638,11 +1639,19 @@ def analyze_file(
     # video first would change its bytes, so a revert could no longer give
     # back the original. The file is left in its container instead, which
     # costs little: most Plex clients transcode MPEG-4 Part 2 video
-    # whatever it is in. packed_holds_container says this alone held a
-    # conversion that would otherwise have happened, for the reason given
-    # when nothing else is to be done.
-    packed_holds_container = bool(has_packed_bframes) and video_audio_ok
-    if has_packed_bframes:
+    # whatever it is in.
+    #
+    # H.264 or HEVC with B-frames in an AVI is kept out for the same reason:
+    # FFmpeg does not work out presentation times for either
+    # (probe.UNTIMED_IN_AVI). MKVToolNix does for H.264, but not for HEVC,
+    # and it would need a second full copy of the file on the way, for the
+    # few files there are.
+    #
+    # untimed_holds_container says this alone held a conversion that would
+    # otherwise have happened, for the reason given when nothing else is to
+    # be done.
+    untimed_holds_container = bool(has_untimed_bframes) and video_audio_ok
+    if has_untimed_bframes:
         video_audio_ok = False
 
     # Dolby Vision video keeps a file out of MP4 unless
@@ -1663,7 +1672,7 @@ def analyze_file(
     # say, so a conversion changed what was seen: a file playing its last
     # ten seconds and then its first ten became one of all thirty in file
     # order, with the first chapter's name on the wrong part. No setting, as
-    # for packed B-frames: such files are few, and what an MP4 would lose is
+    # for those B-frames: such files are few, and what an MP4 would lose is
     # the film as it was cut.
     order_held = bool(has_ordered_chapters)
 
@@ -1720,15 +1729,15 @@ def analyze_file(
 
     target_container = current_container
 
-    packed_holds_container = (packed_holds_container and prefer_mp4
-                              and current_container != "mp4" and not subs_block_mp4)
+    untimed_holds_container = (untimed_holds_container and prefer_mp4
+                               and current_container != "mp4" and not subs_block_mp4)
     # Whether the chapters held a conversion the tracks allowed. Ahead of
     # the two below, whose reasons name a setting: with these chapters,
     # changing it would convert nothing.
     order_holds_container = (order_held and prefer_mp4 and video_audio_ok
                              and not subs_block_mp4)
     # Whether Dolby Vision alone held a conversion that would otherwise
-    # have happened, for the reasons given below, as for packed B-frames.
+    # have happened, for the reasons given below, as for those B-frames.
     dv_holds_container = (dv_held and prefer_mp4 and video_audio_ok and not subs_block_mp4
                           and not order_held)
     # The same for the tags an MP4 cannot hold, under "keep_container".
@@ -2080,7 +2089,8 @@ def analyze_file(
         return ProcessingDecision(
             should_process=False,
             reason=_unchanged_reason(target_container, prefer_mp4,
-                                     packed_holds_container, tag_unwritten,
+                                     video_tracks[0]["codec"] if untimed_holds_container else "",
+                                     tag_unwritten,
                                      dolby_vision if dv_holds_container else "",
                                      lost_in_mp4 if tags_hold_container else (),
                                      order_holds_container),
@@ -2329,18 +2339,20 @@ def _apply_language_override_pass(
 
 
 def _unchanged_reason(target_container: str, prefer_mp4: bool,
-                      packed: bool, tag_unwritten: bool, dolby_vision: str = "",
+                      untimed: str, tag_unwritten: bool, dolby_vision: str = "",
                       held_tags=(), ordered_chapters: bool = False) -> str:
     """
     The reason given when a file is left as it is: what kept it from MP4,
     and a language tag its container could not keep, when either is so.
+    untimed is the video's codec when B-frames an MP4 would show at the
+    wrong times (has_untimed_bframes) alone kept it from MP4, "" otherwise.
     dolby_vision is MediaFile.dolby_vision's profiles when Dolby Vision
     alone kept it from MP4, "" otherwise. held_tags are the file's own tags
     an MP4 cannot hold, when they alone kept it from MP4 under
     mp4_lost_tag_handling "keep_container". ordered_chapters is whether
     chapters that set the order it plays in kept it from MP4.
     """
-    if not (packed or tag_unwritten or dolby_vision or held_tags or ordered_chapters):
+    if not (untimed or tag_unwritten or dolby_vision or held_tags or ordered_chapters):
         return "File already meets all configured criteria — no changes needed."
     name = target_container.upper()
     parts = []
@@ -2351,7 +2363,11 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
                      f"an MP4, so it stays {name}, as "
                      + mark("Tags an MP4 Can't Hold") + " says.")
-    if packed:
+    if untimed in UNTIMED_IN_AVI:
+        parts.append(f"Its {UNTIMED_IN_AVI[untimed]} video has B-frames, and an AVI "
+                     "does not record when each frame is shown, so it cannot be "
+                     f"converted to MP4 correctly and stays {name}.")
+    elif untimed:
         parts.append(f"Its video stores B-frames packed, the way some DivX and Xvid "
                      f"encoders did, which cannot be converted to MP4 correctly, so it "
                      f"stays {name}.")
@@ -2361,7 +2377,7 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
                      "to convert it.")
     if tag_unwritten:
         tags = f"{name} files cannot store language tags, so this one's are left as they are."
-        if not (packed or dolby_vision or held_tags):
+        if not (untimed or dolby_vision or held_tags):
             tags += (f" Turn on {mark('Prefer MP4 Container')} to convert it."
                      if not prefer_mp4 else
                      " Its tracks cannot go into MP4.")

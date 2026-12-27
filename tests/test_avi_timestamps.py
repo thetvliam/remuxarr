@@ -13,7 +13,8 @@ AVI source (ffmpeg.build_ffmpeg_command), the decision carrying the
 container the scan probed (ProcessingDecision.source_container).
 
 Packed B-frames, which many Xvid encoders write, are not fixed by this
-alone, and are not covered here.
+alone, and are not covered here. H.264 and HEVC are not asked for times at
+all (test_avi_reordered_frames.py).
 
 Verified by mutation, 4 applied, 4 killed, each run first against the whole
 suite as it stood (2502 tests), which all four survived:
