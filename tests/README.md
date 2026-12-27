@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4282 tests across 177 test files, plus 1206 frontend tests under
+4292 tests across 177 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -332,7 +332,8 @@ what real jobs are refused over, and that the check, which runs FFmpeg, never
 runs while a write is held. `test_mp4_tags_shown_twice.py` covers the tags
 FFmpeg shows with their level or a language (`MOVIE/COMMENT`, `TITLE-eng`),
 which an MP4 holds under the plain name: written there by real jobs, and still
-lost where the file has another value by that name.
+lost where the file has another value by that name. A show's title is not such a
+value for an episode's, as the MP4 holds it as its show.
 `test_mp4_tag_handling.py` covers Tags an MP4 Can't Hold: each of its three
 choices for a Matroska Prefer MP4 Container would convert, a file already MP4
 and one that would lose its date left as they are whatever it says, and a

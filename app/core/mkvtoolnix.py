@@ -291,7 +291,10 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
     Not where the file has another value by that name: titles in two
     languages, or one that differs from the file's own. One of them would
     go, and FFmpeg may not even show which: it shows a TITLE tag in place of
-    the file's own title.
+    the file's own title. The show's title is no such value, as the MP4 has it
+    as its show: counted as one, it left an episode alone over a title that is
+    the file's own as well. Any other TITLE is, a second show's or a season's
+    too, as the MP4 has no place for it.
     """
     if info is None:
         return Mp4Tags({}, {})
@@ -328,7 +331,7 @@ def mp4_tags(info: MatroskaInfo | None) -> Mp4Tags:
 
     values: dict[str, set[str]] = {"title": {info.title}} if info.title else {}
     for tag in info.tags:
-        if not tag.aims - {"edition"}:
+        if tag is not show and not tag.aims - {"edition"}:
             values.setdefault(tag.name.lower(), set()).add(tag.value)
     for tag in info.tags:
         key = tag.name.lower()

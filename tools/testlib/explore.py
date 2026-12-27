@@ -1200,7 +1200,8 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
     where a TITLE tag says another, else TITLE at 50.
     Any other tag at 50 that names its level (MOVIE/COMMENT) or is in a
     language (TITLE-eng) is held under the name alone, unless the file has
-    another value by that name, its own title included.
+    another value by that name, its own title included and the show's, which
+    has a key of its own, not.
     Returns (MP4 key: value, None for none), and for each source tag held
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
@@ -1209,16 +1210,15 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
     show it, its value): ffprobe shows one of several by a name.
     """
     root = _mkv_xml(path, "tags")
-    own, named, said = [], [], {"title": {own_title}} if own_title else {}
-    every = []
+    own, named, every = [], [], []
+    texts, the_show = [], None
     for tag in [] if root is None else root.findall("Tag"):
         targets = tag.find("Targets")
         aims = {c.tag for c in ([] if targets is None else targets) if c.tag.endswith("UID")}
         # FFmpeg shows a tag aimed at an edition among the file's own.
         if aims <= {"EditionUID"}:
-            for simple in tag.findall("Simple"):
-                said.setdefault((simple.findtext("Name") or "").lower(), set()).add(
-                    simple.findtext("String") or "")
+            texts += [(simple, (simple.findtext("Name") or "").lower(),
+                       simple.findtext("String") or "") for simple in tag.findall("Simple")]
         if aims:
             continue
         level = (targets.findtext("TargetTypeValue") if targets is not None else None) or "50"
@@ -1236,6 +1236,12 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
             if simple.find("Simple") is not None or not value.strip() or language != "und":
                 continue
             own.append((level, kind, simple.findtext("Name") or "", value))
+            if the_show is None and (level, simple.findtext("Name")) == ("70", "TITLE"):
+                the_show = simple
+    said = {"title": {own_title}} if own_title else {}
+    for simple, name, value in texts:
+        if simple is not the_show:
+            said.setdefault(name, set()).add(value)
 
     def first(level, name, digits=False):
         found = next((o for o in own if o[0] == level and o[2] == name), None)
@@ -1253,7 +1259,7 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
     if series:
         pairs += [(episode, "episode_sort"), (episode, "track")]
     expected, moved = {}, {}
-    if own_title and said["title"] != {own_title}:
+    if own_title and any(name == "title" and value != own_title for _, name, value in texts):
         expected["title"] = own_title
     for o, key in pairs:
         if o is None:

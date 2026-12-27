@@ -214,7 +214,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     the default for that language, which MKVToolNix leaves out of what it
     writes; the first counts as kept where the second is. In an MP4 a tag
     shown with its level (`MOVIE/COMMENT`) or a language counts as kept
-    under the plain name, unless the file has another value by that name,
+    under the plain name, unless the file has another value by that name (the
+    show's title is not one, as the MP4 has it as its show: file 62),
     and `MOVIE/ENCODER` is left out as `encoder` is (files 54 and 55). A
     conversion to MP4 under Tags an MP4 Can't Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never

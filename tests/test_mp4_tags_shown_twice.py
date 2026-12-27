@@ -24,6 +24,12 @@ What really goes still counts: a tag beside another of its name that says
 something else, where FFmpeg may not even show the one that goes, as it shows
 a TITLE tag in place of the file's own title.
 
+The show's title was taken for such another (PARKED 115), though the MP4 has it
+as its show. An episode with its title as the file's own and in a tag naming
+its level or a language was left alone, and so was a film in a collection. One
+with its title in English alone was too, and converted without its tags it had
+no title at all.
+
 Verified by mutation, 14 applied, 14 killed. Ten survived the suite as it
 stood (3890 tests). Four were killed there already, by test_mp4_from_matroska's
 and test_mp4_tag_loss's own cases: another value, and the file's own title, not
@@ -46,6 +52,17 @@ already placed taken again, which only those see.
   • the encoder passed over by its whole
     name only, or still looked for in a
     file with nothing else                  → passed over with its level
+
+Four more for the show's title, all surviving the whole suite as it stood
+(4282 tests), three of them in one run together:
+
+  • it counted as another title             → the mapping, and converted
+  • any show's title passed over, the one
+    in the MP4 or not                       → a second show's, and one in a
+                                              language
+  • the first passed over in any language,
+    though only one in none is the MP4's    → a show's in a language
+  • a season's passed over too              → a season's, both tests
 """
 import shutil
 import subprocess
@@ -117,6 +134,35 @@ def test_nothing_is_said_of_one_beside_another_or_not_the_films(tags, title):
     assert not {name for name, _ in found.kept_as} - {"title"}
     # A title may be written: the file's own, or the one in no language.
     assert set(found.metadata) <= {"title"}
+
+
+SHOW = _tag("70", "TITLE", "The Show", "COLLECTION")
+
+
+@pytest.mark.parametrize("tag, title, shown", [
+    (_tag("50", "TITLE", "The Episode", "EPISODE"), "The Episode", "episode/title"),
+    (_tag("50", "TITLE", "The Episode", "EPISODE", language="eng"), "The Episode",
+     "episode/title-eng"),
+    (_tag("50", "TITLE", "The Episode", language="eng"), None, "title-eng"),
+], ids=["naming its level", "in English too", "in English alone"])
+def test_the_shows_title_is_not_another(tag, title, shown):
+    """The MP4 has it as its show, so the episode's is the only title."""
+    tags = mkv.mp4_tags(_info(SHOW, tag, title=title))
+    assert (tags.metadata["title"], tags.metadata["show"]) == ("The Episode", "The Show")
+    assert tags.kept_as[(shown, "The Episode")] == ("title", "The Episode")
+
+
+@pytest.mark.parametrize("others", [
+    [SHOW, _tag("70", "TITLE", "Another Show", language="eng")],
+    [_tag("70", "TITLE", "The Show", language="eng")],
+    [SHOW, _tag("60", "TITLE", "Season Two", language="eng")],
+], ids=["a second show's", "a show's in a language", "a season's"])
+def test_a_title_the_mp4_has_no_place_for_still_is(others):
+    """Each would go, and with the levels not named FFmpeg shows only the
+    last title in a language, so the episode's has to be what says so."""
+    episode = _tag("50", "TITLE", "The Episode", language="eng")
+    tags = mkv.mp4_tags(_info(*others, episode, title="The Episode"))
+    assert ("title-eng", "The Episode") not in tags.kept_as
 
 
 # ── The program that wrote an earlier copy ───────────────────────────────────
@@ -225,6 +271,58 @@ def test_a_title_that_would_go_leaves_the_file_alone(rig, titles, own, marked, s
     assert status == "skipped"
     assert film.read_bytes() == before
     assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == lost
+
+
+def _levelled(rig, *tags, own=""):
+    """A Matroska with the file's own title and a tag for each (level, its
+    name or none, name, value, language)."""
+    made = _kt._file(rig.library.parent / "made.mkv", "matroska")
+    film = rig.library / "Film.mkv"
+    xml = rig.library.parent / "tags.xml"
+    xml.write_text("<Tags>" + "".join(
+        f"<Tag><Targets><TargetTypeValue>{level}</TargetTypeValue>"
+        + (f"<TargetType>{kind}</TargetType>" if kind else "")
+        + f"</Targets><Simple><Name>{name}</Name><String>{value}</String>"
+          f"<TagLanguage>{language}</TagLanguage></Simple></Tag>"
+        for level, kind, name, value, language in tags) + "</Tags>")
+    subprocess.run(["mkvmerge", "-q", "-o", str(film), "--title", own, "--no-global-tags",
+                    "--global-tags", str(xml), str(made)], check=True)
+    return film
+
+
+@needs_tools
+@pytest.mark.parametrize("own, tags, shown, show", [
+    ("The Episode", [(70, "COLLECTION", "TITLE", "The Show", "und"),
+                     (50, "EPISODE", "TITLE", "The Episode", "und")], "EPISODE/TITLE", "The Show"),
+    ("", [(70, None, "TITLE", "The Show", "und"),
+          (50, None, "TITLE", "The Episode", "eng")], "TITLE-eng", "The Show"),
+    ("The Episode", [(70, "COLLECTION", "TITLE", "A Saga", "und"),
+                     (50, "MOVIE", "TITLE", "The Episode", "und")], "MOVIE/TITLE", "A Saga"),
+], ids=["an episode titled twice", "one titled in English alone", "a film in a collection"])
+def test_a_title_beside_the_shows_is_converted(rig, own, tags, shown, show):
+    _kt._set(rig, prefer_mp4_container=True)
+    film = _levelled(rig, *tags, own=own)
+    assert _pb._shown(film)[shown] == "The Episode"
+
+    assert _kt._scan_and_run(rig)[0] == [("success", None)]
+
+    assert _own(_as_mp4(rig)) == {"title": "The Episode", "show": show}
+
+
+@needs_tools
+def test_a_seasons_title_leaves_the_file_alone(rig):
+    """FFmpeg shows only the episode's: both are TITLE-eng."""
+    _kt._set(rig, prefer_mp4_container=True)
+    film = _levelled(rig, (70, None, "TITLE", "The Show", "und"),
+                     (60, None, "TITLE", "Season Two", "eng"),
+                     (50, None, "TITLE", "The Episode", "eng"), own="The Episode")
+    assert _pb._shown(film)["TITLE-eng"] == "The Episode"
+    before = film.read_bytes()
+
+    [(status, _)] = _kt._scan_and_run(rig)[0]
+
+    assert status == "skipped"
+    assert film.read_bytes() == before
 
 
 @needs_tools

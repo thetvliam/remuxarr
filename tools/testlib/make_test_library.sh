@@ -890,8 +890,14 @@ f61() {  # The same in HEVC, tagged H265. FFmpeg writes it back without start co
     -g 48 -x265-params log-level=error:bframes=0 -tag:v H265 -c:a ac3 \
     "$OUT/61 - hevc without b-frames.avi"
 }
+f62() {  # Matroska series episode whose title is both the file's own and a tag that names its level (EPISODE/TITLE), beside the show's (COLLECTION/TITLE), and a German track to drop. The show's counted as another title for the MP4, which holds it as its show, so the file was left alone as losing the episode's.
+  local a=(); add a video_in "62 episode titled twice"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac "$A/f62.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/62 - episode titled twice.mkv" --title "The Episode" \
+    --global-tags "$A/f42_tags.xml" --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f62.mkv"
+}
 
-for n in $(seq -w 1 61); do
+for n in $(seq -w 1 62); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
