@@ -18,8 +18,9 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
   comment, one whose title and comment are in English, one whose German AC3
   is like the track AC3 Forge makes of the English one, an MP4 tagged like an
-  iTunes series episode, with two genres and episode 300, an audio-only file
-  and a zero-byte one.
+  iTunes series episode, with two genres and episode 300, a Matroska FFmpeg
+  made of an MP4, with that file's brands as tags, an audio-only file and a
+  zero-byte one.
   Some files are put together with mkvmerge or edited with mkvpropedit, as
   FFmpeg cannot write what they hold, so building the library needs MKVToolNix
   as well. A
@@ -205,7 +206,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     in capitals and an MP4 in lower case, with the same value. An MP4's
     brand (`major_brand`, `minor_version`, `compatible_brands`) and
     `encoder` and `software`, which muxers write for themselves, are left
-    out, and `creation_time` counts as kept in the same second in an MP4,
+    out, also where a Matroska holds them as tags of its own (file 58 has
+    the brands of the MP4 it was made from), and `creation_time` counts as kept in the same second in an MP4,
     which holds whole seconds. FFmpeg shows a Matroska's tag in a language
     twice, as `TITLE` and `TITLE-eng`, when the file spells out that it is
     the default for that language, which MKVToolNix leaves out of what it

@@ -42,6 +42,18 @@ that hold the mapping's whole answer, brought to the new one:
 
 One more was already caught, by those two files: a value the MP4 has under
 another name looked for.
+
+The tags every muxer writes for itself (probe.REWRITTEN_TAGS) were then looked
+for with the others. A Matroska that FFmpeg had made from an MP4 holds that
+file's brands as tags, one from an AVI its software, and neither became an MP4
+any more: left alone, or, with no tag of its own to look for beforehand, a job
+that failed. Verified by mutation, 2 applied, 2 killed, both surviving the
+whole suite as it stood (4156 tests):
+
+  • them looked for again                   → the brands of the MP4, both, and
+                                              the program that wrote it, both
+  • passed over by their whole name only    → the program that wrote it, one
+                                              naming its level
 """
 import shutil
 import subprocess
@@ -227,6 +239,45 @@ def test_a_conversion_that_loses_nothing_is_made(rig, tags, title, expected):
     assert jobs == [("success", None)]
     held = _kt._file_tags(rig.library / "Film.mp4")
     assert {k: held.get(k) for k in ("title", "show", "genre") if k in held} == expected
+
+
+def _converts(rig, film):
+    """Whether no tag of the film counts as lost, and a job makes it an MP4."""
+    _kt._set(rig, prefer_mp4_container=True)
+    assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == []
+    assert _kt._scan_and_run(rig)[0] == [("success", None)]
+    return _kt._audio(rig.library / "Film.mp4") == ["eng"]
+
+
+@needs_tools
+@pytest.mark.parametrize("title", ["A Film", ""], ids=["with a title", "with no tag of its own"])
+def test_the_brands_of_the_mp4_it_was_made_from_are_not_lost(rig, title):
+    """FFmpeg gives them to a Matroska as tags, and the next MP4 has its own.
+    Without a title the scan has nothing to look for, so only the job's own
+    check saw them."""
+    made = _kt._file(rig.library.parent / "made.mp4", "mp4",
+                     extra=["-brand", "mp42", "-metadata", f"title={title}"])
+    film = rig.library / "Film.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(made), "-map", "0", "-c", "copy", str(film)],
+                   check=True)
+    held = _kt._file_tags(film)
+    assert (held["major_brand"], held.get("title", "")) == ("mp42", title)
+
+    assert _converts(rig, film)
+
+    assert _kt._file_tags(rig.library / "Film.mp4")["major_brand"] == "isom"
+
+
+@needs_tools
+@pytest.mark.parametrize("tags", [
+    [("SOFTWARE", "MEncoder")],
+    [("SOFTWARE", "MEncoder", 50, "MOVIE"), ("SOFTWARE", "Lavf62.12.103")],
+], ids=["from an AVI", "one naming its level"])
+def test_the_program_that_wrote_it_is_not_lost(rig, tags):
+    """FFmpeg gives a Matroska made from an AVI that file's as SOFTWARE."""
+    film = _film(rig, *tags, title="A Film")
+
+    assert _converts(rig, film)
 
 
 TWO_GENRES = [("GENRE", "Drama"), ("GENRE", "Comedy")]

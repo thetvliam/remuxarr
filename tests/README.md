@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4156 tests across 174 test files, plus 1206 frontend tests under
+4160 tests across 174 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -79,7 +79,8 @@ chapters set its order is left as it was. `test_matroska_tag_values.py` covers
 what FFmpeg and ffprobe show one of: a tag given more than once, and the file's
 own title beside a `TITLE` tag. Real jobs keep them all in a Matroska,
 and an MP4 gets the file's own title, with whatever it cannot hold counted as
-lost. `test_mp4_from_matroska.py` covers what else a Matroska written as an MP4
+lost, but not what every program that writes a file writes for itself, such as
+the brands of an MP4 that FFmpeg made a Matroska of. `test_mp4_from_matroska.py` covers what else a Matroska written as an MP4
 keeps: its show, season, episode, title and date under the MP4's own names, and
 one name for a chapter that has several. `test_itunes_tags.py` covers an MP4's own tags as they are in the file,
 of which FFmpeg drops or changes some and ffprobe shows some: a job, an AC3

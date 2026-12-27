@@ -1203,8 +1203,8 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
     also comes as (level, name, value), for check 33. Last, every other tag
-    of the file, as (its name as ffprobe would show it, its value): ffprobe
-    shows one of several by a name.
+    of the file but _FILE_TAGS_NOT_COMPARED, as (its name as ffprobe would
+    show it, its value): ffprobe shows one of several by a name.
     """
     root = _mkv_xml(path, "tags")
     own, named, said = [], [], {"title": {own_title}} if own_title else {}
@@ -1267,6 +1267,7 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, 
             moved.setdefault((full, value), (name, value))
     return expected, moved, [(shown(o), o[3]) for o in every
                              if (shown(o), o[3]) not in moved
+                             and o[2].lower() not in _FILE_TAGS_NOT_COMPARED
                              and not _is_mkv_statistic(o[2])]
 
 

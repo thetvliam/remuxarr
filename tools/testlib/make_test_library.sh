@@ -865,8 +865,15 @@ f57() {  # MP4 tagged like an iTunes series episode, with tags FFmpeg cannot wri
     -f mp4 "$A/f57.mp4"
   "$PYTHON" "$SCRIPT_DIR/make_itunes.py" "$A/f57.mp4" "$A/cover.jpg" "$OUT/57 - itunes episode.mp4"
 }
+f58() {  # Matroska FFmpeg made of an MP4, whose brands it holds as tags (MAJOR_BRAND mp42, COMPATIBLE_BRANDS), with no title. Every MP4 a job writes has brands of its own, so a job counted these as lost and failed. Without a title the file has no tag of its own, and nothing is looked for before the job; one with a title was left alone, which no check here sees. German stereo to drop.
+  local a=(); add a video_in "58 made from an mp4"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 \
+    -f mp4 -brand mp42 "$A/f58.mp4"
+  "${FF[@]}" -i "$A/f58.mp4" -map 0 -c copy "${MKV[@]}" "$OUT/58 - made from an mp4.mkv"
+}
 
-for n in $(seq -w 1 57); do
+for n in $(seq -w 1 58); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

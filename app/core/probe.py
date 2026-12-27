@@ -404,7 +404,10 @@ def lost_file_tags(source: dict | None, output: dict | None,
     others are the rest of that Matroska's tags (mkvtoolnix.Mp4Tags). ffprobe
     shows the last of several by a name, so a film with two genres lost one
     in the conversion, and nothing here saw it. They come through XML, which
-    leaves their line breaks plain.
+    leaves their line breaks plain. REWRITTEN_TAGS are passed over among them
+    as well: a Matroska FFmpeg made from an MP4 holds that file's brands as
+    tags, and one from an AVI its "software", and neither became an MP4 while
+    they were counted here.
 
     A Matroska's tag in a language that is marked as the default for it is
     shown twice, under its name and under its name with the language (TITLE
@@ -443,7 +446,7 @@ def lost_file_tags(source: dict | None, output: dict | None,
             return False
         return not (name == "creation_time" and _same_second(value, kept.get(name)))
     unseen = {name for name, value in others
-              if value.strip() and value != kept.get(name)}
+              if value.strip() and not _is_rewritten(name) and value != kept.get(name)}
     return [key for key, value in tags(source).items()
             if lost(key, value) or key.lower() in unseen]
 
