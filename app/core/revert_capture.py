@@ -47,7 +47,10 @@ that is looked at first, before anything is known about what the job
 changed, so with it missing and revert_require_point on every job is
 refused. A full disk stops only a job with something to store.
 
-UNAVAILABLE — the volume is not mounted, the disk is full, FFmpeg failed.
+UNAVAILABLE — the volume is not mounted, the disk is full, FFmpeg failed,
+or a track went from an original the app cannot write back, an FLV
+(revert_restore.unwritable_reason): its tracks could be stored, and no
+revert could ever use them. One that lost no track is IMPOSSIBLE, above.
 The user asked for a revert point and the system could not provide one.
 That is what revert_require_point governs: leave it off and the job
 proceeds without a revert point, turn it on and the job refuses while the
@@ -76,7 +79,7 @@ from app.core.probe import (
 )
 from app.core.recycle import SIDECAR_SUFFIX, recycle_dir_status
 from app.core.revert import build_manifest, match_streams, positional_pairs
-from app.core.revert_restore import revert_blocked_reason
+from app.core.revert_restore import revert_blocked_reason, unwritable_reason
 
 logger = logging.getLogger(__name__)
 
@@ -130,9 +133,9 @@ def _load_existing_point(file_id: int, current_path: str) -> _ExistingPoint | No
     it rather than adding another — see the module docstring.
 
     A point that cannot be built on — older manifest layout, unreadable
-    JSON, sidecar gone from the volume, or a fingerprint that no longer
-    matches the file — comes back with manifest=None rather than as
-    nothing at all.
+    JSON, sidecar gone from the volume, an original the app cannot write
+    back, or a fingerprint that no longer matches the file — comes back
+    with manifest=None rather than as nothing at all.
 
     The fingerprint check is the one that stops a point being extended
     onto content it does not describe, and it covers two quite different
@@ -186,6 +189,17 @@ def _load_existing_point(file_id: int, current_path: str) -> _ExistingPoint | No
             logger.warning(
                 "Revert point %d uses manifest version %r, not %r; replacing it",
                 point.id, manifest.get("version"), MANIFEST_VERSION,
+            )
+            return _ExistingPoint(point.id, point.sidecar_path)
+
+        # An older version made one for an FLV that lost a track. Extended,
+        # it took in every later job on the MP4 as well, and none of them
+        # could be reverted.
+        problem = unwritable_reason(point.original_container)
+        if problem:
+            logger.warning(
+                "Revert point %d can never be used (%s); replacing it",
+                point.id, problem,
             )
             return _ExistingPoint(point.id, point.sidecar_path)
 
@@ -911,6 +925,13 @@ async def capture(
                 replaces_point_id=existing.point_id if existing else None,
                 replaces_sidecar_path=existing.sidecar_path if existing else None,
             ), None
+
+        # UNAVAILABLE, and said before anything is stored. Only now that a
+        # track is known to be lost: a conversion that lost none has nothing
+        # to refuse over, and went its way above.
+        problem = unwritable_reason(container)
+        if problem:
+            raise _Unavailable(problem)
 
         # Where each lost stream can be read from RIGHT NOW. Streams this
         # job destroyed are still in the file it was handed (input 0, at

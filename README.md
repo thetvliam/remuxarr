@@ -449,7 +449,9 @@ the next free number too, because the name can belong to another subtitle
 extracted from the same video.
 
 **Limitations worth knowing.** A file converted from FLV cannot be reverted,
-as Remuxarr does not write FLV. Matroska cover art comes back as the attachment it was, but after the
+as Remuxarr does not write FLV, so the conversion gets no Recycle Bin entry.
+With **Fail Jobs That Cannot Be Reverted** on, an FLV that would lose a track
+fails instead and is left as it was. Matroska cover art comes back as the attachment it was, but after the
 file's other attachments, so a cover that came before a font now follows it;
 the order of attachments makes no difference to playback. In an MP4 with a timecode
 track, the track comes back as the last one. And an MP4 whose Dolby Vision

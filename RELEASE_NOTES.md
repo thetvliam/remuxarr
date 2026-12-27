@@ -63,3 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Added
 
 - **Remove Undefined Audio** and **Remove Undefined Subtitles**, in **Settings → Library & Processing**, remove the tracks with no language from a file that has a language you keep, or only from one that has every language you keep. Both are off to begin with. After turning one on, press **Re-check Scanned Files** for the files already in your library.
+
+## Fixed
+
+- An FLV whose conversion to MP4 removed a track got a Recycle Bin entry that could never be reverted, and later jobs on the same file could not be reverted either. It gets no entry now, and later jobs get their own. An entry already in your Recycle Bin says why it cannot be used, and the next job that changes the file's tracks replaces it. With **Fail Jobs That Cannot Be Reverted** on, such an FLV is now left as it was.

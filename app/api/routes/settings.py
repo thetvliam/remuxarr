@@ -1154,7 +1154,9 @@ SETTINGS_SCHEMA = [
                        "with no way back. Off by default, deliberately: this "
                        "reads as the safe choice, but a missing volume then "
                        "fails every job, one that removes nothing included, "
-                       "and a full disk every job with something to store.",
+                       "and a full disk every job with something to store. An "
+                       "FLV that would lose a track fails as well, every time, "
+                       "as Remuxarr cannot write an FLV back.",
     },
     # ── Worker ─────────────────────────────────────────────────────────────
     {

@@ -68,6 +68,7 @@ from app.core.ffmpeg import (
     build_restore_command,
     copy_cover_out,
     lost_encoder_delays,
+    output_muxer,
     restore_layout,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
@@ -162,6 +163,25 @@ def restore_destination(original_path: str, current_path: str) -> str:
             + os.path.splitext(original_path)[1])
 
 
+def unwritable_reason(container: str | None) -> str | None:
+    """
+    Why an original in this container cannot be put back, or None.
+
+    Its container is one FFmpeg is given no muxer for (ffmpeg.output_muxer),
+    which of the files Remuxarr takes is only an FLV. A restore refuses it
+    (ffmpeg.restore_layout), so a revert point for one is no use to
+    anybody: capture makes none, builds on none made before it knew that,
+    and the list offers no revert for those.
+
+    None is not known rather than not writable, and the restore says what
+    is wrong with such a point.
+    """
+    if container is None or output_muxer(container) is not None:
+        return None
+    return (f"Remuxarr cannot write {container.upper()} files, so the original "
+            f"cannot be put back.")
+
+
 def restore_blocked_reason(point, path: str,
                            manifest: dict | None = None) -> str | None:
     """
@@ -173,15 +193,17 @@ def restore_blocked_reason(point, path: str,
     Revert on entries the revert then refuses, so the button appears
     broken rather than the file appearing changed.
 
-    Adds one check to revert_blocked_reason: that the destination, when it
-    is not the file itself, is free. Something already there is a file the
-    user has, and the staged write would replace it without asking. The
-    message leads with the name because the failure toast keeps only the
-    first 60 characters.
+    Adds two checks to revert_blocked_reason: that the original is in a
+    container the app can write (unwritable_reason), and that the
+    destination, when it is not the file itself, is free. Something already
+    there is a file the user has, and the staged write would replace it
+    without asking. The message leads with the name because the failure
+    toast keeps only the first 60 characters.
 
     Cheap enough to run per row: a few stats, no probing.
     """
-    problem = revert_blocked_reason(point, path)
+    problem = (unwritable_reason(point.original_container)
+               or revert_blocked_reason(point, path))
     if problem:
         return problem
 
