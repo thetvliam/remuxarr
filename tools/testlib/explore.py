@@ -2377,8 +2377,11 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
 
     # 9. A point exactly when one should be: when a held track was lost, or
     # the job changed something a revert puts back (restorable_changes).
+    # Asked of a file any job succeeded on, however its last one ended: a
+    # question answered after the job has the file decided again, and that
+    # ends as skipped when nothing is left to do, with the point still due.
     for e in files:
-        processed = bool(e["jobs"]) and e["jobs"][-1] == "success"
+        processed = "success" in e["jobs"]
         has = e["id"] in with_point
         wanted = bool(e.get("lost_tracks") or e.get("lost_attachments") or e.get("restorable"))
         if not enabled:
@@ -2401,7 +2404,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                      "a revert point was recorded though no track was lost and nothing a "
                      "revert puts back changed")
         elif has and not processed:
-            find(9, e["file"], f"a revert point for a file whose job ended {e['jobs'][-1:]}")
+            find(9, e["file"], f"a revert point for a file no job succeeded on: {e['jobs']}")
     if not points:
         return 0
 

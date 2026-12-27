@@ -376,7 +376,9 @@ restored through the app's own `restore_revert_point`, and:
    flags or place. Worked out from the two probes (`restorable_changes`),
    not from the app's own reasons. Such a point stores no tracks; file 43,
    converted to MP4 with nothing dropped, gets one. Faststart alone does
-   not count. With revert off, no file has one.
+   not count. With revert off, no file has one. Asked of every file a job
+   succeeded on, however its last one ended: a question answered after the
+   job can add one that ends as skipped, and the point is still due.
 10. Every restore succeeds, onto the original name and extension, and a
     converted output goes away.
 11. The restored file matches the original stream for stream (type, codec
