@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4160 tests across 174 test files, plus 1206 frontend tests under
+4232 tests across 175 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -37,7 +37,7 @@ their own processes match on an argument unique to the run.
 
 **The decision engine** — `test_decision.py`, `test_subtitle_language_path.py`,
 `test_command_and_pure_functions.py`, `test_undefined_audio_fix_keep.py`,
-`test_language_answers_keep.py`. `analyze_file()` decides what happens to
+`test_language_answers_keep.py`, `test_remove_undefined_tracks.py`. `analyze_file()` decides what happens to
 every file; these take plain dicts in and assert on a plain dataclass out, so
 they need no ffmpeg, no database and no real files, and run in about a
 second together. Most are tied to a specific incident from this project's development —
@@ -52,6 +52,11 @@ tags: it is judged by the keep list as the language it will be tagged, and
 each test decides a file, applies the plan and decides again, which must find
 nothing to do. Judged as untagged, it used to be kept, tagged, and removed by
 the next scan.
+`test_remove_undefined_tracks.py` covers Remove Undefined Audio and Remove
+Undefined Subtitles: when a file has enough of what the user keeps for a track
+with no language to go, what does not count (a commentary, a forced subtitle,
+one being removed itself), and that it comes before Always Fix and Always Ask.
+One test runs a real job and a revert.
 `test_language_answers_keep.py` covers Language Review answers in the keep
 decision: an answered track is judged as the answered language, by the keep
 list like a tagged one, deciding, applying and deciding again as above. Judged by its old tag,

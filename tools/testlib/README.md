@@ -89,7 +89,8 @@ there which profiles convert a file before relying on a run to cover it.
 `prefer_mp4_container`, `convert_dolby_vision_to_mp4`, `mp4_lost_tag_handling`,
 `remove_cover_art`, `add_faststart_to_mp4`,
 `fix_undefined_language`, `fix_undefined_language_audio`, `keep_default_audio`,
-`keep_forced_subtitles`, `extract_text_subtitles_to_srt`,
+`keep_forced_subtitles`, `remove_undefined_audio`,
+`remove_undefined_subtitles`, `extract_text_subtitles_to_srt`,
 `existing_srt_handling`, `image_subtitle_handling`,
 `font_attachment_handling`, `keep_audio_languages`,
 `keep_subtitle_languages`, `skip_extras`, `revert_enabled`.

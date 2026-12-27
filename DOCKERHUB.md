@@ -10,7 +10,7 @@ On this page: [Features](#features) - [Installation](#installation) - [First-tim
 
 ## Features
 
-- **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records.
+- **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records. A track with no language stays, unless you turn on Remove Undefined Audio or Remove Undefined Subtitles, which take it from a file that has a language you keep.
 - **Direct play** - MKV, AVI, TS/M2TS and FLV files become MP4 when the video, audio and everything else kept already fit (Prefer MP4 Container, on by default). Otherwise the container stays, and unwanted tracks still go.
 - **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default.
 - **Cover art** - the cover image embedded in a video is removed, as some players transcode a file that has one. Turn Remove Cover Art off (it is on by default) if you use embedded covers.

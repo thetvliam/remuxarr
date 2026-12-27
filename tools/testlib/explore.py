@@ -234,6 +234,8 @@ VARIED = {
     "fix_undefined_language_audio":  ["always_leave", "always_fix", "always_ask"],
     "keep_default_audio":            [True, False],
     "keep_forced_subtitles":         [True, False],
+    "remove_undefined_audio":        ["never", "any_kept", "every_kept"],
+    "remove_undefined_subtitles":    ["never", "any_kept", "every_kept"],
     "extract_text_subtitles_to_srt": [True, False],
     "existing_srt_handling":         ["keep_both", "replace", "embedded_first"],
     "image_subtitle_handling":       ["always_ask", "always_keep", "always_remove"],

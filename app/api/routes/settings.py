@@ -413,6 +413,8 @@ KNOWN_KEYS = {
     "keep_subtitle_languages",
     "keep_forced_subtitles",
     "keep_default_audio",
+    "remove_undefined_audio",
+    "remove_undefined_subtitles",
     "prefer_mp4_container",
     "convert_dolby_vision_to_mp4",
     "mp4_lost_tag_handling",
@@ -804,8 +806,9 @@ SETTINGS_SCHEMA = [
                        "extracts to a file beside the video is tagged or "
                        "asked about as well, as its language becomes part "
                        "of that file's name. An untagged "
-                       "subtitle is never removed for having no language, "
-                       "whichever is chosen; one that Always Fix tags is "
+                       "subtitle is removed for having no language only by "
+                       + mark("Remove Undefined Subtitles") + ", whichever is "
+                       "chosen here; one that Always Fix tags is "
                        "kept or removed by " + mark("Keep Subtitle Languages")
                        + ", like any "
                        "tagged track, and so is one answered in Subtitle "
@@ -844,8 +847,10 @@ SETTINGS_SCHEMA = [
                        "Language Review. Always Ask sends every untagged "
                        "audio track there, without touching the file until "
                        "resolved. Always "
-                       "Leave keeps them untagged: an undefined audio track "
-                       "is kept either way. A track answered in Audio "
+                       "Leave keeps them untagged. An undefined audio track "
+                       "is removed for having no language only by "
+                       + mark("Remove Undefined Audio") + ", whichever is "
+                       "chosen here. A track answered in Audio "
                        "Language Review counts as tagged with the answer, "
                        "and is kept or removed by " + mark("Keep Audio Languages")
                        + ", like "
@@ -918,6 +923,34 @@ SETTINGS_SCHEMA = [
                        "language is not known keeps what "
                        + mark("Keep Audio Languages") + " keeps.",
     },
+    {
+        "key":     "remove_undefined_audio",
+        "group":   "Audio",
+        "label":   "Remove Undefined Audio",
+        "type":    "select",
+        "options": [
+            {"value": "never", "label": "Never"},
+            {"value": "any_kept", "label": "With any language you keep"},
+            {"value": "every_kept", "label": "With every language you keep"},
+        ],
+        "description": "Remove the audio tracks whose language is undefined "
+                       "(und) from a file that has audio you keep. Any "
+                       "language: a track in one of "
+                       + mark("Keep Audio Languages") + " is enough. Every "
+                       "language: the file must have a track in each, which "
+                       "is safer when you keep more than one, as the "
+                       "undefined track may be in the one that is missing. "
+                       "With " + mark("Original Language Audio") + " on, "
+                       "every language includes the original, which is the "
+                       "only one needed under Keep original only, so nothing "
+                       "is removed while that is missing or not known. A "
+                       "commentary or an audio description, recognised by the "
+                       "track's name, does not count as a language being "
+                       "present. A file with none of these languages keeps "
+                       "its undefined audio. This comes before "
+                       + mark("Fix Undefined Audio Language Tags") + ", which "
+                       "then tags or asks about only what is left.",
+    },
     # ── Subtitles ──────────────────────────────────────────────────────────
     {
         "key":         "keep_subtitle_languages",
@@ -942,6 +975,32 @@ SETTINGS_SCHEMA = [
         "label":       "Always Keep Forced Subtitles",
         "type":        "boolean",
         "description": "Retain forced subtitle tracks regardless of language.",
+    },
+    {
+        "key":     "remove_undefined_subtitles",
+        "group":   "Subtitles",
+        "label":   "Remove Undefined Subtitles",
+        "type":    "select",
+        "options": [
+            {"value": "never", "label": "Never"},
+            {"value": "any_kept", "label": "With any language you keep"},
+            {"value": "every_kept", "label": "With every language you keep"},
+        ],
+        "description": "Remove the subtitle tracks whose language is "
+                       "undefined (und) from a file that has subtitles you "
+                       "keep. Any language: a track in one of "
+                       + mark("Keep Subtitle Languages") + " is enough. Every "
+                       "language: the file must have a track in each, which "
+                       "is safer when you keep more than one, as the "
+                       "undefined track may be in the one that is missing. A "
+                       "forced subtitle does not count as a language being "
+                       "present, as it often covers only signs, and an "
+                       "undefined forced one stays while "
+                       + mark("Always Keep Forced Subtitles") + " is on. Only "
+                       "tracks in the video file count, and only those are "
+                       "removed, not subtitle files beside it. This comes before "
+                       + mark("Fix Undefined Subtitle Language Tags")
+                       + ", which then tags or asks about only what is left.",
     },
     {
         "key":         "extract_text_subtitles_to_srt",
@@ -1543,8 +1602,10 @@ APPLIES_ON_RESCAN = {
     "keep_audio_languages",
     "keep_default_audio",
     "original_language_audio",
+    "remove_undefined_audio",
     "keep_subtitle_languages",
     "keep_forced_subtitles",
+    "remove_undefined_subtitles",
     "extract_text_subtitles_to_srt",
     "image_subtitle_handling",
     "font_attachment_handling",
