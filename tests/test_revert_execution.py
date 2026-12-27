@@ -31,7 +31,13 @@ either way. Removing the early return on a failed run survived because
 nothing ever reached it. test_a_failed_restore_changes_nothing closes
 both: a sidecar that exists, passes validation, and is unreadable.
 
-The full list:
+Five more when every failure came to have its line in the log, all passing
+the whole suite as it stood (4251 tests, 17 of which reach that line): no
+line at all, and each of the four ways a revert fails after its checks not
+giving one. Killed by the tests of the log here, and for a cover that cannot
+be copied out by test_revert_cover_art.py.
+
+The full list of the first 29:
 
   • Size sentinel check removed                  → killed
   • Mtime sentinel check removed                 → killed
@@ -524,6 +530,47 @@ def test_a_missing_sidecar_is_refused_before_ffmpeg_runs(env):
     assert outcome.success is False
     assert "recycle volume" in outcome.error
     assert _summarise(env["path"]) == before
+
+
+def _failures_logged(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+
+@ffmpeg_required
+def test_a_failed_revert_says_so_in_the_log(env, caplog):
+    """Its reason used to go to the browsers open at that moment and nowhere
+    else. Once, with what stopped it."""
+    env["sidecar"].write_bytes(b"not a matroska file")
+
+    outcome = _revert(env["point"].id)
+
+    assert outcome.success is False
+    assert _failures_logged(caplog) == [f"Reverting {env['path']} failed: {outcome.error}"]
+
+
+@ffmpeg_required
+def test_so_does_one_stopped_before_the_file_is_put_back(env, monkeypatch, caplog):
+    _meanwhile(monkeypatch, before_swap=lambda: env["path"].write_bytes(b"an upgrade"))
+
+    outcome = _revert(env["point"].id)
+
+    assert "replaced, modified or removed" in outcome.error
+    assert _failures_logged(caplog) == [f"Reverting {env['path']} failed: {outcome.error}"]
+
+
+@ffmpeg_required
+@pytest.mark.parametrize("step", ["restore_layout", "build_restore_command"])
+def test_so_does_one_that_cannot_be_put_together(env, monkeypatch, caplog, step):
+    from app.core import revert_restore
+
+    def refuses(*_args, **_kwargs):
+        raise revert_restore.RestoreUnsupported("Stream 2 has no home.")
+    monkeypatch.setattr(revert_restore, step, refuses)
+
+    outcome = _revert(env["point"].id)
+
+    assert outcome.error == "Stream 2 has no home."
+    assert _failures_logged(caplog) == [f"Reverting {env['path']} failed: {outcome.error}"]
 
 
 @ffmpeg_required

@@ -8,13 +8,15 @@ why the file should be skipped / sent to manual review).
 Nothing in this module touches disk or the database — it is pure logic.
 """
 import logging
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace as dc_replace
 from pathlib import Path
 from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.sidecar_names import numbered_form
-from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE
+from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI, UNTIMED_IN_WMV
 from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
@@ -257,7 +259,8 @@ class ProcessingDecision:
 # defaulting off and no undo.
 #
 # That was when an undefined subtitle under always_leave was dropped. It is
-# now always kept (_sub_is_kept), so the table's second row reads "copy, no
+# now kept (_sub_is_kept) unless Remove Undefined Subtitles removes it, which
+# it does whatever the mode, so the table's second row reads "copy, no
 # tag" as the first does, and a reset would cost a setting rather than
 # tracks. The keys stay as they are: renaming one still resets every
 # install's chosen mode for that type.
@@ -312,9 +315,11 @@ def _lone_undefined_track(
     the file.
 
     Tracks never leave this count because a job dropped them: an untagged
-    track is always kept (audio by the audio keep rule, subtitles by
-    _sub_is_kept). The rules this replaces counted tagged tracks as well,
-    and a job dropping those changed the answer on the next re-check.
+    track is kept (audio by the audio keep rule, subtitles by _sub_is_kept)
+    unless Remove Undefined Audio or Subtitles removes it, and those are
+    left out of type_tracks (_undefined_to_remove). The rules this replaces
+    counted tagged tracks as well, and a job dropping those changed the
+    answer on the next re-check.
     """
     counted = {t["stream_index"] for t in type_tracks
                if (t.get("language") or "und") == "und"
@@ -382,7 +387,8 @@ def _resolve_undefined_audio_language(
     a lone untagged track in a film made in another language is most
     likely in that one. The Forge copy, if untagged, takes the same tag:
     it is a copy of that track, which is the only other untagged audio
-    track, since untagged audio is never dropped. always_leave and
+    track: untagged audio is kept, or all of it goes together
+    (_undefined_to_remove) and none is left to map. always_leave and
     always_ask resolve nothing. The fix pass tags exactly what this maps.
 
     A track answered in Audio Language Review counts as tagged with its
@@ -404,6 +410,66 @@ def _resolve_undefined_audio_language(
         mapped[forge_copy_si] = primary
     return mapped
 
+
+# The name of a track that goes beside the main one, a commentary or an audio
+# description, in a few languages. Loose on purpose: a name taken for one
+# that is not only leaves an undefined track where it was.
+_BESIDE_THE_MAIN = re.compile(
+    r"comment|kommentar|comentari|audio.?des[ck]ri|descriptive|described", re.IGNORECASE)
+
+
+def _undefined_to_remove(
+    tracks: list[dict],
+    when: str | None,
+    told: Callable[[dict], str],
+    answered: Mapping[int, str],
+    languages: set[str],
+    regions: tuple[str, ...],
+    counts: Callable[[dict], bool],
+    copy_si: int | None = None,
+) -> set[int]:
+    """
+    The untagged tracks of one type that Remove Undefined Audio or Remove
+    Undefined Subtitles removes, by stream: all of them, or none. Pure.
+
+    `when` is the setting. "any_kept" asks for one track in a language the
+    file keeps (languages and regions, as _keep_list gives them), "every_kept"
+    for one in each: with English and Japanese kept, an untagged track beside
+    English alone may be the Japanese. Anything else removes nothing, and so
+    does a file with no such track, whose untagged one may be all it has.
+
+    `told` gives a track's language by its tag or its Language Review answer,
+    and nothing Always Fix would make of it: this comes first, as Always Fix
+    would tag the lone untagged track beside an English one as English and
+    keep both. An answered track is not untagged.
+
+    `counts` says whether a track can stand for its language. A commentary
+    cannot (_BESIDE_THE_MAIN), whoever asks: with the main track untagged,
+    removing that would leave the commentary alone.
+
+    `copy_si` is AC3 Forge's track. Untagged with every other track tagged,
+    it is a copy of one of those, made for the user, and stays.
+    """
+    if when not in ("any_kept", "every_kept"):
+        return set()
+    untagged = {t["stream_index"] for t in tracks if told(t) == "und"}
+    if not untagged - {copy_si}:
+        return set()
+    there = [t for t in tracks if told(t) != "und" and counts(t)
+             and not _BESIDE_THE_MAIN.search(t.get("title") or "")]
+    # An answer replaces the region the track had, as in the keep rules.
+    found = [any(told(t) == language for t in there) for language in languages]
+    found += [any(_regional_match({**t, "language_ietf": None} if t["stream_index"] in answered
+                                  else t, (region,), told(t)) for t in there)
+              for region in regions]
+    enough = all(found) if when == "every_kept" else any(found)
+    return untagged if found and enough else set()
+
+
+def _undefined_removed_because(when: str | None, setting: str) -> str:
+    """Why a track _undefined_to_remove named goes, for its action."""
+    there = "every language" if when == "every_kept" else "a language"
+    return f"undefined, and {there} you keep is there ({setting})"
 
 
 def _keep_list(codes) -> tuple[set[str], tuple[str, ...]]:
@@ -467,8 +533,9 @@ def subtitle_language_kept(settings: dict, language: str, is_forced: bool,
         language in langs
         or _regional_match({"language_ietf": language_ietf}, regions, language)
         or (settings.get("keep_forced_subtitles", True) and is_forced)
-        # A track still undefined is always kept, as an undefined audio
-        # track is. The keep list is about languages, and this track has
+        # A track still undefined is kept, as an undefined audio track is
+        # (Remove Undefined Subtitles comes before this: _sub_is_kept).
+        # The keep list is about languages, and this track has
         # not claimed one: dropping it for not matching removed the
         # subtitle a file most often has, and under Always Ask removed it
         # before it could be asked about (Keep Undefined Subtitles was off
@@ -500,7 +567,7 @@ def analyze_file(
     subtitle_language_overrides: dict[int, str] | None = None,
     has_faststart: bool | None = None,
     forged_ac3_audio_index: int | None = None,
-    has_packed_bframes: bool | None = None,
+    has_untimed_bframes: bool | None = None,
     has_ordered_chapters: bool | None = None,
 ) -> ProcessingDecision:
     """
@@ -542,11 +609,12 @@ def analyze_file(
         (non-MP4 container, probe failed, or setting disabled).  Only
         relevant for existing MP4 files; new MP4 outputs from a container
         conversion always get +faststart from the FFmpeg command builder.
-    has_packed_bframes : bool | None
-        Whether the file's MPEG-4 Part 2 video has packed B-frames
-        (scanner.packed_divx_for, read from the file like has_faststart).
-        True keeps the file out of MP4; None means not read, as for any
-        file but an AVI with such video.
+    has_untimed_bframes : bool | None
+        Whether an AVI's or a WMV's video has B-frames an MP4 would show at
+        the wrong times (scanner.untimed_bframes_for, read from the file like
+        has_faststart): any in H.264 or HEVC, or in a WMV, and packed ones in
+        an AVI's MPEG-4 Part 2. True keeps the file out of MP4; None means
+        not read, as for any file but one of these with such video.
     has_ordered_chapters : bool | None
         Whether a Matroska file's chapters set the order it plays in
         (scanner.ordered_chapters_for, read from the file likewise). True
@@ -729,15 +797,37 @@ def analyze_file(
     # forced settings — shared by the manual-review gate below and the main
     # subtitle keep/drop loop further down.
     #
-    # NOTE the deliberate asymmetry with audio: there is no "und" branch
-    # here, so an undefined-language subtitle only survives by being
-    # forced — while undefined-language AUDIO is always kept
-    # unconditionally (once Always Fix has given the track it will tag a
-    # language, for audio as for subtitles). Not an oversight; see the full rationale at the
-    # `or lang == "und"` branch inside the audio should_keep condition
-    # below (in short: a wrong guess costs a silent, ruined output on
-    # the audio side and merely a lost optional extra on this one, so
-    # each side defaults to whichever mistake is cheaper).
+    # Which untagged subtitles Remove Undefined Subtitles removes, before
+    # anything reads their language (_undefined_to_remove). What stands for a
+    # language has to be a subtitle the file keeps and can be read alone: not
+    # a forced one, which often covers only signs, and not one that is itself
+    # on its way out, by an answer or by Image-Based Subtitles set to Always
+    # Remove, or a file could end up with neither. An untagged one stays if it
+    # is forced and Always Keep Forced Subtitles is on, or if the user has
+    # said on the Review page what to do with it.
+    def _told_sub_lang(track: dict) -> str:
+        return (subtitle_language_overrides.get(track["stream_index"])
+                or track["language"] or "und")
+
+    images_go = (extract_subs_to_srt
+                 and settings.get("image_subtitle_handling") == "always_remove")
+
+    def _stands_for_its_language(track: dict) -> bool:
+        answer = subtitle_overrides.get(track["stream_index"])
+        going = answer == "remove" or (
+            images_go and answer is None
+            and (track.get("codec") or "").lower() in IMAGE_BASED_SUBS)
+        return not going and not track.get("is_forced")
+
+    undefined_subs_removed = _undefined_to_remove(
+        sub_tracks, settings.get("remove_undefined_subtitles"), _told_sub_lang,
+        subtitle_language_overrides,
+        *_keep_list(settings.get("keep_subtitle_languages", ["eng"])),
+        _stands_for_its_language,
+    ) - {t["stream_index"] for t in sub_tracks
+         if t["stream_index"] in subtitle_overrides
+         or (t.get("is_forced") and settings.get("keep_forced_subtitles", True))}
+
     # Which undefined subtitle streams the undefined-language fix is going
     # to retag, and to what. Resolved BEFORE the keep/drop decision.
     #
@@ -751,11 +841,11 @@ def analyze_file(
     # which no setting asked for.
     #
     # "What language is this track" has to be answered before "do I want
-    # this language". Only always_fix is resolved here: always_leave keeps
-    # the documented default of dropping und subtitles, and always_ask is
-    # a question rather than an answer.
+    # this language". Only always_fix is resolved here: always_leave leaves
+    # the track as it is, and always_ask is a question rather than an answer.
     und_sub_language = _resolve_undefined_subtitle_language(
-        sub_tracks, settings, set(subtitle_language_overrides))
+        [t for t in sub_tracks if t["stream_index"] not in undefined_subs_removed],
+        settings, set(subtitle_language_overrides))
 
     # ── Language Review answers ──────────────────────────────────────────────
     # An answer from Audio or Subtitle Language Review says what language a
@@ -799,7 +889,9 @@ def analyze_file(
                 or track["language"] or "und")
 
     def _sub_is_kept(track: dict) -> bool:
-        # Judged by the EFFECTIVE language, so "und is always kept" applies
+        if track["stream_index"] in undefined_subs_removed:
+            return False
+        # Judged by the EFFECTIVE language, so "und is kept" applies
         # only to a track still undefined after resolution. Under always_fix
         # an untagged track has already become a real language and is
         # judged on that, which is the point of resolving first; so is an
@@ -1060,6 +1152,37 @@ def analyze_file(
     # get (_audio_lang, below); Language Review answers are applied further
     # down, as retags.
     original_language = canonical(file_info.get("original_language")) or None
+    original_mode = settings.get("original_language_audio", "off")
+
+    def _languages_kept(language_of: Callable[[dict], str]) -> tuple[set[str], tuple[str, ...]]:
+        """This file's (languages, regional entries), with each track's
+        language as language_of gives it."""
+        if original_language and original_mode == "keep_both":
+            return keep_audio_langs | {original_language}, keep_audio_regions
+        if (original_language and original_mode == "original_only"
+                and any(language_of(t) == original_language for t in audio_tracks)):
+            return {original_language}, ()
+        return keep_audio_langs, keep_audio_regions
+
+    # Which untagged audio Remove Undefined Audio removes, before Always Fix
+    # is given any of it (_undefined_to_remove). The track that lets it go is
+    # in the list below, so is kept, and the file is never left without audio.
+    #
+    # Every language it keeps takes in the original one, whichever way
+    # Original Language Audio asks for it: an untagged track beside a dub
+    # alone is most likely the original. So nothing goes while the original
+    # is not there, or is not known.
+    def _told_audio_lang(track: dict) -> str:
+        return (audio_language_overrides.get(track["stream_index"])
+                or track["language"] or "und")
+
+    remove_undefined_audio = settings.get("remove_undefined_audio")
+    told_langs, told_regions = _languages_kept(_told_audio_lang)
+    if remove_undefined_audio == "every_kept" and original_mode != "off":
+        told_langs = told_langs | {original_language or "und"}
+    undefined_audio_removed = _undefined_to_remove(
+        audio_tracks, remove_undefined_audio, _told_audio_lang, audio_language_overrides,
+        told_langs, told_regions, lambda track: True, forge_copy_si)
 
     # Which untagged audio track Always Fix is going to tag, and to what,
     # resolved BEFORE the keep/drop decision, as the subtitle one is (see
@@ -1068,7 +1191,8 @@ def analyze_file(
     # _audio_lang, so the keep list, the "has preferred audio" check, the
     # fallback and the keep rule all see the language the job will write.
     und_audio_language = _resolve_undefined_audio_language(
-        audio_tracks, settings, set(audio_language_overrides),
+        [t for t in audio_tracks if t["stream_index"] not in undefined_audio_removed],
+        settings, set(audio_language_overrides),
         original_language, forge_copy_si,
     )
 
@@ -1078,15 +1202,7 @@ def analyze_file(
                 or und_audio_language.get(track["stream_index"])
                 or track["language"] or "und")
 
-    file_keep_audio_langs = keep_audio_langs
-    file_keep_audio_regions = keep_audio_regions
-    original_mode = settings.get("original_language_audio", "off")
-    if original_language and original_mode == "keep_both":
-        file_keep_audio_langs = keep_audio_langs | {original_language}
-    elif (original_language and original_mode == "original_only"
-            and any(_audio_lang(t) == original_language for t in audio_tracks)):
-        file_keep_audio_langs = {original_language}
-        file_keep_audio_regions = ()
+    file_keep_audio_langs, file_keep_audio_regions = _languages_kept(_audio_lang)
 
     def _in_audio_list(track: dict, langs: set, regions: tuple) -> bool:
         # Its region counts only while the track has its own language: a
@@ -1138,7 +1254,7 @@ def analyze_file(
     # "not has_preferred_audio and not has_default_audio", which drifted
     # from the real keep rule in two directions and produced a bug each way:
     #
-    #   Fired when it should not have — should_keep ALWAYS retains "und"
+    #   Fired when it should not have — should_keep retains "und"
     #   audio (see its comment below), but this guard did not know that, so
     #   an und-only file triggered the fallback and logged a warning saying
     #   its language tag was "likely wrong". The tag was not wrong, it was
@@ -1154,7 +1270,9 @@ def analyze_file(
     #   the precise outcome this tier exists to prevent.
     #
     # Keeping the two expressions in step is what makes the invariant hold,
-    # so any future change to should_keep's terms belongs here too.
+    # so any future change to should_keep's terms belongs here too. The one
+    # exception is what Remove Undefined Audio removes: that takes a track in
+    # the list, which the first term finds.
     survives_without_fallback = any(
         _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions)
         or _audio_lang(t) == "und"
@@ -1201,22 +1319,16 @@ def analyze_file(
         lang     = _audio_lang(track)
         codec    = (track["codec"] or "").lower()
 
-        should_keep = (
+        should_keep = track["stream_index"] not in undefined_audio_removed and (
             _in_audio_list(track, file_keep_audio_langs, file_keep_audio_regions)
-            # Undefined-language audio is ALWAYS kept — deliberately
-            # asymmetric with subtitles, where _sub_is_kept (above) has no
-            # equivalent branch and an "und" subtitle only survives by
-            # being forced. The asymmetry is intentional, weighted by
-            # what a wrong guess costs on each side: dropping the only
-            # audio track because its tag happened to be missing would
-            # produce a silent, effectively ruined output file (and
-            # remuxes are destructive — the original is deleted after),
-            # while dropping an und subtitle merely loses an optional
-            # extra of unknowable relevance. "und" tells us nothing
-            # either way, so each side defaults to whichever mistake is
-            # cheaper to make: keep the audio, drop the subtitle. The
-            # Fix Undefined Language settings exist precisely to let und
-            # tags be resolved properly rather than guessed at here.
+            # Undefined-language audio is kept, unless Remove Undefined Audio
+            # has it removed (above), as an undefined subtitle is
+            # (subtitle_language_kept). "und" tells us nothing about the
+            # track, and dropping the only audio because its tag happened to
+            # be missing would produce a silent, effectively ruined output
+            # file (and remuxes are destructive — the original is deleted
+            # after). The Fix Undefined Language settings exist precisely to
+            # let und tags be resolved properly rather than guessed at here.
             # Under Always Fix, the track it will tag has already been
             # given that language (_audio_lang), so this term keeps only
             # what stays untagged.
@@ -1262,6 +1374,9 @@ def analyze_file(
                 and _in_audio_list(track, keep_audio_langs, keep_audio_regions)
                 else f"not in {mark('Keep Audio Languages')}"
             )
+            if track["stream_index"] in undefined_audio_removed:
+                why = _undefined_removed_because(
+                    remove_undefined_audio, mark('Remove Undefined Audio'))
             # The line shows the [und] the track has now, and an untagged
             # track was always kept before, so say what it was judged as.
             # The same for an answered track, whose line shows the tag the
@@ -1382,15 +1497,19 @@ def analyze_file(
         explicit_extract = override == "extract"
 
         if not explicit_extract and not _sub_is_kept(track):
-            # A track still undefined never gets here. One that arrived
-            # undefined was answered in Subtitle Language Review or taken as
-            # Primary Language by Fix Undefined Subtitle Language Tags, and
-            # that is what the keep list did not match; saying only "not in
-            # Keep Subtitle Languages" would read as though the file had
-            # tagged it so. An answered track's line shows the tag the
-            # answer replaces, so it names the answer, as audio's does.
+            # A track still undefined gets here only by Remove Undefined
+            # Subtitles. Any other that arrived undefined was answered in
+            # Subtitle Language Review or taken as Primary Language by Fix
+            # Undefined Subtitle Language Tags, and that is what the keep
+            # list did not match; saying only "not in Keep Subtitle
+            # Languages" would read as though the file had tagged it so. An
+            # answered track's line shows the tag the answer replaces, so it
+            # names the answer, as audio's does.
             why = f"not in {mark('Keep Subtitle Languages')}"
-            if si in subtitle_language_overrides:
+            if si in undefined_subs_removed:
+                why = _undefined_removed_because(
+                    settings.get("remove_undefined_subtitles"), mark('Remove Undefined Subtitles'))
+            elif si in subtitle_language_overrides:
                 why = (f"answered {_effective_sub_lang(track)} in Subtitle "
                        f"Language Review: {why}")
             elif (track["language"] or "und") == "und":
@@ -1520,11 +1639,20 @@ def analyze_file(
     # video first would change its bytes, so a revert could no longer give
     # back the original. The file is left in its container instead, which
     # costs little: most Plex clients transcode MPEG-4 Part 2 video
-    # whatever it is in. packed_holds_container says this alone held a
-    # conversion that would otherwise have happened, for the reason given
-    # when nothing else is to be done.
-    packed_holds_container = bool(has_packed_bframes) and video_audio_ok
-    if has_packed_bframes:
+    # whatever it is in.
+    #
+    # H.264 or HEVC with B-frames in an AVI is kept out for the same reason:
+    # FFmpeg does not work out presentation times for either
+    # (probe.UNTIMED_IN_AVI). MKVToolNix does for H.264, but not for HEVC,
+    # and it would need a second full copy of the file on the way, for the
+    # few files there are. So is any video with B-frames in a WMV
+    # (probe.UNTIMED_IN_WMV), which MKVToolNix does not read.
+    #
+    # untimed_holds_container says this alone held a conversion that would
+    # otherwise have happened, for the reason given when nothing else is to
+    # be done.
+    untimed_holds_container = bool(has_untimed_bframes) and video_audio_ok
+    if has_untimed_bframes:
         video_audio_ok = False
 
     # Dolby Vision video keeps a file out of MP4 unless
@@ -1545,7 +1673,7 @@ def analyze_file(
     # say, so a conversion changed what was seen: a file playing its last
     # ten seconds and then its first ten became one of all thirty in file
     # order, with the first chapter's name on the wrong part. No setting, as
-    # for packed B-frames: such files are few, and what an MP4 would lose is
+    # for those B-frames: such files are few, and what an MP4 would lose is
     # the film as it was cut.
     order_held = bool(has_ordered_chapters)
 
@@ -1602,15 +1730,15 @@ def analyze_file(
 
     target_container = current_container
 
-    packed_holds_container = (packed_holds_container and prefer_mp4
-                              and current_container != "mp4" and not subs_block_mp4)
+    untimed_holds_container = (untimed_holds_container and prefer_mp4
+                               and current_container != "mp4" and not subs_block_mp4)
     # Whether the chapters held a conversion the tracks allowed. Ahead of
     # the two below, whose reasons name a setting: with these chapters,
     # changing it would convert nothing.
     order_holds_container = (order_held and prefer_mp4 and video_audio_ok
                              and not subs_block_mp4)
     # Whether Dolby Vision alone held a conversion that would otherwise
-    # have happened, for the reasons given below, as for packed B-frames.
+    # have happened, for the reasons given below, as for those B-frames.
     dv_holds_container = (dv_held and prefer_mp4 and video_audio_ok and not subs_block_mp4
                           and not order_held)
     # The same for the tags an MP4 cannot hold, under "keep_container".
@@ -1962,7 +2090,8 @@ def analyze_file(
         return ProcessingDecision(
             should_process=False,
             reason=_unchanged_reason(target_container, prefer_mp4,
-                                     packed_holds_container, tag_unwritten,
+                                     video_tracks[0]["codec"] if untimed_holds_container else "",
+                                     tag_unwritten,
                                      dolby_vision if dv_holds_container else "",
                                      lost_in_mp4 if tags_hold_container else (),
                                      order_holds_container),
@@ -2211,18 +2340,20 @@ def _apply_language_override_pass(
 
 
 def _unchanged_reason(target_container: str, prefer_mp4: bool,
-                      packed: bool, tag_unwritten: bool, dolby_vision: str = "",
+                      untimed: str, tag_unwritten: bool, dolby_vision: str = "",
                       held_tags=(), ordered_chapters: bool = False) -> str:
     """
     The reason given when a file is left as it is: what kept it from MP4,
     and a language tag its container could not keep, when either is so.
+    untimed is the video's codec when B-frames an MP4 would show at the
+    wrong times (has_untimed_bframes) alone kept it from MP4, "" otherwise.
     dolby_vision is MediaFile.dolby_vision's profiles when Dolby Vision
     alone kept it from MP4, "" otherwise. held_tags are the file's own tags
     an MP4 cannot hold, when they alone kept it from MP4 under
     mp4_lost_tag_handling "keep_container". ordered_chapters is whether
     chapters that set the order it plays in kept it from MP4.
     """
-    if not (packed or tag_unwritten or dolby_vision or held_tags or ordered_chapters):
+    if not (untimed or tag_unwritten or dolby_vision or held_tags or ordered_chapters):
         return "File already meets all configured criteria — no changes needed."
     name = target_container.upper()
     parts = []
@@ -2233,7 +2364,14 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
                      f"an MP4, so it stays {name}, as "
                      + mark("Tags an MP4 Can't Hold") + " says.")
-    if packed:
+    in_wmv = target_container == "wmv"
+    named = UNTIMED_IN_WMV if in_wmv else UNTIMED_IN_AVI
+    if untimed in named:
+        why = ("FFmpeg cannot tell from a WMV when each frame is shown" if in_wmv
+               else "an AVI does not record when each frame is shown")
+        parts.append(f"Its {named[untimed]} video has B-frames, and {why}, so it cannot "
+                     f"be converted to MP4 correctly and stays {name}.")
+    elif untimed:
         parts.append(f"Its video stores B-frames packed, the way some DivX and Xvid "
                      f"encoders did, which cannot be converted to MP4 correctly, so it "
                      f"stays {name}.")
@@ -2243,7 +2381,7 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
                      "to convert it.")
     if tag_unwritten:
         tags = f"{name} files cannot store language tags, so this one's are left as they are."
-        if not (packed or dolby_vision or held_tags):
+        if not (untimed or dolby_vision or held_tags):
             tags += (f" Turn on {mark('Prefer MP4 Container')} to convert it."
                      if not prefer_mp4 else
                      " Its tracks cannot go into MP4.")

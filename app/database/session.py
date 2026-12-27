@@ -33,6 +33,14 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     # "keep_both" and "original_only" read MediaFile.original_language
     # (decision.analyze_file).
     "original_language_audio": "off",
+    # Remove audio with no language from a file that has the audio the user
+    # keeps (issue #83): "never", "any_kept" (one language of those kept is
+    # there) or "every_kept" (all of them are). Never, and an upgrading
+    # install gets that too: an undefined track is otherwise always kept, and
+    # one removed can only be had back with revert_enabled on.
+    "remove_undefined_audio": "never",
+    # The same for subtitles, on its own, as the undefined-language mode is.
+    "remove_undefined_subtitles": "never",
     # Remux to MP4 when all tracks are container-compatible
     "prefer_mp4_container": True,
     # Off: a file with Dolby Vision video keeps its container, whatever
@@ -387,7 +395,8 @@ def init_db() -> None:
 # nothing reading them, and the export carries every stored row, so a backup
 # kept handing them on (the import skips keys it does not know).
 RETIRED_SETTINGS = (
-    # Untagged subtitles are always kept now (decision._sub_is_kept).
+    # Untagged subtitles are kept now (decision._sub_is_kept), and
+    # remove_undefined_subtitles is what removes them.
     "keep_undefined_subtitles",
     # Apply To, per type: Always Fix now tags only a file's one untagged
     # track of a type (decision._lone_undefined_track).

@@ -89,7 +89,8 @@ there which profiles convert a file before relying on a run to cover it.
 `prefer_mp4_container`, `convert_dolby_vision_to_mp4`, `mp4_lost_tag_handling`,
 `remove_cover_art`, `add_faststart_to_mp4`,
 `fix_undefined_language`, `fix_undefined_language_audio`, `keep_default_audio`,
-`keep_forced_subtitles`, `extract_text_subtitles_to_srt`,
+`keep_forced_subtitles`, `remove_undefined_audio`,
+`remove_undefined_subtitles`, `extract_text_subtitles_to_srt`,
 `existing_srt_handling`, `image_subtitle_handling`,
 `font_attachment_handling`, `keep_audio_languages`,
 `keep_subtitle_languages`, `skip_extras`, `revert_enabled`.
@@ -213,7 +214,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     the default for that language, which MKVToolNix leaves out of what it
     writes; the first counts as kept where the second is. In an MP4 a tag
     shown with its level (`MOVIE/COMMENT`) or a language counts as kept
-    under the plain name, unless the file has another value by that name,
+    under the plain name, unless the file has another value by that name (the
+    show's title is not one, as the MP4 has it as its show: file 62),
     and `MOVIE/ENCODER` is left out as `encoder` is (files 54 and 55). A
     conversion to MP4 under Tags an MP4 Can't Hold's `drop_tags` may lose the tags the worker found an MP4 would lose
     when it took the job, listed as an accepted loss, and no others, never
@@ -375,7 +377,9 @@ restored through the app's own `restore_revert_point`, and:
    flags or place. Worked out from the two probes (`restorable_changes`),
    not from the app's own reasons. Such a point stores no tracks; file 43,
    converted to MP4 with nothing dropped, gets one. Faststart alone does
-   not count. With revert off, no file has one.
+   not count. With revert off, no file has one. Asked of every file a job
+   succeeded on, however its last one ended: a question answered after the
+   job can add one that ends as skipped, and the point is still due.
 10. Every restore succeeds, onto the original name and extension, and a
     converted output goes away.
 11. The restored file matches the original stream for stream (type, codec

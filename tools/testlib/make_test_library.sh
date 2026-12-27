@@ -872,8 +872,37 @@ f58() {  # Matroska FFmpeg made of an MP4, whose brands it holds as tags (MAJOR_
     -f mp4 -brand mp42 "$A/f58.mp4"
   "${FF[@]}" -i "$A/f58.mp4" -map 0 -c copy "${MKV[@]}" "$OUT/58 - made from an mp4.mkv"
 }
+f59() {  # H.264 AVI from x264, tagged H264, with B-frames as x264 usually writes them (-bf, as the ultrafast preset turns them off) -> stays AVI, as FFmpeg cannot time those frames for an MP4.
+  local a=(); add a video_in "59 h264 avi with b-frames"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a libmp3lame -b:a 96k \
+    "$OUT/59 - h264 with b-frames.avi"
+}
+f60() {  # H.264 AVI from x264, tagged H264, without B-frames -> converts to MP4. The MP4 stores H.264 by length and the AVI had start codes, which FFmpeg demands under this tag, so a revert has to put them back.
+  local a=(); add a video_in "60 h264 avi without b-frames"
+  "${FF[@]}" "${a[@]}" -map 0 "${H264[@]}" -r 24 "$A/f60.h264"
+  a=(); add a tone_in 440
+  "${FF[@]}" -r 24 -i "$A/f60.h264" "${a[@]}" -map 0 -map 1 -c:v copy -c:a ac3 \
+    "$OUT/60 - h264 without b-frames.avi"
+}
+f61() {  # The same in HEVC, tagged H265. FFmpeg writes it back without start codes under any tag, and the AVI then plays as one broken frame.
+  local a=(); add a video_in "61 hevc avi without b-frames"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -c:v libx265 -preset ultrafast -crf 32 -pix_fmt yuv420p \
+    -g 48 -x265-params log-level=error:bframes=0 -tag:v H265 -c:a ac3 \
+    "$OUT/61 - hevc without b-frames.avi"
+}
+f62() {  # Matroska series episode whose title is both the file's own and a tag that names its level (EPISODE/TITLE), beside the show's (COLLECTION/TITLE), and a German track to drop. The show's counted as another title for the MP4, which holds it as its show, so the file was left alone as losing the episode's.
+  local a=(); add a video_in "62 episode titled twice"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac "$A/f62.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/62 - episode titled twice.mkv" --title "The Episode" \
+    --global-tags "$A/f42_tags.xml" --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f62.mkv"
+}
+f63() {  # Windows Media with H.264 and B-frames (-bf, as in file 59), whose AC3 could go to MP4 -> stays .wmv, as FFmpeg cannot tell when a WMV's frames are shown, and still loses its German track.
+  local a=(); add a video_in "63 h264 wmv with b-frames"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -bf 2 -c:a ac3 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -f asf "$OUT/63 - h264 with b-frames.wmv"
+}
 
-for n in $(seq -w 1 58); do
+for n in $(seq -w 1 63); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

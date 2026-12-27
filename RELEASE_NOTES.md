@@ -60,13 +60,13 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Changed
+## Added
 
-- An MP4 with an iTunes content rating or cast, such as sickbeard_mp4_automator writes, is no longer left alone but processed like any other, with all its tags kept. To have the ones already skipped looked at again, press **Re-check Scanned Files**. With **Remove Cover Art** on, as it is by default, their covers are removed too.
+- **Remove Undefined Audio** and **Remove Undefined Subtitles**, in **Settings → Library & Processing**, remove the tracks with no language from a file that has a language you keep, or only from one that has every language you keep. Both are off to begin with. After turning one on, press **Re-check Scanned Files** for the files already in your library.
 
 ## Fixed
 
-- **Process Now** on a dry run preview no longer just makes another preview while **Dry Run Mode** is on. The button is greyed out and says to turn Dry Run Mode off first.
-- A job that keeps a file as MKV no longer loses a tag that is there more than once, such as a second genre, or replaces the file's own title with a title tag that says something else.
-- An MKV converted to MP4 now keeps its own title, where a title tag that says something else, such as the show's name, used to replace it. A tag the MP4 would lose because it is there more than once, such as a second genre, now counts for **Tags an MP4 Can't Hold**, so by default such a file is left as it is.
-- An MP4 no longer loses tags when a job, AC3 Forge or a revert writes it again. The second of two genres or artists went, and so did tags such as the tempo, and an episode number above 255 became another one.
+- An FLV whose conversion to MP4 removed a track got a Recycle Bin entry that could never be reverted, and later jobs on the same file could not be reverted either. It gets no entry now, and later jobs get their own. An entry already in your Recycle Bin says why it cannot be used, and the next job that changes the file's tracks replaces it. With **Fail Jobs That Cannot Be Reverted** on, such an FLV is now left as it was.
+- An AVI with H.264 or HEVC video was converted to MP4 with its frames at the wrong times: out of order where the video has B-frames, as most does, and one frame late against the sound where it has none. An AVI with B-frames now stays AVI, and the others are converted correctly. A WMV whose video has B-frames came out of order as well, where its sound let it be converted, and now stays WMV. An MP4 already made from one of these is not corrected by itself. If it is still in your Recycle Bin, revert it, and the next scan deals with the original as above.
+- Reverting an AVI or a WMV with H.264 or HEVC video failed, or was reported as done and gave back a file whose video was damaged or could not be played. The video now comes back as it was, for an entry already in your Recycle Bin too. A revert that fails now leaves its reason in the log.
+- With **Prefer MP4 Container** on, a Matroska series episode or a film in a collection could be left alone over a title the MP4 can hold, when the title was both the file's own and a tag beside the show's or collection's title, or a tag in a language. Such a file is converted now, title included. One already left alone is picked up by **Force Full Rescan** in Settings, not by an ordinary scan.

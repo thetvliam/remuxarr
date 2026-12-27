@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4160 tests across 174 test files, plus 1206 frontend tests under
+4306 tests across 177 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -37,7 +37,7 @@ their own processes match on an argument unique to the run.
 
 **The decision engine** — `test_decision.py`, `test_subtitle_language_path.py`,
 `test_command_and_pure_functions.py`, `test_undefined_audio_fix_keep.py`,
-`test_language_answers_keep.py`. `analyze_file()` decides what happens to
+`test_language_answers_keep.py`, `test_remove_undefined_tracks.py`. `analyze_file()` decides what happens to
 every file; these take plain dicts in and assert on a plain dataclass out, so
 they need no ffmpeg, no database and no real files, and run in about a
 second together. Most are tied to a specific incident from this project's development —
@@ -52,6 +52,11 @@ tags: it is judged by the keep list as the language it will be tagged, and
 each test decides a file, applies the plan and decides again, which must find
 nothing to do. Judged as untagged, it used to be kept, tagged, and removed by
 the next scan.
+`test_remove_undefined_tracks.py` covers Remove Undefined Audio and Remove
+Undefined Subtitles: when a file has enough of what the user keeps for a track
+with no language to go, what does not count (a commentary, a forced subtitle,
+one being removed itself), and that it comes before Always Fix and Always Ask.
+One test runs a real job and a revert.
 `test_language_answers_keep.py` covers Language Review answers in the keep
 decision: an answered track is judged as the answered language, by the keep
 list like a tagged one, deciding, applying and deciding again as above. Judged by its old tag,
@@ -69,6 +74,12 @@ DivX 5 and Xvid encoders wrote them: generated times cannot fix those, so
 the file is not converted. It checks the encoder's signature is read as
 FFmpeg reads it, and that the scan, the worker and the queue routes all
 leave such a file an AVI. Its real-file tests need FFmpeg with libxvid.
+`test_avi_reordered_frames.py` covers H.264 and HEVC in an AVI, whose times
+FFmpeg does not work out at all: with B-frames the file is not converted
+either, and without them it is converted with the times it was stored with. A
+job used to put the first kind's frames out of order and start the second's
+picture a frame late. It covers a WMV the same way, where FFmpeg cannot tell
+when a frame is shown whatever the codec.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the
@@ -322,7 +333,8 @@ what real jobs are refused over, and that the check, which runs FFmpeg, never
 runs while a write is held. `test_mp4_tags_shown_twice.py` covers the tags
 FFmpeg shows with their level or a language (`MOVIE/COMMENT`, `TITLE-eng`),
 which an MP4 holds under the plain name: written there by real jobs, and still
-lost where the file has another value by that name.
+lost where the file has another value by that name. A show's title is not such a
+value for an episode's, as the MP4 holds it as its show.
 `test_mp4_tag_handling.py` covers Tags an MP4 Can't Hold: each of its three
 choices for a Matroska Prefer MP4 Container would convert, a file already MP4
 and one that would lose its date left as they are whatever it says, and a
@@ -548,7 +560,8 @@ files after it are still answered.
 `test_revert_restore.py`, `test_revert_execution.py`,
 `test_revert_multiple_jobs.py`, `test_revert_match.py`, `test_revert_routes.py`,
 `test_revert_created_files.py`, `test_revert_retagged_capture.py`,
-`test_revert_timing.py`, `test_revert_no_sidecar.py`, `test_recycle_bin.py`,
+`test_revert_timing.py`, `test_revert_no_sidecar.py`,
+`test_revert_start_codes.py`, `test_recycle_bin.py`,
 `test_retention_sweep.py`, `test_staging_hook.py`, `test_schema_migration.py`,
 `test_deployment_config.py`. The failure this feature has to avoid is not a
 crash: it is a revert that succeeds and quietly rebuilds the file wrong.
@@ -583,6 +596,10 @@ it back: chapters, tags, the IDs tags point at and the title.
 `test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
 compares what is heard: the start-up samples its audio said to skip are marked
 again, not played.
+`test_revert_start_codes.py` takes H.264 and HEVC from an AVI and a WMV through
+an MP4 and back. The MP4 stores them another way, which FFmpeg refuses in an AVI
+under the tag H264 and otherwise writes without a word: the revert failed, or
+gave back video that was broken or could not be read.
 `test_revert_timing.py` compares every restored stream's packet times with
 the original's, relative to the video. A restore, and a later job's capture,
 read streams from two files of one timeline, and FFmpeg moved each file back

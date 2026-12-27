@@ -363,6 +363,8 @@ BASE_SETTINGS = {
     "fix_undefined_language":         "always_leave",
     "fix_undefined_language_audio":   "always_leave",
     "undefined_language_value":       "eng",
+    "remove_undefined_audio":         "never",
+    "remove_undefined_subtitles":     "never",
     "prefer_mp4_container":         True,
     "extract_text_subtitles_to_srt": True,
     "existing_srt_handling":        "keep_both",

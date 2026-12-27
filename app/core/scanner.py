@@ -37,9 +37,12 @@ from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
 from app.core.mkvtoolnix import bcp47_languages, has_ordered_chapters, with_bcp47
 from app.core.probe import (
+    UNTIMED_IN_AVI,
+    UNTIMED_IN_WMV,
     ProbeError,
     extract_format_info,
     extract_tracks,
+    has_reordered_frames,
     is_faststart_mp4,
     is_media_file,
     is_packed_divx,
@@ -84,7 +87,7 @@ class Probed(NamedTuple):
     bcp47: dict[int, str] | None = None
     folder_entries: list[str] | None = None
     faststart: bool | None = None
-    packed_bframes: bool | None = None
+    untimed_bframes: bool | None = None
     ordered_chapters: bool | None = None
     links: int | None = None
 
@@ -106,8 +109,9 @@ def probe_ahead(path: str) -> Probed | None:
     finding them runs FFmpeg (probe.mp4_lost_tags). So are the tracks' BCP
     47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
     _process_file reads itself before its first write when nobody has
-    written yet: the names beside the file, fast start, packed B-frames,
-    which runs FFmpeg too, ordered chapters and the hard links.
+    written yet: the names beside the file, fast start, an AVI's or a
+    WMV's B-frames, which runs FFmpeg or ffprobe too, ordered chapters and
+    the hard links.
     """
     try:
         st = os.stat(path)
@@ -121,7 +125,7 @@ def probe_ahead(path: str) -> Probed | None:
     return Probed(st.st_size, st.st_mtime, result, mp4_lost_tags(result, path=path),
                   bcp47_languages(path, result), _folder_entries(path),
                   is_faststart_mp4(path) if container == "mp4" else None,
-                  packed_divx_for(path, container, extract_tracks(result)),
+                  untimed_bframes_for(path, container, extract_tracks(result)),
                   ordered_chapters_for(path, container),
                   hard_links.link_count(path))
 
@@ -1562,8 +1566,8 @@ def _process_file(
         if fmt_container == "mp4"
         else None
     )
-    packed = (probed.packed_bframes if ahead
-              else packed_divx_for(path, fmt_container, track_list))
+    untimed = (probed.untimed_bframes if ahead
+               else untimed_bframes_for(path, fmt_container, track_list))
     ordered = (probed.ordered_chapters if ahead
                else ordered_chapters_for(path, fmt_container))
     # Only the count: the setting it is weighed against is read under the lock
@@ -1654,7 +1658,7 @@ def _process_file(
         audio_language_overrides=audio_lang_overrides,
         subtitle_language_overrides=subtitle_lang_overrides,
         has_faststart=faststart,
-        has_packed_bframes=packed,
+        has_untimed_bframes=untimed,
         has_ordered_chapters=ordered,
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
@@ -2365,21 +2369,26 @@ def _load_subtitle_language_overrides(media_file: MediaFile, tracks: list[dict])
         _load_track_answers(media_file, "subtitle_language_overrides"), tracks)
 
 
-def packed_divx_for(path: str, container: str | None, tracks: list[dict]) -> bool | None:
+def untimed_bframes_for(path: str, container: str | None, tracks: list[dict]) -> bool | None:
     """
-    Whether an AVI's MPEG-4 Part 2 video has packed B-frames
-    (probe.is_packed_divx), for analyze_file's has_packed_bframes. Read
-    from the file, like fast start, wherever a decision is made: one short
-    read of its first video packet. None for any other file, which is all
-    the decision needs: packing is read only where it stops a conversion
-    to MP4 doing harm.
+    Whether an AVI's or a WMV's video has B-frames a conversion to MP4 would
+    show at the wrong times, for analyze_file's has_untimed_bframes: any
+    B-frames in H.264 or HEVC, or in a WMV's MPEG-4 or MPEG-2 too
+    (probe.has_reordered_frames), and packed ones in an AVI's MPEG-4 Part 2
+    (probe.is_packed_divx). Read from the file, like fast start, wherever a
+    decision is made: one short read of the start of its video. None for any
+    other file, which is all the decision needs: it is read only where it
+    stops a conversion to MP4 doing harm.
     """
-    if (container or "").lower() != "avi":
+    untimed = {"avi": UNTIMED_IN_AVI, "wmv": UNTIMED_IN_WMV}.get((container or "").lower())
+    if untimed is None:
         return None
-    if not any(t.get("track_type") == "video" and (t.get("codec") or "").lower() == "mpeg4"
-               for t in tracks):
-        return None
-    return is_packed_divx(path, app_settings.FFMPEG_PATH)
+    codecs = {(t.get("codec") or "").lower() for t in tracks if t.get("track_type") == "video"}
+    if not codecs.isdisjoint(untimed):
+        return has_reordered_frames(path, app_settings.FFPROBE_PATH)
+    if "mpeg4" in codecs:
+        return is_packed_divx(path, app_settings.FFMPEG_PATH)
+    return None
 
 
 def ordered_chapters_for(path: str, container: str | None) -> bool | None:
@@ -2387,7 +2396,7 @@ def ordered_chapters_for(path: str, container: str | None) -> bool | None:
     Whether a Matroska file's chapters set the order it plays in
     (mkvtoolnix.has_ordered_chapters), for analyze_file's
     has_ordered_chapters. Read from the file wherever a decision is made,
-    as packed_divx_for is, so nothing stored has to be brought up to date:
+    as untimed_bframes_for is, so nothing stored has to be brought up to date:
     a few short reads of its header. None for any other container.
     """
     if (container or "").lower() != "mkv":
@@ -2612,7 +2621,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
         if (media.container or "").lower() == "mp4"
         else None
     )
-    packed = packed_divx_for(media.path, media.container, tracks)
+    untimed = untimed_bframes_for(media.path, media.container, tracks)
     ordered = ordered_chapters_for(media.path, media.container)
     if lock and _lock_if_unchanged(db, media):
         db.refresh(media, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
@@ -2622,7 +2631,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
         audio_language_overrides=_load_audio_language_overrides(media, tracks),
         subtitle_language_overrides=_load_subtitle_language_overrides(media, tracks),
         has_faststart=faststart,
-        has_packed_bframes=packed,
+        has_untimed_bframes=untimed,
         has_ordered_chapters=ordered,
         forged_ac3_audio_index=_get_forged_ac3_audio_index(db, media.id),
     )

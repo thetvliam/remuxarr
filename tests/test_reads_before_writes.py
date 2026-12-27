@@ -400,7 +400,7 @@ def test_a_file_changed_since_it_was_read_is_read_again(lib, monkeypatch, module
     def analyze(file_info, *args, **kwargs):
         decided.append({"_folder_entries": file_info["folder_entries"],
                         "is_faststart_mp4": kwargs["has_faststart"],
-                        "is_packed_divx": kwargs["has_packed_bframes"],
+                        "is_packed_divx": kwargs["has_untimed_bframes"],
                         "has_ordered_chapters": kwargs["has_ordered_chapters"]})
         return real(file_info, *args, **kwargs)
 
