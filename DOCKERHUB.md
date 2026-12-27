@@ -115,7 +115,7 @@ Some files keep their container even when every track would fit:
 
 - One with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player.
 - One with tags an MP4 cannot hold, such as an IMDB ID, is left as it is by default. **Tags an MP4 Can't Hold** can convert it without them, or keep its container and still remove its unwanted tracks.
-- A Matroska whose chapters set the order it plays in stays Matroska, and an AVI whose Xvid or DivX video stores its B-frames packed stays AVI.
+- A Matroska whose chapters set the order it plays in stays Matroska, and an AVI or a WMV whose B-frames FFmpeg cannot time correctly for an MP4 keeps its container.
 
 [What a conversion keeps and loses, in full](https://github.com/thetvliam/remuxarr#what-a-conversion-to-mp4-keeps-and-loses)
 

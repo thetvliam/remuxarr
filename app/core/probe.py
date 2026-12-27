@@ -1014,16 +1014,28 @@ def is_packed_divx(path: str, ffmpeg_bin: str | None = None) -> bool | None:
 # 8.1.3), so frames stored out of display order cannot be put right.
 UNTIMED_IN_AVI = {"h264": "H.264", "hevc": "HEVC"}
 
+# The same for a WMV, where it is every codec an MP4 takes but MJPEG, which
+# has no B-frames. A WMV gives a frame one time, and FFmpeg takes it for when
+# the frame is decoded (asf_parse_packet, libavformat/asfdec_f.c), as its own
+# muxer writes it, so nothing says when a frame is shown. Asked for times, it
+# gave the right ones for MPEG-4 in a WMV of its own making. Not relied on:
+# whether another program's WMV holds the same time there is not known, and
+# few of these files can go into an MP4 at all, as the usual WMA sound cannot.
+# FFmpeg says MPEG-2 has B-frames whether it has or not, so in a WMV it always
+# counts as having them.
+UNTIMED_IN_WMV = {**UNTIMED_IN_AVI, "mpeg4": "MPEG-4", "mpeg2video": "MPEG-2"}
+
 
 def has_reordered_frames(path: str, ffprobe_bin: str | None = None) -> bool | None:
     """
     Whether the file's first video stream stores frames in another order
     than they are shown in, as video with B-frames does.
 
-    Read for an AVI whose codec is in UNTIMED_IN_AVI. Such a file is not
-    converted to MP4 (decision.analyze_file): on six seconds of x264's
-    default output, 69 of 150 frames went back in time in the MP4, with
-    -fflags +genpts or without.
+    Read for an AVI whose codec is in UNTIMED_IN_AVI, and a WMV whose codec
+    is in UNTIMED_IN_WMV. Such a file is not converted to MP4
+    (decision.analyze_file): on six seconds of x264's default output, 69 of
+    150 frames from an AVI went back in time in the MP4, with -fflags +genpts
+    or without, and 68 of 150 from a WMV, with two more never shown.
 
     has_b_frames is FFmpeg's count of the frames it has to hold back to show
     them in order, taken from the stream's headers, or from decoding its

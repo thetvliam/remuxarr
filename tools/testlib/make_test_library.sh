@@ -896,8 +896,13 @@ f62() {  # Matroska series episode whose title is both the file's own and a tag 
   "$MKVMERGE" -q --no-date -o "$OUT/62 - episode titled twice.mkv" --title "The Episode" \
     --global-tags "$A/f42_tags.xml" --language 1:eng --language 2:ger --default-track-flag 2:0 "$A/f62.mkv"
 }
+f63() {  # Windows Media with H.264 and B-frames (-bf, as in file 59), whose AC3 could go to MP4 -> stays .wmv, as FFmpeg cannot tell when a WMV's frames are shown, and still loses its German track.
+  local a=(); add a video_in "63 h264 wmv with b-frames"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -bf 2 -c:a ac3 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -f asf "$OUT/63 - h264 with b-frames.wmv"
+}
 
-for n in $(seq -w 1 62); do
+for n in $(seq -w 1 63); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

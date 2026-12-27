@@ -16,7 +16,7 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.sidecar_names import numbered_form
-from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI
+from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI, UNTIMED_IN_WMV
 from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
@@ -610,11 +610,11 @@ def analyze_file(
         relevant for existing MP4 files; new MP4 outputs from a container
         conversion always get +faststart from the FFmpeg command builder.
     has_untimed_bframes : bool | None
-        Whether an AVI's video has B-frames an MP4 would show at the wrong
-        times (scanner.untimed_bframes_for, read from the file like
-        has_faststart): any in H.264 or HEVC, packed ones in MPEG-4 Part 2.
-        True keeps the file out of MP4; None means not read, as for any
-        file but an AVI with such video.
+        Whether an AVI's or a WMV's video has B-frames an MP4 would show at
+        the wrong times (scanner.untimed_bframes_for, read from the file like
+        has_faststart): any in H.264 or HEVC, or in a WMV, and packed ones in
+        an AVI's MPEG-4 Part 2. True keeps the file out of MP4; None means
+        not read, as for any file but one of these with such video.
     has_ordered_chapters : bool | None
         Whether a Matroska file's chapters set the order it plays in
         (scanner.ordered_chapters_for, read from the file likewise). True
@@ -1645,7 +1645,8 @@ def analyze_file(
     # FFmpeg does not work out presentation times for either
     # (probe.UNTIMED_IN_AVI). MKVToolNix does for H.264, but not for HEVC,
     # and it would need a second full copy of the file on the way, for the
-    # few files there are.
+    # few files there are. So is any video with B-frames in a WMV
+    # (probe.UNTIMED_IN_WMV), which MKVToolNix does not read.
     #
     # untimed_holds_container says this alone held a conversion that would
     # otherwise have happened, for the reason given when nothing else is to
@@ -2363,10 +2364,13 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
                      f"an MP4, so it stays {name}, as "
                      + mark("Tags an MP4 Can't Hold") + " says.")
-    if untimed in UNTIMED_IN_AVI:
-        parts.append(f"Its {UNTIMED_IN_AVI[untimed]} video has B-frames, and an AVI "
-                     "does not record when each frame is shown, so it cannot be "
-                     f"converted to MP4 correctly and stays {name}.")
+    in_wmv = target_container == "wmv"
+    named = UNTIMED_IN_WMV if in_wmv else UNTIMED_IN_AVI
+    if untimed in named:
+        why = ("FFmpeg cannot tell from a WMV when each frame is shown" if in_wmv
+               else "an AVI does not record when each frame is shown")
+        parts.append(f"Its {named[untimed]} video has B-frames, and {why}, so it cannot "
+                     f"be converted to MP4 correctly and stays {name}.")
     elif untimed:
         parts.append(f"Its video stores B-frames packed, the way some DivX and Xvid "
                      f"encoders did, which cannot be converted to MP4 correctly, so it "
