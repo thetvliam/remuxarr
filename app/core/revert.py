@@ -97,8 +97,13 @@ def build_manifest(probe_data: dict, *, original_path: str,
             "type":  stream.get("codec_type"),
             "codec": stream.get("codec_name"),
             # The codec tag as ffprobe reads it (XVID, mp4v, [0][0][0][0]),
-            # which an AVI's video needs back (ffmpeg.build_restore_command).
+            # which the video of an AVI or a WMV needs back
+            # (ffmpeg.build_restore_command).
             "codec_tag": stream.get("codec_tag_string"),
+            # How H.264 is stored, "true" for the MP4's way and "false" for
+            # start codes, which the same video needs back too. ffprobe says
+            # it for no other codec.
+            "is_avc": stream.get("is_avc"),
 
             # Raw, un-normalised. A missing tag stays missing — see the
             # module docstring on why "und" is not a safe stand-in.

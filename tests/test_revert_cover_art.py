@@ -209,7 +209,7 @@ def test_a_matroska_cover_an_mp4_job_kept_comes_back_attached(tmp_path, monkeypa
     assert _matroska(outcome.restored_path) == (tracks, attachments)
 
 
-def test_a_cover_that_cannot_be_copied_out_stops_the_revert(cover_first, monkeypatch):
+def test_a_cover_that_cannot_be_copied_out_stops_the_revert(cover_first, monkeypatch, caplog):
     from app.core import revert_restore
     from app.database.models import RevertPoint
 
@@ -230,6 +230,8 @@ def test_a_cover_that_cannot_be_copied_out_stops_the_revert(cover_first, monkeyp
     assert outcome.error == (
         f"Could not copy the cover art cover.jpg out of {cover_first['path'].name} to put "
         f"it back: No space left on device. Nothing was changed.")
+    assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR"] == [
+        f"Reverting {cover_first['path']} failed: {outcome.error}"]
     # Taken from the processed file, which the job attached it to.
     assert copied and len(copied) == 1
     assert cover_first["path"].read_bytes() == processed

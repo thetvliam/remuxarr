@@ -507,6 +507,12 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         logger.info("Revert point %d refused: %s", point_id, error)
         return RestoreOutcome(success=False, error=error)
 
+    def failed(error: str) -> RestoreOutcome:
+        """One line in the log for any failure from here on. The reason is
+        otherwise only in a message to the browsers open at that moment."""
+        logger.error("Reverting %s failed: %s", plan.current_path, error)
+        return RestoreOutcome(success=False, error=error)
+
     # Staged like every other write in this codebase: FFmpeg produces a
     # temp file, which is only swapped into place once it is complete. A
     # crash mid-restore therefore leaves the processed file intact rather
@@ -552,7 +558,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         layout = restore_layout(plan.manifest, rebuilt,
                                 has_sidecar=plan.sidecar_path is not None)
     except RestoreUnsupported as exc:
-        return RestoreOutcome(success=False, error=str(exc))
+        return failed(str(exc))
 
     # A Matroska original's covers, copied out of whichever file holds each
     # to be attached again (ffmpeg.restore_layout says why). One that cannot
@@ -568,13 +574,10 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         if problem:
             _discard(cover_paths)
             name = (stream.get("tags") or {}).get("filename")
-            logger.warning("Revert point %d stopped: could not copy the cover art %s out: %s",
-                           point_id, name, problem)
             held_in = ("the revert point" if number == 1
                        else os.path.basename(inputs[number]))
-            return RestoreOutcome(success=False, error=(
-                f"Could not copy the cover art {name} out of {held_in} to put it "
-                f"back: {problem}. Nothing was changed."))
+            return failed(f"Could not copy the cover art {name} out of {held_in} to put it "
+                          f"back: {problem}. Nothing was changed.")
 
     # Audio whose encoder delay the MP4 lost, to be moved here and marked
     # below. Not without the tools that mark it: the revert then goes on
@@ -602,7 +605,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         )
     except RestoreUnsupported as exc:
         _discard(cover_paths)
-        return RestoreOutcome(success=False, error=str(exc))
+        return failed(str(exc))
 
     # What _plan found, looked at again just before the restored file is
     # swapped in: the processed file, and nothing at the destination when
@@ -623,7 +626,6 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
                       f"name the revert writes to while it ran")
         else:
             return None
-        logger.warning("Revert point %d stopped: %s", point_id, detail)
         return f"{detail}. Nothing was changed."
 
     # What FFmpeg changed or dropped of a Matroska original, put back into
@@ -663,10 +665,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
                     "Nothing was changed." if encoder_delays else None)
         problem = await asyncio.get_running_loop().run_in_executor(
             None, write_matroska_record, temp_output, restored, to_write)
-        if problem:
-            logger.warning("Revert point %d stopped: %s", point_id, problem)
-            return f"{problem}. Nothing was changed."
-        return None
+        return f"{problem}. Nothing was changed." if problem else None
 
     # An MP4 original's own tags, over what FFmpeg wrote (itunes_tags). The
     # command made the room (ffmpeg._format_tag_args).
@@ -675,11 +674,8 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     async def put_back_mp4_tags() -> str | None:
         problem = await asyncio.get_running_loop().run_in_executor(
             None, itunes_tags.put_back, own_items, temp_output)
-        if problem:
-            logger.warning("Revert point %d stopped: its tags could not be put back: %s",
-                           point_id, problem)
-            return f"The file's own tags could not be put back: {problem}. Nothing was changed."
-        return None
+        return (f"The file's own tags could not be put back: {problem}. Nothing was changed."
+                if problem else None)
 
     finish = (put_back_matroska if anything
               else put_back_mp4_tags if own_items and layout.out_fmt == "mp4" else None)
@@ -707,7 +703,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
         _discard(cover_paths)
 
     if not result.success:
-        return RestoreOutcome(success=False, error=result.error)
+        return failed(result.error)
 
     # A container change during processing means the file lived under a
     # different extension; the restored original is now beside it and the

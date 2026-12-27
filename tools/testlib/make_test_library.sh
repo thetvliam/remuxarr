@@ -877,8 +877,21 @@ f59() {  # H.264 AVI from x264, tagged H264, with B-frames as x264 usually write
   "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a libmp3lame -b:a 96k \
     "$OUT/59 - h264 with b-frames.avi"
 }
+f60() {  # H.264 AVI from x264, tagged H264, without B-frames -> converts to MP4. The MP4 stores H.264 by length and the AVI had start codes, which FFmpeg demands under this tag, so a revert has to put them back.
+  local a=(); add a video_in "60 h264 avi without b-frames"
+  "${FF[@]}" "${a[@]}" -map 0 "${H264[@]}" -r 24 "$A/f60.h264"
+  a=(); add a tone_in 440
+  "${FF[@]}" -r 24 -i "$A/f60.h264" "${a[@]}" -map 0 -map 1 -c:v copy -c:a ac3 \
+    "$OUT/60 - h264 without b-frames.avi"
+}
+f61() {  # The same in HEVC, tagged H265. FFmpeg writes it back without start codes under any tag, and the AVI then plays as one broken frame.
+  local a=(); add a video_in "61 hevc avi without b-frames"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -c:v libx265 -preset ultrafast -crf 32 -pix_fmt yuv420p \
+    -g 48 -x265-params log-level=error:bframes=0 -tag:v H265 -c:a ac3 \
+    "$OUT/61 - hevc without b-frames.avi"
+}
 
-for n in $(seq -w 1 59); do
+for n in $(seq -w 1 61); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

@@ -97,7 +97,8 @@ trip), -tag not written (the AVI test and the round trip), and a tag
 written whatever the original's container (the other-container test). A
 fourth, a tag written though it is not four letters or digits, was already
 killed by test_revert_timing's AVI round trip, whose restore FFmpeg then
-refuses, and is left to it.
+refuses, and is left to it. Run again when a WMV's video came to get its tag
+back too (test_revert_start_codes.py): all four are killed here now.
 """
 import json
 import shutil

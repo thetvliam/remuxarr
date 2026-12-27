@@ -120,8 +120,37 @@ class ExtractionResult:
 # ── Command builder — main remux ────────────────────────────────────────────────
 
 
-# A codec tag a restore writes back into an AVI (build_restore_command).
+# A codec tag a restore writes back into an AVI or a WMV
+# (build_restore_command).
 _FOURCC = re.compile(r"[0-9A-Za-z]{4}")
+
+# The filters that put start codes back into video an MP4 held.
+_START_CODE_FILTERS = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}
+
+
+def _start_code_filter(stream: dict) -> str | None:
+    """
+    The filter that gives one video stream of a revert manifest the start
+    codes its original had, or None when it had none or is another codec.
+
+    H.264 and HEVC are stored in one of two ways: each unit behind a start
+    code, as an AVI or a WMV usually has them, or behind its length, as an
+    MP4 does. A conversion to MP4 changes the first into the second, and a
+    copy back leaves it so. FFmpeg refuses the MP4's way in an AVI only
+    under the tag H264. Under any other it writes the file: HEVC tagged H265
+    came back as one broken frame, and HEVC in a WMV could not be read.
+
+    ffprobe tells the two ways apart for H.264 (is_avc). For HEVC, and for a
+    point recorded before that was kept, the tag has to: avc1, hvc1 and hev1
+    are what FFmpeg gives a stream it copies from an MP4, whose way it
+    keeps. A stream already with start codes passes through unchanged.
+    """
+    codec, tag, is_avc = stream.get("codec"), stream.get("codec_tag"), stream.get("is_avc")
+    if tag == "H264" or is_avc is None:
+        starts = tag not in ("avc1", "hvc1", "hev1")
+    else:
+        starts = is_avc == "false"
+    return _START_CODE_FILTERS.get(codec) if starts else None
 
 
 # Normalised container name (probe._normalise_container) → FFmpeg muxer.
@@ -1309,19 +1338,22 @@ def build_restore_command(
                 cmd += [f"-tag:{out_index}", "hvc1"]
     elif out_fmt == "mp4" and any(dv.profile is not None for _, dv in dovi_streams):
         cmd += ["-strict", "unofficial"]
-    # An AVI's video by the codec tag its original had. Converted to MP4,
-    # Xvid's XVID became mp4v, which a copy back into an AVI kept: the same
-    # packets under another label, which some players pick their decoder by
-    # (measured with FFmpeg 8.1.3, test library file 18). Only a tag of four
-    # letters or digits, as a video FourCC is: an AVI's audio is tagged with
-    # a number, which ffprobe shows as U[0][0][0] for MP3, and the copy
-    # keeps it. A point recorded before tags were has none, and its video
-    # keeps what the copy gives it.
-    elif out_fmt == "avi":
+    # The video of an AVI or a WMV by the codec tag its original had, and in
+    # the way that stored it (_start_code_filter). Converted to MP4, Xvid's
+    # XVID became mp4v, which a copy back into an AVI kept: the same packets
+    # under another label, which some players pick their decoder by (measured
+    # with FFmpeg 8.1.3, test library file 18). Only a tag of four letters
+    # or digits, as a video FourCC is: these files' audio is tagged with a
+    # number, which ffprobe shows as U[0][0][0] for MP3, and the copy keeps
+    # it. A point recorded before tags were has none, and its video keeps
+    # what the copy gives it.
+    elif out_fmt in ("avi", "asf"):
         for out_index, stream in enumerate(streams):
             tag = stream.get("codec_tag") or ""
             if _FOURCC.fullmatch(tag):
                 cmd += [f"-tag:{out_index}", tag]
+            if start_codes := _start_code_filter(stream):
+                cmd += [f"-bsf:{out_index}", start_codes]
     cmd += meta
     # Each cover again, with every tag the original's had: -metadata:s:t:N
     # counts attachments, and FFmpeg numbers an attached file after every

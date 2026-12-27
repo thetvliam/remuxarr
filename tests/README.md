@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4251 tests across 176 test files, plus 1206 frontend tests under
+4282 tests across 177 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -558,7 +558,8 @@ files after it are still answered.
 `test_revert_restore.py`, `test_revert_execution.py`,
 `test_revert_multiple_jobs.py`, `test_revert_match.py`, `test_revert_routes.py`,
 `test_revert_created_files.py`, `test_revert_retagged_capture.py`,
-`test_revert_timing.py`, `test_revert_no_sidecar.py`, `test_recycle_bin.py`,
+`test_revert_timing.py`, `test_revert_no_sidecar.py`,
+`test_revert_start_codes.py`, `test_recycle_bin.py`,
 `test_retention_sweep.py`, `test_staging_hook.py`, `test_schema_migration.py`,
 `test_deployment_config.py`. The failure this feature has to avoid is not a
 crash: it is a revert that succeeds and quietly rebuilds the file wrong.
@@ -593,6 +594,10 @@ it back: chapters, tags, the IDs tags point at and the title.
 `test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
 compares what is heard: the start-up samples its audio said to skip are marked
 again, not played.
+`test_revert_start_codes.py` takes H.264 and HEVC from an AVI and a WMV through
+an MP4 and back. The MP4 stores them another way, which FFmpeg refuses in an AVI
+under the tag H264 and otherwise writes without a word: the revert failed, or
+gave back video that was broken or could not be read.
 `test_revert_timing.py` compares every restored stream's packet times with
 the original's, relative to the video. A restore, and a later job's capture,
 read streams from two files of one timeline, and FFmpeg moved each file back
