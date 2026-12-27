@@ -62,7 +62,7 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Changed
 
-- An MP4 with an iTunes content rating or cast, such as sickbeard_mp4_automator writes, is no longer left alone but processed like any other, with all its tags kept. To have the ones already skipped looked at again, press **Re-check Scanned Files**.
+- An MP4 with an iTunes content rating or cast, such as sickbeard_mp4_automator writes, is no longer left alone but processed like any other, with all its tags kept. To have the ones already skipped looked at again, press **Re-check Scanned Files**. With **Remove Cover Art** on, as it is by default, their covers are removed too.
 
 ## Fixed
 
