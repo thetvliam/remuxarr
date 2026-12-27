@@ -8,10 +8,9 @@ A revert writes the file with FFmpeg, which keeps none of them, then puts
 each track's BCP 47 language back with mkvpropedit
 (mkvtoolnix.write_matroska_record): without it an es-419 subtitle came back plain
 Spanish, a Keep Subtitle Languages entry of es-419 matched nothing, and the
-next job dropped the track the first one kept. The chapters and the tags
-are not restored yet (the root README's revert limitations): the restore
-that does will need them, and only the first job ever sees the original, so
-a point records them now or never. They come from the original, not from
+next job dropped the track the first one kept. The chapters and the tags go
+back the same way (test_revert_matroska_record.py). Only the first job ever
+sees the original, so a point records them then or never. They come from the original, not from
 what the job wrote: a dropped track's region is only there.
 
 Verified by mutation, 8 applied, 8 killed. Run first against the suite as it

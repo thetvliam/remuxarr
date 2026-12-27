@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping, NamedTuple
+from typing import Mapping, NamedTuple, Sequence
 
 from app.config import settings as app_settings
 
@@ -368,7 +368,8 @@ def _is_rewritten(name: str) -> bool:
 
 
 def lost_file_tags(source: dict | None, output: dict | None,
-                   kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None) -> list[str]:
+                   kept_as: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+                   others: Sequence[tuple[str, str]] = ()) -> list[str]:
     """
     The source's own tags, as ffprobe shows them on the file, that the
     output does not have with the same value, by the source's names. Names
@@ -381,8 +382,9 @@ def lost_file_tags(source: dict | None, output: dict | None,
     tags and no others (mov_write_ilst_box, libavformat/movenc.c, FFmpeg
     8.1.3): an MP4 rewritten as an MP4 lost an iTunes-style file's content
     rating ("iTunEXTC"), cast ("iTunMOVI"), purchase date, rating and sort
-    name, measured with a real job. No revert could give them back, as a
-    revert writes an MP4 the same way.
+    name, measured with a real job. Those are put back before this looks
+    (itunes_tags); an MP4's tags of another kind are not, and no revert could
+    give them back, as a revert writes an MP4 the same way.
 
     creation_time counts as kept when the output has the same date and time
     to the second (_same_second). An MP4 holds the date in whole seconds,
@@ -398,6 +400,14 @@ def lost_file_tags(source: dict | None, output: dict | None,
     season, the episode, the release date, a tag shown with its level or a
     language), and the MP4 key and value it comes back as: kept when the
     output has that.
+
+    others are the rest of that Matroska's tags (mkvtoolnix.Mp4Tags). ffprobe
+    shows the last of several by a name, so a film with two genres lost one
+    in the conversion, and nothing here saw it. They come through XML, which
+    leaves their line breaks plain. REWRITTEN_TAGS are passed over among them
+    as well: a Matroska FFmpeg made from an MP4 holds that file's brands as
+    tags, and one from an AVI its "software", and neither became an MP4 while
+    they were counted here.
 
     A Matroska's tag in a language that is marked as the default for it is
     shown twice, under its name and under its name with the language (TITLE
@@ -435,7 +445,10 @@ def lost_file_tags(source: dict | None, output: dict | None,
         if moved is not None and kept.get(moved[0]) == moved[1]:
             return False
         return not (name == "creation_time" and _same_second(value, kept.get(name)))
-    return [key for key, value in tags(source).items() if lost(key, value)]
+    unseen = {name for name, value in others
+              if value.strip() and not _is_rewritten(name) and value != kept.get(name)}
+    return [key for key, value in tags(source).items()
+            if lost(key, value) or key.lower() in unseen]
 
 
 def _same_second(made: str, kept: str | None) -> bool:
@@ -478,13 +491,24 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     path, given for a Matroska, adds what a job writes of its tags under
     the MP4's own names (mkvtoolnix.mp4_tags), as the job does, so a show,
     season, episode, release date or comment an MP4 holds keeps no file back.
+
+    Given for an MP4, the tags a job puts back are put into the tiny one too
+    (itunes_tags.put_back), so a content rating or a cast keeps no file back
+    either. Of more than can be put back, those FFmpeg would not write as they
+    are count as lost, by their names in the file.
     """
-    from app.core import mkvtoolnix
+    from app.core import itunes_tags, mkvtoolnix
     from app.core.ffmpeg import output_muxer
 
     tags = ((probe_data or {}).get("format") or {}).get("tags") or {}
     own = {key: value for key, value in tags.items()
            if not _is_rewritten(key)}
+    items = itunes_tags.to_put_back(path) if path else []
+    if items is None:
+        return None
+    room = itunes_tags.room_for(items)
+    if items and not room:
+        return itunes_tags.not_written(items)
     if not own:
         return []
     if ffmpeg_bin is None:
@@ -493,7 +517,7 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
     if path and "matroska" in ((probe_data or {}).get("format") or {}).get("format_name", ""):
         mapped = mkvtoolnix.mp4_tags_of(path)
     metadata = []
-    for key, value in [*own.items(), *mapped.metadata.items()]:
+    for key, value in [*own.items(), *mapped.metadata.items(), *room.items()]:
         metadata += ["-metadata", f"{key}={value}"]
 
     # In TEMP_DIR, where Remuxarr keeps its temp files, when it can be
@@ -524,6 +548,10 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
             logger.warning("Could not find out which tags an MP4 would keep: %s",
                            result.stderr.strip())
             return None
+        problem = itunes_tags.put_back(items, written) if room else None
+        if problem:
+            logger.warning("Could not find out which tags an MP4 would keep: %s", problem)
+            return None
         output = probe_file(written, ffprobe_bin)
     except (subprocess.TimeoutExpired, OSError, ProbeError) as exc:
         logger.warning("Could not find out which tags an MP4 would keep: %s", exc)
@@ -534,7 +562,7 @@ def mp4_lost_tags(probe_data: dict | None, ffmpeg_bin: str | None = None,
                 os.unlink(written)
             except OSError:
                 pass
-    return lost_file_tags(probe_data, output, mapped.kept_as)
+    return lost_file_tags(probe_data, output, mapped.kept_as, mapped.others)
 
 
 def creation_time(probe_data: dict | None) -> str | None:

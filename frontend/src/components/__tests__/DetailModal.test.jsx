@@ -155,3 +155,61 @@ describe("DetailModal — a file waiting for an answer on the Review page", () =
     expect(screen.queryByRole("button", { name: "OPEN REVIEW" })).toBeNull();
   });
 });
+
+/* PROCESS NOW on a preview, with dry run on. The worker makes another preview
+ * of a job picked up then, so the button did nothing but swap the preview for
+ * an identical one.
+ *
+ * Verified by mutation, 5 applied, 5 killed, all five surviving the 1200-test
+ * suite with the change made: the button left enabled, the reason not shown,
+ * the reason not tied to the button, every status treated as a preview, and
+ * the disabled button counted by the Tab handling. That one was also measured
+ * in Chromium, where Tab left the window on the second or third press. App
+ * handing over whether dry run is on is App.test.jsx's, and the server's own
+ * refusal tests/test_history_routes.py's. */
+describe("DetailModal — PROCESS NOW while dry run is on", () => {
+  const PREVIEW = { ...ITEM, status: "dry_run" };
+  const process = () => screen.getByRole("button", { name: "▶ PROCESS NOW" });
+
+  it("is greyed out, and says what to do", () => {
+    const onRetry = vi.fn();
+    show({ item: PREVIEW, onRetry, dryRun: true });
+
+    expect(process().disabled).toBe(true);
+    fireEvent.click(process());
+    expect(onRetry).not.toHaveBeenCalled();
+    const reason = document.getElementById(process().getAttribute("aria-describedby"));
+    expect(reason.textContent).toBe("Turn off Dry Run Mode to process this file.");
+  });
+
+  it("works, and says nothing, with dry run off", () => {
+    const onRetry = vi.fn();
+    show({ item: PREVIEW, onRetry, dryRun: false });
+
+    fireEvent.click(process());
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/to process this file/)).toBeNull();
+  });
+
+  it("leaves Retry alone: that makes a preview while dry run is on", () => {
+    const onRetry = vi.fn();
+    show({ item: { ...ITEM, status: "failed" }, onRetry, dryRun: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "↻ RETRY" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/to process this file/)).toBeNull();
+  });
+
+  it("keeps Tab inside the window", () => {
+    show({ item: PREVIEW, onRetry: () => {}, onDismiss: () => {}, dryRun: true });
+    const dismiss = screen.getByRole("button", { name: "DISMISS" });
+    const close = screen.getByRole("button", { name: "Close details" });
+
+    dismiss.focus();
+    fireEvent.keyDown(dismiss, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(dismiss);
+  });
+});

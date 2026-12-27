@@ -8,6 +8,7 @@ How did you verify this? (manual testing steps, files/settings used, screenshots
 
 ## Checklist
 
-- [ ] Backend still imports/starts cleanly (`uvicorn app.main:app`)
-- [ ] Frontend builds (`npm run build`)
-- [ ] Updated relevant docs (README, in-app setting descriptions) if behavior changed
+- [ ] Backend tests and lint pass (`pytest -n auto`, `pyflakes app tests tools`)
+- [ ] Frontend tests, lint and build pass (`npm test`, `npm run lint`, `npm run build`)
+- [ ] Updated relevant docs (README, its short version `DOCKERHUB.md`, in-app setting descriptions) if behavior changed
+- [ ] Added a line to `RELEASE_NOTES.md` if a user would notice the change

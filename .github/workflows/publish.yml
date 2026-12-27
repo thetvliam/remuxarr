@@ -155,9 +155,10 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           # Stamps the image with which build it is, so /api/health and the
           # UI can answer the version question a bug report asks. ref_name
-          # is the tag on a tag build and the branch otherwise, so a release
-          # reads v1.4.0 and a dev image reads testing; github.sha is always
-          # present and is the part that actually identifies the build.
+          # is the branch: main for a release, testing for a dev image. A
+          # pushed tag starts no build, so a release's image does not carry
+          # its number, unless Run workflow is pointed at the tag. github.sha
+          # is always present and is the part that identifies the build.
           #
           # Deliberately not derived from git describe: checkout runs at
           # default depth here, so no tag history is fetched and describe

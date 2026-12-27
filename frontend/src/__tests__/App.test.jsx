@@ -730,3 +730,39 @@ describe("App — leaving a page with something unsaved", () => {
     expect(window.location.hash).toBe("#dashboard");
   });
 });
+
+/* The details window greys out PROCESS NOW while dry run is on, and only App
+ * knows that it is. App not passing it along survived the 1200-test suite with
+ * the change made, and is killed here. The window's own tests are in
+ * DetailModal.test.jsx. */
+describe("App — PROCESS NOW in the details window", () => {
+  const PREVIEW = {
+    id: 7, status: "dry_run", reason: "Convert MKV → MP4", planned_actions: [],
+    file: { id: 1, filename: "Ep1.mkv", path: "/tv/Show/Ep1.mkv" },
+  };
+
+  const open = async (dryRun) => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const u = String(url);
+      let body = emptyAnswer(u);
+      if (u.endsWith("/api/settings/dry_run_mode")) body = { value: dryRun };
+      else if (u.endsWith("/7")) body = PREVIEW;
+      else if (u.includes("/api/history") && !u.includes("summary")) body = { items: [PREVIEW], total: 1 };
+      return { ok: true, status: 200, json: async () => body };
+    }));
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await screen.findByText("Queue is empty");
+    fireEvent.click(tab("HISTORY"));
+    fireEvent.click(await screen.findByText("Ep1.mkv"));
+    await act(async () => {});
+    return screen.findByRole("button", { name: "▶ PROCESS NOW" });
+  };
+
+  it("is greyed out while dry run is on", async () => {
+    expect((await open(true)).disabled).toBe(true);
+  });
+
+  it("is not while it is off", async () => {
+    expect((await open(false)).disabled).toBe(false);
+  });
+});

@@ -2046,9 +2046,9 @@ def analyze_file(
     # Matroska, with an IMDB tag, was refused every conversion that way,
     # and held back by every scan after. Left as it is instead, with the
     # tags named in History, when the user chose that; always for a file
-    # already MP4, as an iTunes-tagged file's content rating and cast
-    # cannot be written back by a revert either, a revert writing an MP4
-    # the same way (probe.lost_file_tags); and always when the date the
+    # already MP4, as what is lost there cannot be written back by a revert
+    # either, a revert writing an MP4 the same way (an iTunes-tagged file's
+    # tags are put back by both: itunes_tags); and always when the date the
     # file says it was made is among them, which no setting lets a job
     # drop (a phone video gave one FFmpeg could not read,
     # test_creation_date).

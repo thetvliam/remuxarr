@@ -1186,7 +1186,7 @@ def expected_muxer(was: dict, info_before: dict, kept: set[int], retagged: set[i
     return True, f"mkvmerge keeps its {', '.join(gains)} and nothing stops it"
 
 
-def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
+def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict, list]:
     """
     Checks 30 and 37, worked out from mkvextract's tags here, not taken
     from app/core/mkvtoolnix.py: what an MP4 made from a Matroska holds of
@@ -1194,18 +1194,21 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     their levels. The show is TITLE at 70; the season PART_NUMBER at 60
     and, with a show or a season, the episode PART_NUMBER at 50, each a
     number, the episode also the track number (none with a season and no
-    episode); the date DATE_RELEASED at 50; and the title TITLE at 50 when
-    it names its level (EPISODE) and the file has no title of its own.
+    episode); the date DATE_RELEASED at 50; and the title the file's own
+    where a TITLE tag says another, else TITLE at 50.
     Any other tag at 50 that names its level (MOVIE/COMMENT) or is in a
     language (TITLE-eng) is held under the name alone, unless the file has
     another value by that name, its own title included.
     Returns (MP4 key: value, None for none), and for each source tag held
     under another key, (its name as ffprobe shows it on the source,
     lower-cased, its value): (that key, the value there). Each moved key
-    also comes as (level, name, value), for check 33.
+    also comes as (level, name, value), for check 33. Last, every other tag
+    of the file but _FILE_TAGS_NOT_COMPARED, as (its name as ffprobe would
+    show it, its value): ffprobe shows one of several by a name.
     """
     root = _mkv_xml(path, "tags")
     own, named, said = [], [], {"title": {own_title}} if own_title else {}
+    every = []
     for tag in [] if root is None else root.findall("Tag"):
         targets = tag.find("Targets")
         aims = {c.tag for c in ([] if targets is None else targets) if c.tag.endswith("UID")}
@@ -1221,6 +1224,8 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
         for simple in tag.findall("Simple"):
             value = simple.findtext("String") or ""
             language = simple.findtext("TagLanguage") or "und"
+            if language == "und" and value.strip():
+                every.append((level, kind, simple.findtext("Name") or "", value))
             if level == "50":
                 name = (simple.findtext("Name") or "").lower()
                 full = f"{kind}/{name}".lower() if kind else name
@@ -1241,11 +1246,13 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     episode, title = first("50", "PART_NUMBER", True), first("50", "TITLE")
     series = show is not None or season is not None
     pairs = [(show, "show"), (season, "season_number"), (first("50", "DATE_RELEASED"), "date")]
-    if title is not None and title[1] and not own_title:
+    if title is not None and not own_title:
         pairs.append((title, "title"))
     if series:
         pairs += [(episode, "episode_sort"), (episode, "track")]
     expected, moved = {}, {}
+    if own_title and said["title"] != {own_title}:
+        expected["title"] = own_title
     for o, key in pairs:
         if o is None:
             continue
@@ -1258,7 +1265,10 @@ def mp4_tag_expectations(path: str, own_title: str | None) -> tuple[dict, dict]:
     for full, name, value in named:
         if said[name] == {value}:
             moved.setdefault((full, value), (name, value))
-    return expected, moved
+    return expected, moved, [(shown(o), o[3]) for o in every
+                             if (shown(o), o[3]) not in moved
+                             and o[2].lower() not in _FILE_TAGS_NOT_COMPARED
+                             and not _is_mkv_statistic(o[2])]
 
 
 def chapter_name_problems(was_chapters: list[dict], chapters: list[dict],
@@ -1386,6 +1396,54 @@ def _matroska_checks(find, known, rel_source: str, source: str, was: dict, now: 
             known.append({"file": rel_source, "lost": ", ".join(losses), "why": why})
         for f in findings:
             find(check, source, f"{f} {where}")
+
+
+def mp4_items(path: str) -> list[tuple[str, bytes]] | None:
+    """
+    Check 42: an MP4's own tags as they are in the file, each by its name
+    with the bytes of its values, in no order. Read here, not through
+    app/core/itunes_tags.py. Left out: the covers, which a job may remove,
+    the name of the program that wrote the file, and
+    empty room. None for a file that is not an MP4 or has no such list.
+    """
+    data = Path(path).read_bytes()
+
+    def inside(start: int, end: int):
+        while start + 8 <= end:
+            size, kind = int.from_bytes(data[start:start + 4], "big"), data[start + 4:start + 8]
+            head = 8
+            if size == 1:
+                size, head = int.from_bytes(data[start + 8:start + 16], "big"), 16
+            size = size or end - start
+            if size < head or start + size > end:
+                return
+            yield kind, start + head, start + size
+            start += size
+
+    at = (0, len(data))
+    for name in (b"moov", b"udta", b"meta", b"ilst"):
+        at = next(((a, b) for kind, a, b in inside(*at) if kind == name), None)
+        if at is None:
+            return None
+        if name == b"meta":
+            at = (at[0] + 4, at[1])
+    found = []
+    for kind, start, end in inside(*at):
+        if kind in (b"covr", b"\xa9too", b"free"):
+            continue
+        parts = [(k, data[a:b]) for k, a, b in inside(start, end)]
+        name = "".join(v[4:].decode("utf-8", "replace") for k, v in parts if k == b"name")
+        found.append((name or kind.decode("latin-1"), b"|".join(v for k, v in parts)))
+    return sorted(found)
+
+
+def lost_items(before: list[tuple[str, bytes]] | None, path: str) -> list[str]:
+    """Check 42: the names of the tags in `before` (mp4_items) that the MP4
+    at path has another number of, or with other bytes, and of any it has
+    besides."""
+    was, now = before or [], mp4_items(path) or []
+    return sorted({name for name, value in was + now
+                   if was.count((name, value)) != now.count((name, value))})
 
 
 def is_mp4(info: dict) -> bool:
@@ -1753,6 +1811,7 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
                 find(20, media.path, f"a Forge candidate was refused: {exc.detail}")
                 continue
             added[media.id] = {"job": job["id"], "path": media.path, "pre": pre,
+                               "pre_items": mp4_items(media.path) if is_mp4(pre) else None,
                                "pre_holds": pre_holds, "pre_meta": pre_meta}
     asyncio.run(run_forge_jobs())
 
@@ -1921,8 +1980,8 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
 def _forge_tag_checks(find, j: dict, post: dict, ac3: int | None, paired: bool,
                       where: str) -> None:
     """
-    Checks 26, 30 and 31 to 33 between a file before an AC3 Forge add
-    (j["pre"], j["pre_meta"]) and after the add or its undo (post), ac3
+    Checks 26, 30, 31 to 33 and 42 between a file before an AC3 Forge add
+    (j["pre"], j["pre_meta"], j["pre_items"]) and after the add or its undo (post), ac3
     being the stream the add made (None after an undo). A Forge run copies
     every track into the same container, so nothing here is an accepted
     loss: the worker refuses one that would lose a file's own tag before it
@@ -1934,6 +1993,8 @@ def _forge_tag_checks(find, j: dict, post: dict, ac3: int | None, paired: bool,
     lost = lost_own_tags(pre, post, whole_seconds=is_mp4(post))
     if lost:
         find(30, path, f"lost or changed its own tag(s) {', '.join(lost)} {where}")
+    if is_mp4(pre) and (lost := lost_items(j["pre_items"], path)):
+        find(42, path, f"its own tag(s) {', '.join(lost)} are not as they were {where}")
     if paired:
         kept = [st for st in post["streams"] if st["index"] != ac3]
         for s, t in zip(pre["streams"], kept):
@@ -2493,6 +2554,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         gained = sorted(k for k in own_tags(info) if k.lower() not in had)
         if gained:
             find(11, source, f"own tag(s) {', '.join(gained)} appeared after the revert")
+        # 42. And an MP4's as they are in the file.
+        kept_copy = pristine / rel(source)
+        if is_mp4(original) and is_mp4(info) and kept_copy.is_file() and (
+                lost := lost_items(mp4_items(str(kept_copy)), restored)):
+            find(42, source, f"its own tag(s) {', '.join(lost)} are not as they were "
+                             "after the revert")
         # 27. And each video stream's Dolby Vision record: its own check
         # rather than part of the signature, so that one number covers it
         # wherever it is lost.
@@ -2853,11 +2920,14 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     to_mp4 = is_mp4(info_after) and not is_mp4(info_before)
     rel_source = Path(source).relative_to(lib).as_posix()
     was_meta = meta_before(rel_source) if meta_before else None
-    expected_tags, moved = ({}, {})
+    expected_tags, moved, rest = ({}, {}, [])
     if to_mp4 and was_meta is not None and kept_copy is not None:
-        expected_tags, moved = mp4_tag_expectations(
+        expected_tags, moved, rest = mp4_tag_expectations(
             str(kept_copy), (was_meta.get("identity") or {}).get("title"))
     lost = lost_own_tags(info_before, info_after, whole_seconds=is_mp4(info_after), moved=moved)
+    now_held = {k.lower(): "\n".join(v.splitlines()) for k, v in own_tags(info_after).items()}
+    lost += [name for name, value in rest if now_held.get(name) != "\n".join(value.splitlines())
+             and name not in {t.lower() for t in lost}]
     allowed = set()
     if to_mp4 and cfg.get("mp4_lost_tag_handling") == "drop_tags":
         allowed = {t.lower() for t in entry.get("mp4_lost_tags") or []} - {"creation_time"}
@@ -2869,6 +2939,13 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
     if unexplained:
         find(30, source, f"lost or changed its own tag(s) {', '.join(unexplained)} "
                          f"in {Path(output).name}")
+
+    # 42. An MP4 that stays one has its own tags as they were in the file:
+    # ffprobe, which 30 compares by, shows one value of each, and not all.
+    if is_mp4(info_before) and is_mp4(info_after) and kept_copy is not None and (
+            changed := lost_items(mp4_items(str(kept_copy)), output)):
+        find(42, source, f"its own tag(s) {', '.join(changed)} are not in {Path(output).name} "
+                         "as they were")
 
     # 37. An MP4 made from a Matroska holds its show, season, episode,
     # release date and title under the MP4's own names, the episode as the

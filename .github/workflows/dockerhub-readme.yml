@@ -1,13 +1,15 @@
-name: Sync README to Docker Hub
+name: Sync the Docker Hub page
 
-# Docker Hub does NOT pull the GitHub README on its own the way the GHCR
-# package page does, so without this the Docker Hub overview sits empty.
+# What Docker Hub shows is DOCKERHUB.md, a short version of the README, as
+# the README is longer than Docker Hub takes. Docker Hub does NOT fetch
+# anything from GitHub on its own, the way the GHCR package page shows the
+# README, so without this the overview stays as it was last sent.
 #
 # This was a step at the end of publish.yml, so it ran with every image
 # build on main. publish.yml now runs only when something the image is built
-# from changes, and a change to the README alone is exactly the kind that
+# from changes, and a change to the page alone is exactly the kind that
 # should not publish an image, so the sync has its own trigger: a push to
-# main that changes the README, or Run workflow from the Actions tab (use
+# main that changes the page, or Run workflow from the Actions tab (use
 # that after changing the DOCKERHUB_SHORT_DESCRIPTION variable, which is
 # where the short description comes from). Runs only on main, since the
 # testing branch shouldn't rewrite the public description, and only when
@@ -17,7 +19,7 @@ on:
     branches:
       - main
     paths:
-      - README.md
+      - DOCKERHUB.md
       - .github/workflows/dockerhub-readme.yml
   workflow_dispatch:
 
@@ -36,26 +38,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      # enable-url-completion matters for this README specifically: it
-      # links to UNRAID_DEPLOYMENT.md, LICENSE and tests/README.md
-      # relatively, and those resolve to nothing on Docker Hub unless
-      # they're rewritten to absolute GitHub URLs.
+      # The page is sent exactly as it is, up to 25,000 bytes. The action
+      # cuts a longer one there and only warns, which is how the second
+      # half of the README went missing from Docker Hub when this sent
+      # that. tests/test_deployment_config.py keeps the page under the
+      # limit and its links absolute, as a relative one leads nowhere on
+      # Docker Hub.
+      #
+      # So there is no enable-url-completion here. It would make relative
+      # links absolute, but it also turns the page's links to its own
+      # sections into links to GitHub. Leave the line out rather than
+      # setting it to false: the action takes any value as on.
       #
       # short-description comes from the DOCKERHUB_SHORT_DESCRIPTION
       # repository variable (Settings → Secrets and variables → Actions →
-      # Variables, like DOCKERHUB_USERNAME). Docker Hub caps it at 100 bytes
-      # and GitHub allows 350 characters for the repo's own description, so
-      # the two can differ, and a longer GitHub description isn't sent to
-      # Docker Hub cut off mid-sentence. Leave the variable unset and the
-      # GitHub description is sent instead. The README body is capped at
-      # 25,000; over either cap the action truncates and warns rather than
-      # failing.
+      # Variables, like DOCKERHUB_USERNAME). Docker Hub caps it at 100 bytes,
+      # where the action cuts it the same way, and GitHub allows 350
+      # characters for the repo's own description, so the two can differ,
+      # and a longer GitHub description isn't sent to Docker Hub cut off
+      # mid-sentence. Leave the variable unset and the GitHub description is
+      # sent instead.
       #
       # NOTE: this step needs a Docker Hub token with read/write/DELETE
       # scope — wider than the read/write an image push needs. If it fails
       # with 401/403, that's the cause: regenerate DOCKERHUB_TOKEN with the
       # broader scope.
-      - name: Sync README to Docker Hub
+      - name: Sync the Docker Hub page
         if: env.DOCKERHUB_NAMESPACE != '' && github.ref == 'refs/heads/main'
         uses: peter-evans/dockerhub-description@v5
         with:
@@ -63,5 +71,4 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ env.DOCKERHUB_NAMESPACE }}/remuxarr
           short-description: ${{ vars.DOCKERHUB_SHORT_DESCRIPTION || github.event.repository.description }}
-          readme-filepath: ./README.md
-          enable-url-completion: true
+          readme-filepath: ./DOCKERHUB.md

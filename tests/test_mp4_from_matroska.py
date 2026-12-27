@@ -77,10 +77,11 @@ def test_a_series_whose_tags_name_their_levels():
 
 
 def test_a_series_whose_tags_give_levels_only():
-    """FFmpeg writes the title itself here, and shows the part numbers as
-    track: the season's no longer becomes the MP4's track number."""
+    """FFmpeg shows one title of the two and the part numbers as track: the
+    season's no longer becomes the MP4's track number."""
     tags = mkv.mp4_tags(_info(*(_tag(lv, n, v) for lv, n, v, _ in SERIES)))
-    assert tags.metadata == {"show": "The Show", "season_number": "2", "date": "2024-10-24",
+    assert tags.metadata == {"title": "The Episode", "show": "The Show",
+                             "season_number": "2", "date": "2024-10-24",
                              "episode_sort": "5", "track": "5"}
     assert tags.kept_as[("track", "2")] == ("season_number", "2")
     assert tags.kept_as[("title", "The Show")] == ("show", "The Show")

@@ -17,10 +17,13 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   two languages, a Matroska that converts to MP4 with nothing dropped, one
   with a font and no subtitle, a Matroska mkvmerge made of an MP4 with a
   comment, one whose title and comment are in English, one whose German AC3
-  is like the track AC3 Forge makes of the English one, an audio-only file
-  and a zero-byte one.
-  Files 39, 40, 42 and 43 are put together with mkvmerge, as FFmpeg cannot
-  write what they hold, so building the library needs MKVToolNix as well. A
+  is like the track AC3 Forge makes of the English one, an MP4 tagged like an
+  iTunes series episode, with two genres and episode 300, a Matroska FFmpeg
+  made of an MP4, with that file's brands as tags, an audio-only file and a
+  zero-byte one.
+  Some files are put together with mkvmerge or edited with mkvpropedit, as
+  FFmpeg cannot write what they hold, so building the library needs MKVToolNix
+  as well. A
   folder layout of copies covers the extras rules, an existing sidecar and an
   output name that is already taken. The comment above each `fNN` function
   says what that file is built to exercise.
@@ -196,14 +199,15 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     AVI by its first timed packet brought the video back 80 ms late with
     every packet the same. No AVI here loses a track, as FFmpeg cannot tag
     an AVI track's language and Remuxarr drops no audio from a file whose
-    tracks carry none (tried with a two-track AVI in all 22 profiles), so
+    tracks carry none (tried with a two-track AVI in every profile), so
     that case is covered by `tests/test_revert_timing.py` instead.
 30. Every processed file keeps its own tags, as opposed to its streams'
     (check 26): each name, matched ignoring case as a Matroska stores names
     in capitals and an MP4 in lower case, with the same value. An MP4's
     brand (`major_brand`, `minor_version`, `compatible_brands`) and
     `encoder` and `software`, which muxers write for themselves, are left
-    out, and `creation_time` counts as kept in the same second in an MP4,
+    out, also where a Matroska holds them as tags of its own (file 58 has
+    the brands of the MP4 it was made from), and `creation_time` counts as kept in the same second in an MP4,
     which holds whole seconds. FFmpeg shows a Matroska's tag in a language
     twice, as `TITLE` and `TITLE-eng`, when the file spells out that it is
     the default for that language, which MKVToolNix leaves out of what it
@@ -289,10 +293,12 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
 37. An MP4 made from a Matroska holds, under the MP4's own names, the
     show (TITLE at level 70), season (PART_NUMBER at 60), episode
     (PART_NUMBER at 50, as the track number too, never the season's),
-    release date (DATE_RELEASED at 50) and, where FFmpeg writes none, the
-    title, read from the Matroska's file-level tags in no language. FFmpeg
-    alone wrote the season's number as the track number and dropped the
-    rest. Check 30 counts these as kept under their MP4 names.
+    release date (DATE_RELEASED at 50) and title, the file's own or, without
+    one, TITLE at 50, read from the Matroska's file-level tags in no
+    language. FFmpeg alone wrote the season's number as the track number,
+    took a TITLE tag before the file's own title, and dropped the rest.
+    Check 30 counts these as kept under their MP4 names, and looks for every
+    other such tag too, as ffprobe shows one of several by a name.
 38. A chapter named in several languages, in a file FFmpeg wrote, carries
     the name in the first language Keep Audio then Keep Subtitle Languages
     names that it has, or its first name. FFmpeg alone took the last.
@@ -310,6 +316,13 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     chapters say. File 51 is one, holding two cuts of a film. Checks 31 to
     33 would list what an MP4 loses of it as an accepted loss, as they do
     for any other chapters.
+42. An MP4 that a job leaves an MP4 has its own tags as they were, byte for
+    byte and each as often, as read from the file here: ffprobe, which
+    check 30 compares by, shows one of two genres, the last byte of an
+    episode's number, and nothing of a tag FFmpeg does not know. Left out
+    are the covers and the name of the program that wrote the file. The
+    same goes after each revert of an MP4, and after each AC3 Forge add and
+    its undo. File 57 is one FFmpeg cannot write back.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -350,8 +363,8 @@ route function, and the worker runs the Forge jobs:
 
 Checks 26, 27, 30 and 31 to 33 above run after each add and each undo too.
 
-Then, in each profile with revert on (17 of the 24; pairwise, so every value
-of every other setting meets revert on at least once), every revert point is
+Then, in each profile with revert on (pairwise, so every value of every
+other setting meets revert on at least once), every revert point is
 restored through the app's own `restore_revert_point`, and:
 
 9. A file has a revert point exactly when its job lost a track or an

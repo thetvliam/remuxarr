@@ -24,7 +24,7 @@ import { useTheme } from "../../theme";
 // turn muted while their request runs, and so does an action with nothing to
 // act on, but the destructive ones stay red while theirs runs. Both sizes
 // show the not-allowed cursor.
-export const Btn = ({ label, color, bg, onClick, disabled, pressed, name, size = "sm" }) => {
+export const Btn = ({ label, color, bg, onClick, disabled, pressed, name, describedBy, size = "sm" }) => {
     const { palette, type, space, radius } = useTheme();
     const md = size === "md";
     const shown = disabled && !md ? palette.dim : color;
@@ -40,6 +40,7 @@ export const Btn = ({ label, color, bg, onClick, disabled, pressed, name, size =
         disabled={disabled}
         aria-pressed={pressed}
         aria-label={name}
+        aria-describedby={describedBy}
         style={{
             ...sized,
             background: bg || "transparent",

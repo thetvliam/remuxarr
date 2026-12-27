@@ -7,6 +7,7 @@ POST /api/scan/cancel           — ask the running scan to stop
 POST /api/scan/file             — re-scan + re-queue a single file path
 POST /api/scan/cleanup          — drop rows for files gone from scan_paths
 GET  /api/scan/orphaned         — rows whose path is outside every scan path
+GET  /api/scan/excluded         — files the exclude settings leave alone
 POST /api/scan/orphaned/remove  — delete specific orphaned rows by id
 """
 import asyncio

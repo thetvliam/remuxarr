@@ -113,7 +113,10 @@ def test_and_one_with_both():
         "a name in small letters", "aimed at an edition", "the show's", "the collection's"])
 def test_nothing_is_said_of_one_beside_another_or_not_the_films(tags, title):
     """With another value under the name, one of the two would go."""
-    assert mkv.mp4_tags(_info(*tags, title=title)) == mkv.Mp4Tags({}, {})
+    found = mkv.mp4_tags(_info(*tags, title=title))
+    assert not {name for name, _ in found.kept_as} - {"title"}
+    # A title may be written: the file's own, or the one in no language.
+    assert set(found.metadata) <= {"title"}
 
 
 # ── The program that wrote an earlier copy ───────────────────────────────────
@@ -203,13 +206,15 @@ def test_a_title_in_english_is_converted(rig, own, marked, shown):
 
 
 @needs_tools
-@pytest.mark.parametrize("titles, own, marked, shown", [
-    ([("Another", "eng")], "A Film", 0, {"title": "A Film", "TITLE-eng": "Another"}),
-    ([("Another", "eng")], "A Film", 1, {"TITLE": "Another", "TITLE-eng": "Another"}),
+@pytest.mark.parametrize("titles, own, marked, shown, lost", [
+    ([("Another", "eng")], "A Film", 0, {"title": "A Film", "TITLE-eng": "Another"},
+     ["TITLE-eng"]),
+    ([("Another", "eng")], "A Film", 1, {"TITLE": "Another", "TITLE-eng": "Another"},
+     ["TITLE", "TITLE-eng"]),
 ], ids=["beside the file's own", "in place of the file's own"])
-def test_a_title_that_would_go_leaves_the_file_alone(rig, titles, own, marked, shown):
-    """The second is the one ffprobe cannot tell from a title shown twice:
-    the file's own is hidden, and the MP4 would not have it."""
+def test_a_title_that_would_go_leaves_the_file_alone(rig, titles, own, marked, shown, lost):
+    """The second is the one ffprobe cannot tell from a title shown twice.
+    The MP4 would have the file's own, which it hides, and neither of the two."""
     _kt._set(rig, prefer_mp4_container=True)
     film = _titled(rig, *titles, own=own, marked=marked)
     assert _pb._shown(film) == shown
@@ -219,7 +224,7 @@ def test_a_title_that_would_go_leaves_the_file_alone(rig, titles, own, marked, s
 
     assert status == "skipped"
     assert film.read_bytes() == before
-    assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == ["TITLE-eng"]
+    assert mp4_lost_tags(probe_file(str(film)), path=str(film)) == lost
 
 
 @needs_tools

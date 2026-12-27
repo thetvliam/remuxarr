@@ -31,7 +31,7 @@ from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpe
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
 from app.core.mkvtoolnix import bcp47_languages, with_bcp47
 from app.core.probe import lost_dolby_vision, lost_file_tags, mp4_lost_tags
-from app.core import mkvtoolnix, revert_lock
+from app.core import itunes_tags, mkvtoolnix, revert_lock
 from app.core.recycle import delete_sidecar
 from app.core import revert_capture
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
@@ -922,6 +922,29 @@ LOST_PLAY_ORDER = (
 )
 
 
+async def _put_back_mp4_tags(input_path: str, produced_path: str,
+                             container: str | None) -> str | None:
+    """
+    Put an MP4's own tags back into the file FFmpeg made of it, as they were
+    (itunes_tags). None when they are there, or when FFmpeg had written them
+    all alike; otherwise the error that stops the run, as the tags it lost
+    are ones _lost_tags_error cannot see. Run in the staging hook before that
+    looks, and once the source is known to be the file the command was built
+    for: it made the room, in an MP4 alone. container is what the new file is
+    written as.
+    """
+    if container != "mp4":
+        return None
+    loop = asyncio.get_running_loop()
+    items = await loop.run_in_executor(None, itunes_tags.to_put_back, input_path)
+    if items is None:
+        return "Could not read the file's own tags, so it has been left as it was."
+    if not items:
+        return None
+    problem = await loop.run_in_executor(None, itunes_tags.put_back, items, produced_path)
+    return None if problem is None else f"{LOST_TAGS} They could not be put back: {problem}."
+
+
 async def _lost_tags_error(input_path: str, produced_path: str,
                            dropped=()) -> str | None:
     """
@@ -958,11 +981,12 @@ async def _lost_tags_error(input_path: str, produced_path: str,
             return LOST_PLAY_ORDER
     # A Matroska written as an MP4 holds some of its tags under the MP4's
     # names (mkvtoolnix.mp4_tags), which the job wrote there.
-    kept_as = {}
+    tags = mkvtoolnix.Mp4Tags({}, {})
     if (from_matroska
             and "mp4" in ((output.get("format") or {}).get("format_name") or "")):
-        kept_as = (await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)).kept_as
-    lost = [tag for tag in lost_file_tags(source, output, kept_as) if tag not in dropped]
+        tags = await loop.run_in_executor(None, mkvtoolnix.mp4_tags_of, input_path)
+    lost = [tag for tag in lost_file_tags(source, output, tags.kept_as, tags.others)
+            if tag not in dropped]
     if lost:
         return f"{LOST_TAGS} It would lose: {', '.join(lost)}."
     return None
@@ -1529,8 +1553,9 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
 
         # Before the capture, so a run that is refused spends nothing on a
         # revert point it would only discard.
-        lost = await _lost_tags_error(input_path, produced_path,
-                                      dropped=decision.dropped_tags)
+        lost = (await _put_back_mp4_tags(input_path, produced_path, decision.target_container)
+                or await _lost_tags_error(input_path, produced_path,
+                                          dropped=decision.dropped_tags))
         if lost:
             return lost
         if decision.dropped_tags:
@@ -2179,6 +2204,16 @@ def _load_job_data(job_id: int):
         # And each track's BCP 47 language, which runs mkvmerge: stored
         # below on the rows the check that follows finds unchanged.
         regions = None if probe_data is None else bcp47_languages(media.path, probe_data)
+        # Both were read after the probe. A file put at the name in between
+        # had its own tags looked for among the old one's, and was left alone
+        # as one that would lose them.
+        if _fingerprint(media.path) not in (source_print, None):
+            _cancel_for_changed_source(
+                job_id,
+                f"The file changed on disk while it was being processed: "
+                f"{media.filename} was replaced or modified. Nothing was written.",
+            )
+            return None
         if probe_data is not None:
             stored = [_track_to_dict(t) for t in
                       db.query(Track).filter(Track.file_id == media.id)]
@@ -3843,6 +3878,7 @@ async def _forge_run(job_id, job_data, input_path, temp_path, covers,
             quicktime               = job_data.get("quicktime", False),
             rebuilt_tracks          = job_data.get("rebuilt_tracks", ()),
             creation_time           = job_data.get("creation_time"),
+            tag_room                = job_data.get("tag_room"),
             dolby_vision            = job_data.get("dolby_vision", ()),
         )
     else:
@@ -3858,6 +3894,7 @@ async def _forge_run(job_id, job_data, input_path, temp_path, covers,
             covers            = covers,
             rebuilt_tracks    = job_data.get("rebuilt_tracks", ()),
             creation_time     = job_data.get("creation_time"),
+            tag_room          = job_data.get("tag_room"),
             dolby_vision      = job_data.get("dolby_vision", ()),
             clear_tags        = job_data.get("inherited_statistics", ()),
         )
@@ -4004,7 +4041,8 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
             logger.warning("Forge job %d: %s: %s", job_id, input_path, problem)
         # An add or an undo that would lose the file's own tags is refused
         # as a job is (_lost_tags_error), before the capture.
-        lost = await _lost_tags_error(input_path, produced_path)
+        lost = (await _put_back_mp4_tags(input_path, produced_path, job_data["container"])
+                or await _lost_tags_error(input_path, produced_path))
         if lost:
             return lost
         result, error = await revert_capture.capture(

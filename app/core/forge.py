@@ -30,7 +30,7 @@ FFmpeg strategy
 """
 import logging
 import os
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from app.core.timeutil import utcnow
 
@@ -41,6 +41,7 @@ from app.core.ffmpeg import (
     KEEP_STREAM_FLAGS, CoverArt, cover_attach_args, dolby_vision_args, find_matroska_covers,
 )
 from app.core.hard_links import forge_refusal
+from app.core.itunes_tags import room_for, to_put_back
 from app.core.mkvtoolnix import bcp47_languages, is_statistics_tag, with_bcp47
 from app.core.probe import (DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
                             rebuilt_track_indices, probe_file, recording_signs)
@@ -150,6 +151,12 @@ def _creation_time_args(made: str | None) -> list[str]:
     return ["-metadata", f"creation_time={made}"] if made else []
 
 
+def _tag_room_args(room: Mapping[str, str] | None) -> list[str]:
+    """The -metadata argument that makes room for an MP4's own tags
+    (itunes_tags.room_for), or nothing."""
+    return [arg for key, value in (room or {}).items() for arg in ("-metadata", f"{key}={value}")]
+
+
 def _cover_unmaps(covers: Sequence[CoverArt]) -> list[str]:
     """Negative maps leaving each Matroska cover out of a "-map 0" copy."""
     args: list[str] = []
@@ -221,6 +228,7 @@ def build_add_ac3_command(
     covers:            Sequence[CoverArt] = (),
     rebuilt_tracks:    Sequence[int] = (),
     creation_time:     str | None = None,
+    tag_room:          Mapping[str, str] | None = None,
     dolby_vision:      Sequence[DolbyVision | None] = (),
     clear_tags:        Sequence[str] = (),
 ) -> list[str]:
@@ -229,7 +237,8 @@ def build_add_ac3_command(
     transcoded from the AAC 5.1 stream at aac_stream_index.
 
     creation_time is the date the file says it was made, written back
-    (_creation_time_args).
+    (_creation_time_args). tag_room is the tag that makes room in an MP4 for
+    the file's own, put back once it is written (itunes_tags.room_for).
 
     dolby_vision is the file's video streams in order, each with its Dolby
     Vision or None (load_forge_job_data), which the copy keeps
@@ -308,6 +317,7 @@ def build_add_ac3_command(
         *cover_attach_args(covers),
         *_title_args(fmt, titles),
         *_creation_time_args(creation_time),
+        *_tag_room_args(tag_room),
         *dolby_vision_args(fmt, dolby_vision),
         # ── Output ────────────────────────────────────────────────────────
         "-f", fmt,
@@ -343,11 +353,12 @@ def build_undo_command(
     quicktime:             bool = False,
     rebuilt_tracks:        Sequence[int] = (),
     creation_time:         str | None = None,
+    tag_room:              Mapping[str, str] | None = None,
     dolby_vision:          Sequence[DolbyVision | None] = (),
 ) -> list[str]:
     """
     Copy all streams EXCEPT the AC3 track added by the forge.
-    rebuilt_tracks, creation_time and dolby_vision as for
+    rebuilt_tracks, creation_time, tag_room and dolby_vision as for
     build_add_ac3_command.
     Uses FFmpeg's negative map syntax: -map -0:a:N removes output audio
     stream N from the selection. covers are left out and attached again,
@@ -387,6 +398,7 @@ def build_undo_command(
         *cover_attach_args(covers),
         *_title_args(fmt, titles),
         *_creation_time_args(creation_time),
+        *_tag_room_args(tag_room),
         *dolby_vision_args(fmt, dolby_vision),
         "-f", fmt,
     ]
@@ -1213,6 +1225,10 @@ def load_forge_job_data(job_id: int) -> dict | None:
             "quicktime":          is_quicktime(probe_data),
             # And the date the file says it was made (_creation_time_args).
             "creation_time":      source_creation_time(probe_data),
+            # And the room for an MP4's own tags, which are put back once the
+            # file is written (worker._put_back_mp4_tags).
+            "tag_room":           (room_for(to_put_back(media.path))
+                                   if media.container == "mp4" else None),
             # And its video streams' Dolby Vision, in order, which the
             # commands keep (ffmpeg.dolby_vision_args). For an MP4, which is
             # where it matters, "-map 0" keeps every video stream, so a

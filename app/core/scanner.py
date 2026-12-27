@@ -1447,10 +1447,16 @@ def _process_file(
         from_record = recheck and unchanged_on_disk and not reevaluate
         covers_unknown = (from_record and existing.cover_art is None
                           and app_cfg.get("remove_cover_art", False))
-        if covers_unknown:
+        # An MP4 left alone over its tags is looked at again too: those an
+        # iTunes-style file holds are put back now (itunes_tags), and the
+        # stored answer can be from before that.
+        held_over_tags = (from_record and existing.container == "mp4"
+                          and existing.mp4_lost_tags not in (None, "[]"))
+        if covers_unknown or held_over_tags:
             from_record = False
 
-        if unchanged_on_disk and not reevaluate and not from_record and not covers_unknown:
+        if (unchanged_on_disk and not reevaluate and not from_record
+                and not covers_unknown and not held_over_tags):
             # File is identical on disk. media_file.status == "queued" is
             # set in TWO different situations that look identical from
             # this field alone: (a) the file is simply still pending its

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4035 tests across 172 test files, plus 1200 frontend tests under
+4160 tests across 174 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -14,8 +14,8 @@ written down.
 An engine a test builds for itself is disposed when the test ends: use
 `memory_engine()` from `conftest.py`, or wrap your own in
 `dispose_after_test()` from `tests/engine_disposal.py`, whose docstring says
-why. Under Python 3.13 a connection left for the garbage collector fails the
-run (`pytest.ini`).
+why. From Python 3.13 on, a connection left for the garbage collector fails
+the run (`pytest.ini`), and `test_engine_disposal.py` covers the disposal.
 
 Two runs can go side by side, a mutation run beside the suite, say, and so
 can the workers of one parallel run: `conftest.py` gives each process a
@@ -39,8 +39,8 @@ their own processes match on an argument unique to the run.
 `test_command_and_pure_functions.py`, `test_undefined_audio_fix_keep.py`,
 `test_language_answers_keep.py`. `analyze_file()` decides what happens to
 every file; these take plain dicts in and assert on a plain dataclass out, so
-they need no ffmpeg, no database and no real files, and run in well under a
-second. Most are tied to a specific incident from this project's development —
+they need no ffmpeg, no database and no real files, and run in about a
+second together. Most are tied to a specific incident from this project's development —
 see each docstring. `test_language_codes.py` covers language codes in any of
 their spellings (en, eng, and deu beside ger): the tables in
 `app/core/langcodes.py`, the engine comparing them as one, settings saved in
@@ -75,7 +75,23 @@ flag is read from the header as mkvextract reads it, wherever a muxer put the
 chapters, and the same three places as above. `test_matroska_put_back.py` runs
 real jobs on a Matroska of two titled cuts that FFmpeg, or mkvmerge, cannot
 write whole: what they drop is put back, and where it cannot be, a file whose
-chapters set its order is left as it was.
+chapters set its order is left as it was. `test_matroska_tag_values.py` covers
+what FFmpeg and ffprobe show one of: a tag given more than once, and the file's
+own title beside a `TITLE` tag. Real jobs keep them all in a Matroska,
+and an MP4 gets the file's own title, with whatever it cannot hold counted as
+lost, but not what every program that writes a file writes for itself, such as
+the brands of an MP4 that FFmpeg made a Matroska of. `test_mp4_from_matroska.py` covers what else a Matroska written as an MP4
+keeps: its show, season, episode, title and date under the MP4's own names, and
+one name for a chapter that has several. `test_itunes_tags.py` covers an MP4's own tags as they are in the file,
+of which FFmpeg drops or changes some and ffprobe shows some: a job, an AC3
+Forge run and a revert put them back byte for byte, or leave the file alone.
+`test_regional_keep_lists.py` covers keep list entries with a region or a
+script: es-419 keeps Latin American Spanish and drops Spain's, and a track
+whose file records no region is kept by its language.
+`test_original_language_audio.py` covers keeping the audio a film or series was
+made in, from Sonarr or Radarr naming the language to the decision.
+`test_subtitles_mp4_cannot_hold.py` covers an FLV's captions, which no MP4 can
+hold: the file used to be queued for MP4, and its job failed every time.
 
 **Scanning and the database** — `test_scan_and_cancellation.py`,
 `test_scan_stats_and_subtitle_classifier.py`, `test_media_file_deletion.py`,
@@ -114,6 +130,12 @@ routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan
 does. It also pins that both scans notice a file rewritten at the same size,
 from its mtime.
+`test_track_regions.py` covers each track's region, which ffprobe does not
+report: read with mkvmerge and stored by a scan, a job, a revert and AC3 Forge.
+`test_setting_refs.py` checks that every setting named as a chip in a reason, a
+description or a message is one the Settings page shows.
+`test_cross_origin.py` covers a page on another site: it can neither read the
+settings nor change anything, while Sonarr's and Radarr's webhooks still get in.
 `test_replaced_file_answers.py` covers what a file replaced at the same path
 does to the answers stored for it: they are forgotten when the file changed on
 disk and its tracks differ, and kept through Remuxarr's own jobs, reverts and
@@ -168,6 +190,13 @@ was read: with both Apply buttons pressed at once, that failed the request.
 `test_scan_during_job.py` runs a Re-check during a real job and over a waiting
 one: a review raised mid-job named the tracks as they were before the job, so
 an answer landed on another track, and a skip left a waiting job in the queue.
+`test_pickup_record_check.py` covers a job picked up with a stored track list
+that is out of date: it is decided again from the file.
+`test_planned_action_cleanup.py` covers a queue item's plan holding its own
+actions only, where a new item could show ones left by an earlier item.
+`test_hard_linked_files.py` covers Hold Hard-Linked Files: a job waits while its
+file has another link, and what releases it. `test_link_watch.py` covers the
+release within seconds of a download being deleted, with real files and links.
 `test_retry_unreadable_file.py`
 retries failed items whose file
 ffprobe cannot read, through Retry All and the item's own Retry: both deleted
@@ -208,6 +237,8 @@ acts on it.
 real subprocess against real temp files; a few need real ffmpeg/ffprobe and
 skip when the binaries are absent (CI installs them, so they always run
 there).
+`test_mkvtoolnix.py` covers which Matroska jobs mkvmerge writes instead of
+FFmpeg, and `test_mkvmerge_jobs.py` runs them, with every way back to FFmpeg.
 `test_source_changed_mid_job.py` replaces, renames or deletes a file while its
 job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
 was overwritten, deleted, or processed by the old file's plan, and the job was
@@ -400,6 +431,9 @@ gave the file two AC3 tracks.
 whenever a kept audio track has its language. Keep Default Audio and the
 last-resort fallback used to keep the AAC and not its copy, so the next scan
 removed the track Forge had just added.
+`test_forge_matroska_metadata.py` covers what only Matroska holds, through an
+add and an undo: regions, chapter editions and tags at other levels, which
+FFmpeg drops, are put back.
 
 **Integrations** — `test_webhook_paths.py`, `test_webhook_enable_scope.py`,
 `test_rename_tracking.py`, `test_webhook_intake.py`, `test_arr_client.py`,
@@ -415,6 +449,8 @@ container change replaces it, and its fixture is the real history of one
 movie that this happened to — two deletion records newer than the import
 that matters, a grab, and a three-week-old import at the same path the file
 returns to. An invented fixture would have agreed with every wrong answer.
+`test_arr_connection_check.py` covers the Test buttons beside the Sonarr and
+Radarr settings, for a key they reject.
 `test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface
 and the per-verb wiring: the rules all three verbs share — the base_url
 rstrip, the API key header, the timeout, errors propagating — are pinned
@@ -537,6 +573,13 @@ writes: the AC3 a Forge add makes was taken for a dropped one, which
 left is known by its fingerprint alone: comparing its tracks or its runtime as
 well refused some renamed ones, which `test_revert_multiple_jobs.py` checks with a
 real job, rename and revert.
+`test_revert_after_date_change.py` covers a file whose date alone has moved, as
+Sonarr's and Radarr's Change File Date moves it: its revert point still counts.
+`test_revert_cover_art.py` covers a Matroska's cover coming back as the
+attachment it was, not as a video track.
+`test_revert_point_matroska.py` covers what a revert point records of a Matroska
+that ffprobe cannot see, and `test_revert_matroska_record.py` the revert writing
+it back: chapters, tags, the IDs tags point at and the title.
 `test_revert_encoder_delay.py` takes a Matroska through an MP4 and back, and
 compares what is heard: the start-up samples its audio said to skip are marked
 again, not played.
@@ -557,6 +600,10 @@ which is still restored the old way.
 Among other things, CI and the image install the frontend with `npm ci`, from
 a lockfile that matches `package.json`: both ran `npm install`, which ignored
 the lock, and it fell so far behind that `npm ci` refused it.
+It holds the guides to the code too, and `DOCKERHUB.md`, the short version of the
+README that Docker Hub shows, to the README: the same sections, names and compose
+example, links that work from there, and no more than the 25,000 bytes Docker Hub
+takes.
 
 **Sample library** — `test_sample_library.py` runs the real pipeline against a
 fixed set of probed media files (`tests/sample_library/`) and compares against
@@ -567,6 +614,12 @@ recorded golden decisions.
 `test_spa_fallback_security.py`, and `test_health_build_identity.py`. These are
 grouped by the incident that prompted them rather than by the module they touch,
 so they span several areas each.
+
+**The suite itself** — `test_run_directories.py`, `test_revert_lock_guard.py`,
+`test_module_attribute_guard.py`. The first checks that every process a run
+starts gets a directory of its own. The other two run pytest on tests that break
+one of `conftest.py`'s rules, leaving the revert lock held or an app module
+changed, and expect each to fail by name.
 
 ## How these tests are written
 
@@ -628,7 +681,7 @@ picked. It is the target that is wrong, not the tool.
 
 ## Running it
 
-From a checkout of the repository:
+From a checkout of the repository, with FFmpeg and MKVToolNix on `PATH`:
 
 ```bash
 pip install -r requirements.txt -r tests/requirements-test.txt
@@ -636,6 +689,10 @@ pytest
 
 cd frontend && npm ci && npm test
 ```
+
+The tests that run those tools skip without them, though not all do: some fail
+instead. Use the versions the `Dockerfile` pins: another FFmpeg can fail tests
+too, for the reasons `.github/workflows/ci.yml` gives.
 
 `pytest -n auto` runs the backend suite across one process per CPU, as CI
 does, in about half the time on two CPUs. A plain `pytest` stays in one
@@ -659,16 +716,9 @@ symptom — add nothing. The file's own header comment has the full test for
 what qualifies; the short version is that it is written for someone running
 the container, not for whoever reviewed the diff.
 
-The cycle has one ordering rule that is easy to get backwards:
-
-1. Entries accumulate on `testing`.
-2. `testing` merges to `main` **with the entries intact** — that is what
-   users pull, and what triggers the dialog.
-3. **Only then** is the file emptied, on `testing`, as the first commit of
-   the next cycle.
-
-Emptying it as part of the merge ships an empty file to `main`, and the
-release nobody was told about is the one that renamed their settings.
+The same comment has the cycle, and when released entries are cleared. Read it
+there before clearing any: it is not repeated here, where a copy of it once
+fell out of step.
 
 ## Conventions
 
@@ -681,12 +731,14 @@ release nobody was told about is the one that renamed their settings.
 - `pytest.ini` sets `filterwarnings = default`, so new warnings are visible
   rather than swallowed. **A clean run now prints no warnings at all**, which
   is what makes that setting worth having: anything in the summary is new and
-  worth reading. The three that used to be permanent are gone rather than
-  filtered — Pydantic's class-based `Config` (now `SettingsConfigDict`),
-  Starlette's `httpx` deprecation (the test extra now installs `httpx2`,
-  which is the backend it asks for), and an un-awaited `broadcast_json`
-  coroutine that a test double in `test_revert_routes.py` was dropping on the
-  floor. Suppressing any of them in `pytest.ini` would have been the wrong
+  worth reading. Warnings that used to be permanent are gone rather than
+  filtered, and `pytest.ini` turns each into an error, so that it cannot come
+  back unnoticed; its comments say what each one guards. The first three were
+  Pydantic's class-based `Config` (now `SettingsConfigDict`), Starlette's
+  `httpx` deprecation (the test requirements install `httpx2`, which is the
+  backend it asks for), and an un-awaited `broadcast_json` coroutine that a
+  test double in `test_revert_routes.py` was dropping on the floor.
+  Suppressing any of them in `pytest.ini` would have been the wrong
   fix: two were real deprecations with a real end date, and the third was a
   mock that did not behave like the function it replaced.
 - Frontend tests wait on rendered state rather than on a spy's call count. The

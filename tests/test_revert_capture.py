@@ -9,7 +9,8 @@ it stay out of the way when it cannot.
 The distinction it exists to hold
 ---------------------------------
 IMPOSSIBLE (nothing destroyed, or only attachments destroyed) must never
-block a job, whatever revert_require_point says. UNAVAILABLE (volume
+block a job, whatever revert_require_point says, once the recycle volume is
+there (with it missing every job is blocked). UNAVAILABLE (volume
 missing, disk full, FFmpeg failed) is what that setting governs.
 Collapsing the two gives you either jobs failing over a file whose only
 loss was a font, or a silently broken recycle volume. Several tests below
@@ -25,7 +26,7 @@ has to either record the sidecar or delete it. A leaked sidecar is
 invisible: nothing scans the recycle volume, and with no row there is
 nothing left to find it by.
 
-Verified by mutation, 31 applied, 30 killed, and one removed with the
+Verified by mutation, 32 applied, 31 killed, and one removed with the
 code it changed (see the end). One initially SURVIVED and
 is the more useful finding: removing the recycle-directory readiness
 check entirely. The unmounted-volume test still passed, because without
@@ -117,6 +118,10 @@ changes (found by tracing a full run). Two things came of it:
     the same edit since the check was added in front of the discard. Each
     was applied in its turn, so both are counted, and both are killed by
     test_a_failed_row_write_discards_the_sidecar.
+
+The thirty-second: the missing volume overlooked for a job that removes no
+track. It survived the 4132-test suite and is killed by
+test_unmounted_volume_blocks_a_job_that_removes_nothing_too alone.
 """
 import asyncio
 import gc
@@ -436,6 +441,28 @@ def test_nothing_happens_when_the_feature_is_off(recycle, monkeypatch):
 
     assert (captured, error) == (None, None)
 
+
+
+def test_unmounted_volume_blocks_a_job_that_removes_nothing_too(tmp_path, monkeypatch):
+    """
+    The volume is looked at before anything is known about what the job
+    changed. Fail Jobs That Cannot Be Reverted said a job removing nothing
+    was never affected; one that only adds fast start was refused.
+    """
+    from app.config import settings as app_settings
+
+    missing = tmp_path / "not-mounted"
+    monkeypatch.setattr(app_settings, "RECYCLE_DIR", str(missing), raising=False)
+    _patch_probes(monkeypatch, _ORIGINAL, _ORIGINAL)
+    _patch_ffmpeg(monkeypatch)
+
+    captured, error = _capture(
+        removed=frozenset(),
+        app_cfg={"revert_enabled": True, "revert_require_point": True},
+    )
+
+    assert captured is None
+    assert error and str(missing) in error
 
 # ── IMPOSSIBLE: never blocks ─────────────────────────────────────────────────
 

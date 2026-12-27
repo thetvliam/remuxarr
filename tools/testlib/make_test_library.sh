@@ -73,7 +73,7 @@ command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
-for helper in make_pgs.py corrupt_aac.py make_chpl.py; do
+for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
 
@@ -653,10 +653,10 @@ XML
     --language 0:en-GB --default-track-flag 0:0 "$A/f42_engb.srt"
 }
 
-f43() {  # Matroska that converts to MP4 with nothing dropped: one en-GB AAC track, file 40's two chapter editions, nested chapter, chapter named in two languages and tags at three levels, and a title. The MP4 holds every track and none of the rest, so the job removes no track and still gets a revert point, one that stores no tracks (revert_capture.restorable_changes). Check 9, and the revert gives every one of them back.
+f43() {  # Matroska that converts to MP4 with nothing dropped: one en-GB AAC track, file 40's two chapter editions, nested chapter, chapter named in two languages and tags at three levels, and a title, the one its tags give: another would keep it from becoming an MP4. The MP4 holds every track and none of the rest, so the job removes no track and still gets a revert point, one that stores no tracks (revert_capture.restorable_changes). Check 9, and the revert gives every one of them back.
   local a=(); add a video_in "43 converts dropping nothing"; add a tone_in 440
   "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -c:a aac "$A/f43.mkv"
-  "$MKVMERGE" -q --no-date -o "$OUT/43 - converts dropping nothing.mkv" --title "A Film" \
+  "$MKVMERGE" -q --no-date -o "$OUT/43 - converts dropping nothing.mkv" --title "The Film" \
     --chapters "$A/f40_chapters.xml" --global-tags "$A/f40_tags.xml" \
     --language 1:en-GB "$A/f43.mkv"
 }
@@ -858,8 +858,22 @@ f56() {  # Matroska whose German AC3 5.1 a job drops, beside the English AAC 5.1
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=spa \
     -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 "${MKV[@]}" "$OUT/56 - forge beside a dropped ac3.mkv"
 }
+f57() {  # MP4 tagged like an iTunes series episode, with tags FFmpeg cannot write or shows one of (make_itunes.py): two genres, two artists, episode 300, a content rating, a cast. English AAC 5.1, so AC3 Forge lists it, beside German stereo to drop. FFmpeg alone lost those of each that ffprobe does not show without a word, and a job left the file alone over the rest; they are put back after a job, a Forge run and a revert (check 42).
+  local a=(); add a video_in "57 itunes episode"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 -ac:a:1 2 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 \
+    -f mp4 "$A/f57.mp4"
+  "$PYTHON" "$SCRIPT_DIR/make_itunes.py" "$A/f57.mp4" "$A/cover.jpg" "$OUT/57 - itunes episode.mp4"
+}
+f58() {  # Matroska FFmpeg made of an MP4, whose brands it holds as tags (MAJOR_BRAND mp42, COMPATIBLE_BRANDS), with no title. Every MP4 a job writes has brands of its own, so a job counted these as lost and failed. Without a title the file has no tag of its own, and nothing is looked for before the job; one with a title was left alone, which no check here sees. German stereo to drop.
+  local a=(); add a video_in "58 made from an mp4"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -disposition:a:0 default -disposition:a:1 0 \
+    -f mp4 -brand mp42 "$A/f58.mp4"
+  "${FF[@]}" -i "$A/f58.mp4" -map 0 -c copy "${MKV[@]}" "$OUT/58 - made from an mp4.mkv"
+}
 
-for n in $(seq -w 1 56); do
+for n in $(seq -w 1 58); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

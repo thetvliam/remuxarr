@@ -44,6 +44,9 @@ matching by metadata cannot tell look-alike tracks apart once the job has
 rewritten one's language (see match_streams).
 """
 
+from collections.abc import Sequence
+
+from app.core.itunes_tags import Item, pack
 from app.core.probe import start_time
 
 # 2: manifests describe the PRISTINE original and are extended in place by
@@ -58,7 +61,8 @@ def build_manifest(probe_data: dict, *, original_path: str,
                    original_container: str | None,
                    faststart: bool | None = None,
                    first_packets: dict[int, float] | None = None,
-                   matroska: dict | None = None) -> dict:
+                   matroska: dict | None = None,
+                   own_items: Sequence[Item] | None = None) -> dict:
     """
     Describe a file's full stream layout, for restoring it later.
 
@@ -77,6 +81,9 @@ def build_manifest(probe_data: dict, *, original_path: str,
     UIDs, and the chapters and tags as mkvextract writes them, all of which
     a revert writes back (mkvtoolnix.write_matroska_record). Without it the
     manifest has none of them, as points recorded before it do not.
+
+    own_items is itunes_tags.to_put_back for the same file: the tags of an
+    MP4 as they are in it, when FFmpeg would not write them all back alike.
     """
     streams = []
     for stream in probe_data.get("streams", []):
@@ -195,6 +202,12 @@ def build_manifest(probe_data: dict, *, original_path: str,
                          "attachments": matroska.get("attachments"),
                          "info": matroska.get("info")}}
            if matroska else {}),
+        # An MP4 original's own tags, the bytes of each in base64, for a
+        # revert to put back over what FFmpeg makes of format_tags
+        # (itunes_tags.put_back). Absent where FFmpeg writes them all alike,
+        # and from points recorded before it. Not a version bump, for the
+        # reason format_tags gives.
+        **({"itunes_tags": pack(own_items)} if own_items else {}),
         # Whether an MP4 original had its index (moov) before the media, as
         # capture read it from the file (is_faststart_mp4): a layout, so no
         # probe shows it. Restore writes it back; without it a fast-start

@@ -61,6 +61,12 @@ things went with it. Two mutations, each against the whole 2800-test suite
 first, both survived: no commit, and no guard. Each is killed by its own
 test, test_deleting_commits_its_removal and
 test_an_item_whose_file_record_is_gone_can_still_be_deleted.
+
+Process Now, a retry of a preview, was given a refusal while Dry Run Mode is
+on. Two mutations, both surviving the suite with the change made: no refusal,
+and one whatever the setting is. Each is killed by its own test at the end of
+the retry tests. Every status refused is already killed, by
+test_assorted_regressions' three retry tests.
 """
 import pytest
 from fastapi import HTTPException
@@ -620,6 +626,53 @@ def test_every_terminal_status_can_be_retried(db, monkeypatch, status):
 
     assert history.retry_history_item(1, db) == {"ok": True}
     assert seen == [1]
+
+
+def _process_now(db, monkeypatch, tmp_path, dry_run):
+    """Retry a preview of a real file with Dry Run Mode set. Returns what the
+    decision was asked for, by the dry_run it was given."""
+    import json
+
+    import app.api.routes.queue as queue
+    from app.api.routes.history import retry_history_item
+    from app.database.models import AppSetting, MediaFile
+
+    path = tmp_path / "f1.mkv"
+    path.write_bytes(b"x")
+    _file(db)
+    db.get(MediaFile, 1).path = str(path)
+    db.add(AppSetting(key="dry_run_mode", value=json.dumps(dry_run)))
+    _item(db, status="dry_run", is_dry_run=True)
+
+    asked = []
+    monkeypatch.setattr(queue, "probe_ahead", lambda _path: None)
+    monkeypatch.setattr(queue, "_process_file",
+                        lambda *_a, **kw: asked.append(kw["dry_run"]))
+    retry_history_item(1, db)
+    return asked
+
+
+def test_process_now_is_refused_while_dry_run_is_on(db, monkeypatch, tmp_path):
+    """
+    The worker makes a preview of any job it picks up with Dry Run on, so
+    Process Now deleted the preview, made an identical one, and said the file
+    was re-queued. The refusal says what to do, and the preview stays.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+    from app.core.setting_refs import mark
+    from app.database.models import QueueItem
+
+    label = next(e["label"] for e in SETTINGS_SCHEMA if e["key"] == "dry_run_mode")
+    with pytest.raises(HTTPException) as exc:
+        _process_now(db, monkeypatch, tmp_path, dry_run=True)
+
+    assert exc.value.status_code == 409
+    assert mark(label) in exc.value.detail
+    assert db.get(QueueItem, 1).status == "dry_run"
+
+
+def test_process_now_queues_the_file_for_real_with_dry_run_off(db, monkeypatch, tmp_path):
+    assert _process_now(db, monkeypatch, tmp_path, dry_run=False) == [False]
 
 
 # ── _history_serialize ───────────────────────────────────────────────────────

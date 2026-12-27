@@ -76,9 +76,83 @@ all 11 together surviving the suite as it stood first:
                                                mapping_is_the_path_the_
                                                setting_suggests
 
+What the user guides say (the six tests after the webhook URLs' one), verified by mutation, 17 applied, 17 killed, all
+17 surviving the suite as it stood first, on the corrected guides:
+
+  • the README's Backup & Danger Zone made Danger Zone, its Metadata section
+    renamed, the bug report's Library & Processing made Library, the guide's
+    Recycle Bin made Revert, its Subtitles made Captions, or the Settings
+    page's Scheduled Scans card renamed → killed by test_every_settings_page_
+                                          a_guide_names_exists
+  • Keep Removed Tracks dropped from the
+    README, or from the guide             → killed by test_every_guide_names_the_
+                                            setting_that_turns_reverting_on
+  • the guide's docker exec in lower case,
+    the README's docker logs in capitals,
+    the template's Name changed, or the
+    quick reference's                     → killed by test_docker_commands_name_
+                                            the_container_each_guide_creates
+  • the guide's temp folder row removed,
+    or a path added to the template alone → killed by test_the_unraid_guide_and_
+                                            template_describe_the_same_container
+  • an ARM platform added to publish.yml,
+    or the README's x86-64 line dropped   → killed by test_the_guides_say_which_
+                                            processors_the_image_is_for
+  • the step naming the compose file's
+    paths dropped                         → killed by test_building_from_source_
+                                            says_which_paths_to_change
+
+Not claimed: a Settings category renamed in the page alone is caught by the
+frontend's tests as well.
+
+What the developer docs list, verified by mutation, 4 applied, 4 killed, all
+four surviving the 4137-test suite with the lists put right: a test module
+dropped from tests/README.md, and one named there that does not exist, by
+test_the_test_readme_names_every_test_module; an endpoint dropped from a route
+module's list, and one listed that does not exist, by
+test_a_route_module_lists_exactly_its_endpoints. GET /api/scan/excluded renamed
+without its list is killed there too, but was already by test_exclude_scan.py.
+
+The Docker Hub page, verified by mutation, 25 applied, 25 killed, all 25
+surviving the 4147-test suite with only the sync's own test brought to the new
+file:
+
+  • the README's feature list pasted in,
+    which takes it past 25,000 bytes      → killed by test_docker_hub_can_show_
+                                            its_whole_page
+  • enable-url-completion: false added to
+    the workflow, or the page deleted     → killed by test_a_change_to_the_docker_
+                                            hub_page_on_main_reaches_docker_hub
+  • a relative link, one to a section the
+    page does not have, to a file or an
+    image that does not exist, or to a
+    heading since renamed in the README,
+    and the README's demo video line      → killed by test_every_link_on_the_
+                                            docker_hub_page_leads_somewhere
+  • a section or subsection renamed on
+    the page, one added to the README, or
+    the link to Building from source gone → killed by test_the_docker_hub_page_
+                                            has_every_section_of_the_readme
+  • /config or the downloads' :ro changed
+    in its compose example, or the port
+    or a new variable in the README's     → killed by test_the_docker_hub_page_
+                                            gives_the_readmes_compose_example
+  • a setting, the container's name or
+    the 7 days changed on the page, or
+    the 20GB in the README                → killed by test_the_docker_hub_page_
+                                            gives_names_as_the_readme_does
+  • the Radarr URL, Keep Removed Tracks
+    or the x86-64 line dropped from it    → killed by the test of the guides that
+                                            each belongs to
+  • the page added to publish.yml's
+    filter                                → killed by test_a_change_to_nothing_
+                                            in_the_image_does_not_publish
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
+import ast
+import importlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -518,11 +592,13 @@ def test_readme_images_use_absolute_urls():
     """
     Relative paths work on GitHub and break everywhere else.
 
-    The README is also the Docker Hub description, and Docker Hub renders
-    it with no repository context — a relative src resolves against
+    Docker Hub showed the README when this was written, and renders what it
+    shows with no repository context — a relative src resolves against
     docker.com and 404s. The failure is invisible from inside the repo,
     because the same markup looks correct on GitHub, so nothing catches it
-    until someone looks at the other page.
+    until someone looks at the other page. Docker Hub has a page of its own
+    now (see "What Docker Hub shows" below), with a shorter copy of this
+    table in it.
 
     Applies to href as much as src: a relative link on a screenshot is
     just as dead there.
@@ -539,7 +615,7 @@ def test_readme_images_use_absolute_urls():
 
     assert not relative, (
         f"relative URLs in the screenshot table: {relative} — these break "
-        f"on Docker Hub, which renders this README without repo context"
+        f"wherever the table is shown without repo context, Docker Hub for one"
     )
 
 
@@ -557,10 +633,10 @@ def test_the_readme_records_the_known_limitations():
 
 def test_the_webhook_urls_are_given_where_a_user_sets_them_up():
     """
-    Every webhook route, by its real path, in the README, the Unraid guide
-    and the Settings page.
+    Every webhook route, by its real path, in the README, its short version
+    on Docker Hub, the Unraid guide and the Settings page.
 
-    For a long time none of the three gave the URL at all, so connecting
+    For a long time none of them gave the URL at all, so connecting
     Sonarr or Radarr meant reading the source. The paths are read from the
     router rather than written out here: renaming a route then fails this
     until every place a user is told the URL agrees with it, instead of
@@ -581,12 +657,198 @@ def test_the_webhook_urls_are_given_where_a_user_sets_them_up():
 
     places = {
         "README.md": _read("README.md"),
+        "DOCKERHUB.md": _read("DOCKERHUB.md"),
         "UNRAID_DEPLOYMENT.md": _read("UNRAID_DEPLOYMENT.md"),
         "the Settings page": " ".join(f.get("description", "") for f in SETTINGS_SCHEMA),
     }
     missing = [f"{url} in {where}" for url in urls
                for where, text in places.items() if url not in text]
     assert not missing, "webhook URL not given: " + "; ".join(missing)
+
+
+# Pages the guides name that belong to another program: Sonarr's and Radarr's
+# webhook page, and the time zone on the Unraid host.
+_OTHER_PROGRAMS_PAGES = ("Connect", "Date & Time")
+
+
+def _settings_pages():
+    """{category: [the sections in it]}, from the Settings page's source. A
+    category drawn by a component of its own lists no groups there, so its
+    sections are the card titles in that component."""
+    folder = "frontend/src/components/settings"
+    pages = {}
+    for label, groups in re.findall(
+            r'\{ id: "\w+",\s+label: "([^"]+)",\s+(?:groups: \[([^\]]*)\]|custom: "\w+")',
+            _read(f"{folder}/SettingsPage.jsx")):
+        pages[label] = re.findall(r'"([^"]+)"', groups)
+    pages["Maintenance & Logs"] = re.findall(
+        r"^\s*([A-Z][\w -]+)\n\s*</div>",
+        _read(f"{folder}/MaintenanceSection.jsx"), re.M)
+    return pages
+
+
+def _starts_with_one_of(text, names):
+    """The longest of `names` that `text` begins with, whole words only."""
+    return next((n for n in sorted(names, key=len, reverse=True)
+                 if re.match(re.escape(n) + r"(?![\w/]| &)", text)), None)
+
+
+@pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md",
+                                  ".github/ISSUE_TEMPLATE/bug_report.md"])
+def test_every_settings_page_a_guide_names_exists(name):
+    """
+    The README sent readers to a Danger Zone page and the bug report template
+    to a Library one, and the Settings page has neither by that name. The
+    names are read from its source, so renaming one there fails this until
+    the guides follow.
+    """
+    pages = _settings_pages()
+    # Markdown's bold marks and line breaks fall anywhere in a path.
+    text = " ".join(_read(name).replace("*", "").split())
+
+    places = [text[m.end():m.end() + 80]
+              for m in re.finditer("Settings → ", text)]
+    assert places, f"{name} names no Settings page, so this checks nothing"
+
+    wrong = []
+    for place in places:
+        page = _starts_with_one_of(place, [*pages, *_OTHER_PROGRAMS_PAGES])
+        if page is None:
+            wrong.append(place)
+            continue
+        # "→ Audio", "→ Audio / Subtitles" and "→ Audio / → Subtitles".
+        rest = place[len(page):]
+        while step := re.match(r" (?:/ )?→ | / ", rest):
+            section = _starts_with_one_of(rest[step.end():], pages.get(page, ()))
+            if section is None:
+                wrong.append(place)
+                break
+            rest = rest[step.end() + len(section):]
+    assert not wrong, f"{name} names Settings pages that do not exist: {wrong}"
+
+
+def test_every_guide_names_the_setting_that_turns_reverting_on():
+    """
+    Reverting is off by default, and mapping /recycle does not turn it on.
+    Neither the README nor the Unraid guide named the setting that does, and
+    the guide read as if the mapping were enough.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+
+    label = next(f["label"] for f in SETTINGS_SCHEMA
+                 if f["key"] == "revert_enabled")
+    readme = _read("README.md")
+    reverting = readme[readme.index("## Reverting a processed file"):
+                       readme.index("## Development")]
+    assert f"**{label}**" in reverting
+    for name in ("UNRAID_DEPLOYMENT.md", "DOCKERHUB.md"):
+        assert f"**{label}**" in _read(name), name
+
+
+def test_docker_commands_name_the_container_each_guide_creates():
+    """
+    Docker's container names are case-sensitive (tried with a real daemon),
+    and the two guides give the container different ones: Unraid's template
+    calls it Remuxarr, the compose example remuxarr. The Unraid guide's
+    docker exec used the compose one, and failed with "No such container".
+    """
+    def commanded(text):
+        return set(re.findall(r"`docker (?:exec|logs) ([\w.-]+)", text))
+
+    guide, readme = _read("UNRAID_DEPLOYMENT.md"), _read("README.md")
+    unraid = ET.fromstring(_read("templates/remuxarr.xml")).findtext("Name")
+    compose = re.search(r"container_name: (\S+)", readme).group(1)
+
+    assert commanded(guide) == {unraid}
+    assert commanded(readme) == {compose}
+    # Where the guide gives the name: its table and its quick reference.
+    assert f"| Name | `{unraid}` |" in guide
+    assert re.search(rf"^Name: +{re.escape(unraid)}$", guide, re.M)
+
+
+def test_the_unraid_guide_and_template_describe_the_same_container():
+    """
+    Community Apps fills the container in from the template; the guide's
+    tables are for someone adding it by hand. Each has to offer what the
+    other does, or the two installs differ.
+    """
+    guide = _read("UNRAID_DEPLOYMENT.md")
+    by_hand = guide[guide.index("### By hand"):
+                    guide.index("## 2. First-time configuration")]
+    in_guide = set(re.findall(r"^ *\| `([^`]+)` \|", by_hand, re.M))
+    in_template = {c.get("Target") for c in
+                   ET.fromstring(_read("templates/remuxarr.xml")).findall("Config")}
+    assert in_guide == in_template
+
+
+def test_the_guides_say_which_processors_the_image_is_for():
+    """
+    The image is built for x86-64 alone, as publish.yml explains, and nothing
+    said so to someone about to pull it on an ARM machine. A `platforms:` line
+    there means the README and the Docker Hub page have to change with it.
+    """
+    for name in ("README.md", "DOCKERHUB.md"):
+        assert "x86-64 (amd64) only" in _read(name), name
+    assert not re.search(r"^\s*platforms:", _read(".github/workflows/publish.yml"),
+                         re.M), (
+        "publish.yml builds for more than the guides say the image is for")
+
+
+def test_building_from_source_says_which_paths_to_change():
+    """
+    The bundled compose file maps placeholder library paths. The README's
+    steps for building from source went straight from the clone to
+    `docker compose up` without mentioning them.
+    """
+    mapped = re.findall(r"^\s*- (/path/to/[^:]+):", _read("docker-compose.yml"), re.M)
+    assert mapped, "docker-compose.yml maps no placeholder paths"
+    readme = _read("README.md")
+    steps = readme[readme.index("### Building from source"):
+                   readme.index("## First-time configuration")]
+    missing = [path for path in mapped if f"`{path}`" not in steps]
+    assert not missing, f"not said to change: {missing}"
+
+
+def test_the_test_readme_names_every_test_module():
+    """
+    tests/README.md says what each module covers. 23 of 174 had been added
+    without a word there, and nothing noticed.
+    """
+    named = set(re.findall(r"\btest_\w+\.py\b", _read("tests/README.md")))
+    present = {p.name for p in (ROOT / "tests").glob("test_*.py")}
+    assert not present - named, (
+        f"tests/README.md does not say what these cover: {sorted(present - named)}")
+    assert not named - present, (
+        f"tests/README.md names modules that do not exist: {sorted(named - present)}")
+
+
+def _route_modules_with_a_list():
+    """The module name and the endpoints its docstring lists, for each route
+    module whose docstring lists any, one to a line: "GET  /api/scan/status"."""
+    listed = []
+    for path in sorted((ROOT / "app" / "api" / "routes").glob("*.py")):
+        doc = ast.get_docstring(ast.parse(path.read_text())) or ""
+        lines = re.findall(r"^(GET|POST|PUT|DELETE)\s+(/api/\S+)", doc, re.M)
+        if lines:
+            listed.append(pytest.param(path.stem, lines, id=path.stem))
+    return listed
+
+
+@pytest.mark.parametrize("name, listed", _route_modules_with_a_list())
+def test_a_route_module_lists_exactly_its_endpoints(name, listed):
+    """
+    The list at the top of a route module is where its endpoints are looked
+    up. Two of the lists had each missed one. A path parameter's name and a
+    slash at the end do not count.
+    """
+    module = importlib.import_module(f"app.api.routes.{name}")
+
+    def plain(method, path):
+        return method, re.sub(r"\{\w+\}", "{}", path).rstrip("/")
+
+    real = {plain(method, route.path) for route in module.router.routes
+            for method in route.methods}
+    assert {plain(*entry) for entry in listed} == real
 
 
 def test_the_documented_test_counts_are_current():
@@ -1184,9 +1446,10 @@ def test_the_image_installs_mkvtoolnix_in_its_runtime_stage():
 # read these files before the three below existed: app/** or RELEASE_NOTES.md
 # dropped from the filter, README.md added to it, either line excluding the
 # frontend's tests dropped, the Dockerfile copying a folder the filter does
-# not cover, and the README sync no longer triggered by README.md. Dropping
-# the frontend/src/__tests__ line is caught only under the reading where
-# `**/` must match a directory, which is the reason that line exists.
+# not cover, and the Docker Hub sync no longer triggered by the page it sends
+# (README.md then, DOCKERHUB.md since). Dropping the frontend/src/__tests__
+# line is caught only under the reading where `**/` must match a directory,
+# which is the reason that line exists.
 
 def _trigger_list(workflow, key):
     """The `key:` list (paths, branches) under the push trigger, in order."""
@@ -1295,6 +1558,7 @@ def test_every_file_the_image_is_built_from_publishes_it(empty_globstar_dir):
 @pytest.mark.parametrize("empty_globstar_dir", [True, False])
 @pytest.mark.parametrize("path", [
     "README.md",
+    "DOCKERHUB.md",
     "UNRAID_DEPLOYMENT.md",
     "tests/README.md",
     "tests/test_deployment_config.py",
@@ -1321,20 +1585,51 @@ def test_a_change_to_nothing_in_the_image_does_not_publish(path, empty_globstar_
         f"a push changing only {path} would publish an image")
 
 
-def test_a_readme_change_on_main_still_reaches_docker_hub():
+# ── What Docker Hub shows ──────────────────────────────────────────────────
+#
+# DOCKERHUB.md, a short version of the README. The README is held to the code
+# by the tests above, and these hold the page to the README, so that a path,
+# a setting or a section renamed there is not left behind here.
+
+_DOCKERHUB_PAGE = "DOCKERHUB.md"
+_REPOSITORY = "https://github.com/thetvliam/remuxarr"
+
+
+def _prose(name):
+    """A Markdown file without its code blocks."""
+    return re.sub(r"^```.*?^```$", "", _read(name), flags=re.M | re.S)
+
+
+def _headings(name):
+    return re.findall(r"^##+ (.+)$", _prose(name), re.M)
+
+
+def _anchor(heading):
+    """What GitHub and Docker Hub both call a heading in a link."""
+    return re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+
+
+def test_a_change_to_the_docker_hub_page_on_main_reaches_docker_hub():
     """
-    Docker Hub shows the README only because a workflow sends it. That was a
-    step in publish.yml, run with every image build on main; a README change
-    now publishes no image, so the sync has a workflow of its own, and it
+    Docker Hub shows the page only because a workflow sends it. That was a
+    step in publish.yml, run with every image build on main; a change to the
+    page publishes no image, so the sync has a workflow of its own, and it
     has to run for exactly that change. On main only, since the testing
     branch should not rewrite the public description.
+
+    enable-url-completion has to be absent, not false. The action takes any
+    value as on, "false" included, and then sends the page's links to its own
+    sections to GitHub (its published code, run with a stand-in for Docker
+    Hub).
     """
     workflow = ".github/workflows/dockerhub-readme.yml"
     assert _trigger_list(workflow, "branches") == ["main"]
-    assert "README.md" in _trigger_list(workflow, "paths")
+    assert _DOCKERHUB_PAGE in _trigger_list(workflow, "paths")
     text = _read(workflow)
     assert "peter-evans/dockerhub-description" in text
-    assert "readme-filepath: ./README.md" in text
+    assert f"readme-filepath: ./{_DOCKERHUB_PAGE}" in text
+    assert (ROOT / _DOCKERHUB_PAGE).is_file(), "the workflow sends a file that is not there"
+    assert not re.search(r"^\s*enable-url-completion:", text, re.M)
 
 
 def test_docker_hub_gets_a_short_description_of_its_own():
@@ -1357,3 +1652,144 @@ def test_docker_hub_gets_a_short_description_of_its_own():
             if line.strip().startswith("short-description:")]
     assert sent == ["short-description: ${{ vars.DOCKERHUB_SHORT_DESCRIPTION"
                     " || github.event.repository.description }}"], sent
+
+
+def test_docker_hub_can_show_its_whole_page():
+    """
+    Docker Hub takes 25,000 bytes. The action that sends the page cuts a
+    longer one there, warns in its log and succeeds. The README grew past
+    that on 2026-10-11, and when this page replaced it Docker Hub showed only
+    the first half: nothing on configuring Remuxarr, connecting Sonarr and
+    Radarr or reverting a file.
+    """
+    size = len((ROOT / _DOCKERHUB_PAGE).read_bytes())
+    assert size <= 25_000, (
+        f"{_DOCKERHUB_PAGE} is {size:,} bytes, and Docker Hub would show only "
+        f"the first 25,000. Shorten it, and link to the README for the rest")
+
+
+def _leads_somewhere(link):
+    """Whether a link on the page can be followed from Docker Hub, as far as
+    this checkout can tell."""
+    address, _, anchor = link.partition("#")
+    ours = re.fullmatch(
+        rf"(?:{re.escape(_REPOSITORY)}/blob/main"
+        r"|https://raw\.githubusercontent\.com/thetvliam/remuxarr/(?:refs/heads/)?main"
+        r")/(.+)", address)
+    if ours:
+        name = ours[1]
+    elif address == _REPOSITORY:
+        name = "README.md"          # which GitHub shows on the front page
+    elif not address:
+        name = _DOCKERHUB_PAGE
+    else:
+        return address.startswith("https://") and "/user-attachments/" not in address
+    return (ROOT / name).is_file() and (
+        anchor in ("", "readme") or anchor in map(_anchor, _headings(name)))
+
+
+def test_every_link_on_the_docker_hub_page_leads_somewhere():
+    """
+    Docker Hub shows the page with no repository behind it, so a relative
+    link is dead there and looks right on GitHub. One into this repository
+    can also name a file or a heading that has moved since.
+
+    The README's line for the demo video fails both ways. Only GitHub turns
+    it into a player: Docker Hub showed its Markdown as it stands, and the
+    address by itself is "not found" to anyone not signed in to GitHub. The
+    page links to the README's screenshots, which the video is below.
+    """
+    text = _prose(_DOCKERHUB_PAGE)
+    links = [a or b for a, b in
+             re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', text)]
+    assert links, "found no links, so this checks nothing"
+
+    dead = sorted({link for link in links if not _leads_somewhere(link)})
+    assert not dead, f"dead on Docker Hub: {dead}"
+
+
+def test_the_docker_hub_page_has_every_section_of_the_readme():
+    """
+    The page leaves out detail, not subjects: a section added to the README
+    needs a short version there. The two named here are for someone changing
+    the code, and the page links to them instead.
+    """
+    linked_instead = {"Building from source", "Development"}
+
+    missing = [heading for heading in _headings("README.md")
+               if heading not in linked_instead | set(_headings(_DOCKERHUB_PAGE))]
+    assert not missing, f"in the README and not on the Docker Hub page: {missing}"
+
+    page = _read(_DOCKERHUB_PAGE)
+    unlinked = [heading for heading in linked_instead
+                if f"({_REPOSITORY}#{_anchor(heading)})" not in page]
+    assert not unlinked, f"neither on the page nor linked from it: {unlinked}"
+
+
+def _compose_example(name):
+    """A guide's compose example without its comments. The options in it that
+    are commented out stay, as someone may well switch them on."""
+    example = re.search(r"^```yaml\n(services:\n.*?)^```$", _read(name),
+                        re.M | re.S).group(1)
+    lines = []
+    for line in example.splitlines():
+        if option := re.fullmatch(r"\s*# - (\S+)", line):
+            lines.append(f"# {option[1]}")
+        elif line.strip() and not line.strip().startswith("#"):
+            lines.append(re.sub(r"\s+#.*", "", line))
+    return lines
+
+
+def test_the_docker_hub_page_gives_the_readmes_compose_example():
+    """
+    Someone installing from Docker Hub copies this one, so it has to make the
+    same container. The comments are the page's own, being shorter.
+    """
+    assert _compose_example(_DOCKERHUB_PAGE) == _compose_example("README.md")
+
+
+@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md"])
+def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
+    """
+    The README's note labelled /config and the library and left out /recycle,
+    which SELinux can then keep Remuxarr from writing to. docker-compose.yml
+    labels every mount, so the note is held to it.
+
+    Verified by mutation, 4 applied, 4 killed, each surviving the tests that
+    read these files first: /recycle dropped from the README's note, or from
+    the page's; the compose file sharing /recycle; and the README's :ro,z
+    written :ro:z, which Compose refuses ("too many colons").
+    """
+    labels = dict(re.findall(r"^\s*(?:# )?- \S+?:(/[\w/]+):(\S+)$",
+                             _read("docker-compose.yml"), re.M))
+    private = {path for path, options in labels.items() if options == "Z"}
+    assert private, "docker-compose.yml labels nothing as private"
+
+    note = re.search(r"append `:Z` to the (.+?) mounts? and `:z` to each media mount.*",
+                     _read(name))
+    assert note, f"{name} does not say how to label the mounts"
+    assert set(re.findall(r"`([^`]+)`", note[1])) == private
+    if "downloads" in note[0]:
+        assert f"`:{labels['/downloads']}`" in note[0]
+
+
+def test_the_docker_hub_page_gives_names_as_the_readme_does():
+    """
+    What the page puts in bold or in code is what someone looks for in the
+    app or types: a setting, a button, a path, a variable, a command. Each
+    has to be in the README, letter for letter, and so do the recycle bin's
+    limits.
+    """
+    def plain(text):
+        return " ".join(re.sub(r"[*`]", "", text).split())
+
+    readme = plain(_read("README.md"))
+    found = re.findall(r"`([^`]+)`|\*\*(.+?)\*\*|\b(\d+ ?(?:days|GB))\b",
+                       _prose(_DOCKERHUB_PAGE))
+    code, bold, limits = ({plain(name) for name in kind if name} for kind in zip(*found))
+    assert code and bold and limits, "one kind of name is not found, so it is not checked"
+
+    # Whole names only: "/media/tv" is not in "/media/tv-shows".
+    unknown = sorted(name for name in code | bold | limits if not re.search(
+        rf"(?<![\w/-]){re.escape(name)}(?![\w/-])", readme))
+    assert not unknown, f"on the Docker Hub page and not in the README: {unknown}"

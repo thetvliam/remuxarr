@@ -60,12 +60,13 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Changed
+
+- An MP4 with an iTunes content rating or cast, such as sickbeard_mp4_automator writes, is no longer left alone but processed like any other, with all its tags kept. To have the ones already skipped looked at again, press **Re-check Scanned Files**. With **Remove Cover Art** on, as it is by default, their covers are removed too.
+
 ## Fixed
 
-- The language you set for an untagged subtitle while its file is being processed is no longer lost. The subtitle kept `und` in its name and was not asked about again. One this has happened to can be renamed by hand, or its file reverted and processed again.
-- Setting a language no longer renames a subtitle file of your own. With Existing Subtitle Files on Replace or Embedded first, it did when the file was at the name the extracted subtitle would have been given, so your `Film.und.srt` became `Film.en.srt`.
-- A language you confirm with Confirm Correct just as its file starts being processed is no longer asked about again. An audio language set at that moment no longer has the file processed twice.
-- Clear Confirmation on the Review page now also works for a file that is being processed. Its untagged audio tracks did not come back to Audio Language Review until you ran Re-check Scanned Files.
-- A file that Sonarr or Radarr replaces just as its job starts no longer gets the changes meant for the old file, which could remove the audio track you keep. The job now stops and the new file is checked by itself; AC3 Forge and a revert stop as well.
-- On the Review page, pressing both Apply buttons right after each other no longer fails with an error that leaves files in review. A language set or confirmed at that moment could also be asked about again.
-- A film found while it is still being copied into your library now waits in the queue until the copy is finished. If the copy paused for a few seconds, the film was cut short at that point and shown as successful; AC3 Forge did the same.
+- **Process Now** on a dry run preview no longer just makes another preview while **Dry Run Mode** is on. The button is greyed out and says to turn Dry Run Mode off first.
+- A job that keeps a file as MKV no longer loses a tag that is there more than once, such as a second genre, or replaces the file's own title with a title tag that says something else.
+- An MKV converted to MP4 now keeps its own title, where a title tag that says something else, such as the show's name, used to replace it. A tag the MP4 would lose because it is there more than once, such as a second genre, now counts for **Tags an MP4 Can't Hold**, so by default such a file is left as it is.
+- An MP4 no longer loses tags when a job, AC3 Forge or a revert writes it again. The second of two genres or artists went, and so did tags such as the tempo, and an episode number above 255 became another one.
