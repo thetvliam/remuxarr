@@ -36,6 +36,44 @@ const CATEGORIES = [
 const CATEGORY_IDS = new Set(CATEGORIES.map(c => c.id));
 const STORAGE_KEY = "remuxarr.settingsCategory";
 
+/* ── Sections with a switch ────────────────────────────────────────────────
+ * While the switch is off the rest of its section has no effect, so only the
+ * switch is shown, with `what` it is for: nothing else on the page says so
+ * then, and that Sonarr needs a webhook is what people had not found out
+ * (issue #84). Plex Analyze Backlog does nothing without Plex, so it goes
+ * with Plex's switch.
+ *
+ * `paths` are the exception. Webhooks are accepted whatever the switch says,
+ * and these two translate the path of every import (routes/webhooks.py), so
+ * they stay in view while either is filled in. With them gone, a wrong one
+ * would misplace every import and nothing on the page would show why.
+ *
+ * It goes by the switch on the page, not the saved one, so that what an
+ * integration needs can be filled in and saved together with its switch.
+ * Scan Times stay in view while Scheduled Scans is off because that switch
+ * saves itself, at once (MaintenanceSection).
+ *
+ * tests/test_settings_schema.py checks these names against the schema. */
+const SWITCHES = {
+  "Sonarr": {
+    key: "sonarr_enabled", paths: ["sonarr_path_prefix_remote", "sonarr_path_prefix_local"],
+    what: "Lets Remuxarr tell Sonarr about the files it changes, and add the webhook that sends Sonarr's imports here.",
+  },
+  "Radarr": {
+    key: "radarr_enabled", paths: ["radarr_path_prefix_remote", "radarr_path_prefix_local"],
+    what: "Lets Remuxarr tell Radarr about the files it changes, and add the webhook that sends Radarr's imports here.",
+  },
+  "Plex": {
+    key: "plex_enabled", paths: [],
+    what: "Lets Remuxarr have Plex refresh a folder when a file in it has changed.",
+  },
+  "Plex Analyze Backlog": { key: "plex_enabled", paths: [] },
+  "Email": {
+    key: "email_enabled", paths: [],
+    what: "Lets Remuxarr email you when a job fails.",
+  },
+};
+
 /* ── Test connection button ─────────────────────────────────────────────── */
 const TestConnectionButton = ({ api, service }) => {
   const { palette, type, space, radius } = useTheme();
@@ -228,8 +266,9 @@ const EmailBreakerStatus = ({ api }) => {
  * showing them all at once was most of the page's height. The "?" slot is
  * always laid out (just transparent until hover) so nothing shifts as the
  * pointer moves down the list, and it stays visible on mobile, where there
- * is no hover to discover it with. */
-const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
+ * is no hover to discover it with. `note` is text for the row that is not
+ * collapsed (SWITCHES). */
+const FieldRow = ({ field, value, onChange, isMobile, immediate = false, note }) => {
     const { palette, type, space, radius } = useTheme();
     const [open,  setOpen]  = useState(false);
     const [hover, setHover] = useState(false);
@@ -295,6 +334,17 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
         </span>
       )}
       </button>
+
+        {note && (
+          <div style={{
+            color: palette.muted,
+            fontSize: type.size.md,
+            lineHeight: type.leading.relaxed,
+            marginTop: space.xs,
+          }}>
+          {note}
+          </div>
+        )}
 
         {open && hasDesc && (
           <div style={{
@@ -791,8 +841,21 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
       }, {});
 
       const renderGroup = (groupName, first) => {
-        const fields = groupsMap[groupName] || [];
+        const sw = SWITCHES[groupName];
+        // === false, so that a value the page was not given hides nothing.
+        const off = !!sw && values[sw.key] === false;
+        // Filled in as saved counts as well as on screen: a box that is
+        // cleared to type another path must not go from under the cursor.
+        const kept = off && sw.paths.some(k => values[k] || baseline[k]) ? sw.paths : [];
+        const fields = (groupsMap[groupName] || [])
+        .filter(f => !off || f.key === sw.key || kept.includes(f.key));
         if (fields.length === 0) return null;
+        // The switch's line is the same on and off. On a phone it stands
+        // above the switch, which would otherwise move from under the thumb
+        // that pressed it.
+        const noteFor = key => key === sw?.key ? `${sw.what} More settings show while this is on.`
+        : key === kept[0] ? "Webhooks use the two Container Paths even while the integration is off."
+        : undefined;
         return (
           <div key={groupName}>
           <SectionHeader label={groupName} first={first} />
@@ -819,6 +882,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
               onChange={live ? live.onToggle : (v => set(field.key, v))}
               isMobile={isMobile}
               immediate={!!live}
+              note={noteFor(field.key)}
               />
               {field.key === "include_patterns" && (
                 <ExcludedFilesSection api={api} toast={toast}
@@ -830,10 +894,10 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
               </Fragment>
             );
           })}
-          {["Sonarr", "Radarr", "Plex", "Email"].includes(groupName) && (
+          {!off && ["Sonarr", "Radarr", "Plex", "Email"].includes(groupName) && (
             <TestConnectionButton api={api} service={groupName.toLowerCase()} />
           )}
-          {["Sonarr", "Radarr"].includes(groupName) && (
+          {!off && ["Sonarr", "Radarr"].includes(groupName) && (
             <AddWebhook api={api} app={groupName}
             ready={["url", "api_key"].every(k => {
               const key = `${groupName.toLowerCase()}_${k}`;
@@ -841,7 +905,7 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
             })} />
           )}
           {groupName === "Plex Analyze Backlog" && <PlexBacklogStatus api={api} />}
-          {groupName === "Email" && <EmailBreakerStatus api={api} />}
+          {!off && groupName === "Email" && <EmailBreakerStatus api={api} />}
           </div>
         );
       };

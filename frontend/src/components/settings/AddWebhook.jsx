@@ -6,7 +6,9 @@ import { ActionRow } from "./ActionRow";
  * Sonarr's URL and API key let Remuxarr call Sonarr, which is not the same as
  * Sonarr sending its imports here. That takes a webhook in Sonarr, which this
  * page said only in a setting's description, closed until it is clicked open
- * (issue #84). So the text here is always on screen.
+ * (issue #84). So the text here needs no click, and while the section's
+ * switch is off and all this is hidden, the line beside the switch names the
+ * webhook (SWITCHES in SettingsPage).
  *
  * `ready` is whether the URL and API key are saved. The backend uses the
  * saved ones, so while an edit to either is on screen it would use the old.

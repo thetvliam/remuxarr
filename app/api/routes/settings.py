@@ -1249,11 +1249,11 @@ SETTINGS_SCHEMA = [
                        "is in, so " + mark("Sonarr's Container Path") + " and "
                        + mark("Remuxarr's Container Path for TV") + " must be right "
                        "for scanned files too. Incoming webhooks are "
-                       "accepted whatever this is set to — to stop Remuxarr "
-                       "acting on them, remove the webhook in Sonarr itself. "
-                       "To send imports "
-                       "here, press Add Webhook on this page. To do it by hand, "
-                       "add a Webhook in Sonarr → Settings → Connect "
+                       "accepted whatever this is set to, and use those two "
+                       "paths — to stop Remuxarr acting on them, remove the "
+                       "webhook in Sonarr itself. To send imports here, turn "
+                       "this on and press Add Webhook. To do it by hand, add "
+                       "a Webhook in Sonarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/sonarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
@@ -1321,11 +1321,11 @@ SETTINGS_SCHEMA = [
                        "is in, so " + mark("Radarr's Container Path") + " and "
                        + mark("Remuxarr's Container Path for Movies") + " must be right "
                        "for scanned files too. Incoming webhooks are "
-                       "accepted whatever this is set to — to stop Remuxarr "
-                       "acting on them, remove the webhook in Radarr itself. "
-                       "To send imports "
-                       "here, press Add Webhook on this page. To do it by hand, "
-                       "add a Webhook in Radarr → Settings → Connect "
+                       "accepted whatever this is set to, and use those two "
+                       "paths — to stop Remuxarr acting on them, remove the "
+                       "webhook in Radarr itself. To send imports here, turn "
+                       "this on and press Add Webhook. To do it by hand, add "
+                       "a Webhook in Radarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/radarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
@@ -1388,7 +1388,8 @@ SETTINGS_SCHEMA = [
                        "inside Sonarr/Radarr, enable this so Plex still gets "
                        "notified. For the rare cases this refresh doesn't "
                        "catch, see " + mark("Enable Analyze Backlog") + ", in a "
-                       "section of its own — most installs won't need it.",
+                       "section of its own that shows while this is on — most "
+                       "installs won't need it.",
     },
     {
         "key":         "plex_url",

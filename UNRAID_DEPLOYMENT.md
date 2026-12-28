@@ -133,13 +133,13 @@ in the web UI, not in Unraid itself.
    dry run off in **Settings → Worker** and scan again. Turning it off
    starts nothing by itself: the next scan queues those files for real, and
    they are processed as they are queued.
-6. Plex, email notifications and the Sonarr/Radarr rescan are off until
-   you provide real connection details in Settings. Nothing is assumed
-   enabled.
+6. Plex, email notifications and the Sonarr/Radarr rescan are off by
+   default. Each has a switch in Settings, and shows the rest of its
+   settings once that is on.
 7. To have Sonarr and Radarr send each import to Remuxarr as it happens,
-   save each one's URL and API key under **Settings → Integrations** and
-   press **Add Webhook**. To add them by hand instead, add a **Webhook** in
-   each, under **Settings → Connect**. The URLs are
+   turn each one on under **Settings → Integrations**, save its URL and API
+   key, and press **Add Webhook**. To add them by hand instead, add a
+   **Webhook** in each, under **Settings → Connect**. The URLs are
    `http://<your-unraid-ip>:9191/api/webhooks/sonarr` and
    `http://<your-unraid-ip>:9191/api/webhooks/radarr` (with the port you
    set above), and the triggers to tick are **On File Import**, **On File

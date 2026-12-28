@@ -62,7 +62,11 @@ state for a cycle in which nothing user-visible has changed yet.
 
 ## Added
 
-- **Add Webhook**, a button in **Settings → Integrations** for Sonarr and for Radarr, adds the webhook that sends each import to Remuxarr as it happens. Until now it had to be set up by hand in each. Nothing is added unless a test from Sonarr or Radarr arrives here first, or if a webhook that reaches Remuxarr is already there.
+- **Add Webhook**, a button in **Settings → Integrations** for Sonarr and for Radarr, shown while each is turned on, adds the webhook that sends each import to Remuxarr as it happens. Until now it had to be set up by hand in each. Nothing is added unless a test from Sonarr or Radarr arrives here first, or if a webhook that reaches Remuxarr is already there.
+
+## Changed
+
+- In **Settings**, Sonarr, Radarr, Plex and email show only their switch while it is off, with a line saying what it is for. Turn one on and the rest of its settings appear, still filled in as you left them. Sonarr's and Radarr's **Container Path** settings stay in view while they are filled in, as webhooks use them whether the switch is on or not.
 
 ## Fixed
 

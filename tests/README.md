@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4363 tests across 178 test files, plus 1231 frontend tests under
+4365 tests across 178 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -124,7 +124,9 @@ finishing after one saved its revert point under an id the next scanned file
 was given. `test_settings_schema.py` asks
 whether a setting is reachable at all — default, accepted key, schema entry and
 a UI category that renders its group — after four Recycle Bin settings shipped
-with the first two and stayed invisible for a dozen commits.
+with the first two and stayed invisible for a dozen commits. It also checks
+that a section the page hides while it is switched off has its switch on the
+same page, and keeps what webhooks read then in view.
 `test_setting_values.py` covers values of the wrong kind: the settings routes
 refuse them, an integer below its minimum included (a negative Job Timeout
 stopped every job at once), an import skips and reports them, and a stored

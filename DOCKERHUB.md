@@ -215,11 +215,11 @@ Everything from here happens in the web UI:
 3. Trigger a scan. **Dry run is on by default** - this first scan shows you exactly what would happen to every file, without touching anything.
 4. Review the **Dry Run** tab. Once the planned actions look right, turn dry run off in **Settings → Worker** and scan again: turning it off starts nothing by itself. To try a single file first, turn dry run off, open the file in the Dry Run tab and press **Process Now**.
 5. **Auto-start is on by default**, meaning files are processed as soon as that scan queues them. If you'd rather review the queue first, turn this off in **Settings → Worker** before you scan, and press **Resume** when you're ready.
-6. Plex, email and the Sonarr/Radarr rescan are all off until you provide real connection details.
+6. Plex, email and the Sonarr/Radarr rescan are all off by default. Each has a switch, under **Settings → Integrations** or, for email, **Settings → Notifications**, and shows the rest of its settings once that is on.
 
 ## Connecting Sonarr and Radarr
 
-Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Sonarr needs a webhook for that, and Remuxarr can add it for you: under **Settings → Integrations → Sonarr**, save Sonarr's URL and API key, then press **Add Webhook**. The address it asks for is where Sonarr finds Remuxarr, and starts as the one you have the page open at, unless that is `localhost`. Sonarr sends a test to it, and nothing is added unless the test arrives. Radarr has a button of its own.
+Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Sonarr needs a webhook for that, and Remuxarr can add it for you: under **Settings → Integrations → Sonarr**, turn on **Enable Sonarr Integration**, save Sonarr's URL and API key, then press **Add Webhook**. The address it asks for is where Sonarr finds Remuxarr, and starts as the one you have the page open at, unless that is `localhost`. Sonarr sends a test to it, and nothing is added unless the test arrives. Radarr has a button of its own.
 
 To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Webhook**, and set:
 
@@ -229,9 +229,9 @@ To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Web
 
 Radarr is the same, with `http://<address>:9191/api/webhooks/radarr` as the URL. The **Test** button should report success. Imports are ignored until **Media Library Paths** are set.
 
-**If Sonarr or Radarr sees your files at different paths** from Remuxarr, set the two Container Paths under **Settings → Integrations → Sonarr** (or Radarr).
+**If Sonarr or Radarr sees your files at different paths** from Remuxarr, set the two Container Paths under **Settings → Integrations → Sonarr** (or Radarr), which show while **Enable Sonarr Integration** is on. Once filled in, webhooks use them whether it is on or not.
 
-**Enable Sonarr Integration** (with Sonarr's URL and API key) is separate: after each job, Remuxarr asks Sonarr to rescan the series, so Sonarr picks up a file whose name or extension changed. Radarr's works the same way.
+**Enable Sonarr Integration** also has Remuxarr ask Sonarr to rescan the series after each job, so Sonarr picks up a file whose name or extension changed. Webhooks are accepted whether it is on or not. Radarr's works the same way.
 
 **Subtitle files when a conversion changes a file's name.** Remuxarr renames the ones beside the video as well (`Movie.en.srt` becomes `Movie.eng.srt`), as Sonarr and Radarr would otherwise remove them at their next scan. [Why, and how to have the old names put back](https://github.com/thetvliam/remuxarr#connecting-sonarr-and-radarr)
 
