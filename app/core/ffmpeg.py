@@ -200,6 +200,35 @@ def stores_language(container: str | None) -> bool:
     """
     return output_muxer(container) not in _NO_LANGUAGE_MUXERS
 
+# Sound whose times FFmpeg spoils when it copies it from one AVI into
+# another, by the name shown for each. The copy takes the block size from the
+# source's audio format (nBlockAlign) and writes it as the size of one sample
+# (dwSampleSize), and readers then time the sound by counting its bytes
+# (ff_parse_specific_params, libavformat/riffenc.c, FFmpeg 8.1.3). FFmpeg
+# leaves it out for AC3 and most MP3 (streamcopy_init,
+# fftools/ffmpeg_mux_init.c) and for no other, and its command line has no
+# option that does. MP2, PCM and WMA come out right all the same, as their
+# blocks are of one size. Measured on 60 s of sound: AAC came out 13 s long,
+# Vorbis 4 and FLAC 226. DTS came out 58.9 s long, as FFmpeg writes 1536 kb/s
+# for frames that hold 1509. mpv, which reads files with FFmpeg, played the
+# AAC in pieces and then nothing; VLC, which reads an AVI itself, played it
+# right. In an MP4 made from an AVI the AAC is right.
+_SPOILED_IN_AVI = {"aac": "AAC", "dts": "DTS", "flac": "FLAC", "vorbis": "Vorbis"}
+
+
+def spoiled_audio(container: str | None, audio: Sequence[dict]) -> list[str]:
+    """
+    The kinds of sound in `audio` whose times a job writing `container` would
+    spoil, each named once (_SPOILED_IN_AVI). A job writes an AVI only from
+    an AVI. A revert is not asked: it writes one from the MP4 a job made of
+    it, whose AAC has no block size to copy, and it comes out right.
+    """
+    if output_muxer(container) != "avi":
+        return []
+    codecs = {(t.get("codec") or "").lower() for t in audio}
+    return [name for codec, name in _SPOILED_IN_AVI.items() if codec in codecs]
+
+
 # The muxers that write a Dolby Vision configuration record: Matroska's
 # always, and the MP4 muxer when asked (dolby_vision_args). FFmpeg's MPEG-TS
 # demuxer reads a Dolby Vision descriptor, but its muxer writes none, and

@@ -71,3 +71,5 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Fixed
 
 - If Sonarr's or Radarr's address in **Settings → Integrations** redirects, such as from http to https, or leaves out their **URL Base**, they were never told that a job had changed a file, and a converted file stayed listed under its old name. **Test Connection** succeeded all the same. They are told now.
+- **AC3 Forge** no longer offers an AVI. FFmpeg cannot copy AAC sound from one AVI into another at the right times, so in players that read files with it, such as mpv, the sound of a file it had added a track to broke up and stopped early, and undoing the add did not help. An FLV is no longer offered either, as adding to one always failed.
+- A job that extracted a subtitle from inside an AVI that stayed AVI spoiled AAC sound in the same way, and left DTS running ahead of the picture. Such a file is now left as it is. `mkvmerge -o Film.mkv Film.avi`, run in the container, writes one damaged by a job or by AC3 Forge as an MKV with its sound right.

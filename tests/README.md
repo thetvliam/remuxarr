@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4365 tests across 178 test files, plus 1247 frontend tests under
+4398 tests across 179 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -80,6 +80,11 @@ either, and without them it is converted with the times it was stored with. A
 job used to put the first kind's frames out of order and start the second's
 picture a frame late. It covers a WMV the same way, where FFmpeg cannot tell
 when a frame is shown whatever the codec.
+`test_avi_spoiled_audio.py` covers an AVI with AAC, DTS, FLAC or Vorbis sound,
+which FFmpeg cannot copy into another AVI at the right times: a job leaves one
+that would stay AVI alone, and AC3 Forge offers none. Both used to report
+success and spoil the sound. Two of its tests pin what FFmpeg does, and fail
+when one that does better is moved to.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the

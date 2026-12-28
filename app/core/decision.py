@@ -1770,7 +1770,8 @@ def analyze_file(
     # applied Language Review answer is not written, and no Language
     # Review question is raised, as its answer could not be used. Imported
     # here, as ffmpeg imports this module.
-    from app.core.ffmpeg import keeps_dolby_vision, output_muxer, stores_language
+    from app.core.ffmpeg import (keeps_dolby_vision, output_muxer, spoiled_audio,
+                                 stores_language)
     writes_language = stores_language(target_container)
     # Whether a tag was left unwritten for that reason, for the reason
     # given when nothing else is to be done.
@@ -2163,6 +2164,28 @@ def analyze_file(
                     if video_audio_ok and not subs_block_mp4 else
                     f"Remuxarr cannot keep Dolby Vision in a {name} file, and this "
                     "one's tracks cannot go into MP4, so it is left as it is."),
+            actions=[],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── An AVI whose sound a copy would spoil ─────────────────────────────
+    # FFmpeg cannot copy AAC, DTS, FLAC or Vorbis from one AVI into another
+    # at the right times (ffmpeg.spoiled_audio). A job on such an AVI that
+    # stayed AVI, as one that extracts a text subtitle from inside it does,
+    # reported success, and players that read files with FFmpeg then had
+    # broken sound. Left as it is instead, the subtitle included. Prefer MP4
+    # Container is named only where it alone keeps the file from MP4, which
+    # is written at the right times.
+    spoiled = spoiled_audio(target_container, kept_audio)
+    if spoiled:
+        only_the_setting = (not prefer_mp4 and video_audio_ok and not subs_block_mp4
+                            and not lost_in_mp4)
+        return ProcessingDecision(
+            should_process=False,
+            reason=(f"FFmpeg cannot copy {' or '.join(spoiled)} sound from one AVI into "
+                    "another at the right times, so this one is left as it is."
+                    + (f" {turn_on}" if only_the_setting else "")),
             actions=[],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,

@@ -902,7 +902,13 @@ f63() {  # Windows Media with H.264 and B-frames (-bf, as in file 59), whose AC3
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -f asf "$OUT/63 - h264 with b-frames.wmv"
 }
 
-for n in $(seq -w 1 63); do
+f64() {  # H.264 AVI with B-frames, as file 59, whose AAC 5.1 AC3 Forge could work from -> stays AVI and is not offered, as FFmpeg cannot copy AAC from one AVI into another at the right times.
+  local a=(); add a video_in "64 h264 avi with aac"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a aac -ac 6 \
+    "$OUT/64 - h264 with aac.avi"
+}
+
+for n in $(seq -w 1 64); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
