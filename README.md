@@ -138,7 +138,7 @@ This application was generated entirely using Claude. I acted as the architect, 
 - **Leaves extras alone** - trailers, featurettes and other extras named the way Plex or Jellyfin expect, and Plex's optimised versions, are skipped by default, and your own exclude patterns keep Remuxarr away from any other folder or file. Always Include brings back any file either of them catches that you do want processed.
 - **Can wait for seeding downloads** - with Hold Hard-Linked Files on, a file that is hard-linked to a download waits in the queue until that link is gone, so it does not take its space twice.
 - **Waits for a copy to finish** - a file found while it is still being copied into the library stays in the queue until the copy is over, and the others go ahead. One that does not say how long it is, such as a TS or an AVI, is processed once it has been left alone for 30 seconds, and one whose copy broke off once it has been for 10 minutes. AC3 Forge does not add to such a file.
-- **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does.
+- **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does. It can add its webhook in each for you.
 - **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on; see Settings → Integrations → Plex Analyze Backlog for why.
 - **AC3 Forge** - adds an AC3 5.1 track for older receivers, made from the AAC 5.1 one, which stays. On files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
 - **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above. While they wait they are listed in the queue as well, marked REVIEW.
@@ -343,7 +343,9 @@ Everything from here happens in the web UI, not in any config file:
 
 ## Connecting Sonarr and Radarr
 
-Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. In Sonarr, go to **Settings → Connect**, add a **Webhook**, and set:
+Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Sonarr needs a webhook for that, and Remuxarr can add it for you: under **Settings → Integrations → Sonarr**, save Sonarr's URL and API key, then press **Add Webhook**. The address it asks for is where Sonarr finds Remuxarr, and starts as the one you have the page open at, unless that is `localhost`. Sonarr sends a test to it, and nothing is added unless the test arrives. Radarr has a button of its own.
+
+To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Webhook**, and set:
 
 - **URL** - `http://<address>:9191/api/webhooks/sonarr`. Use the host port you mapped if it is not 9191, and an address Sonarr can reach: your server's IP, or the container name if both containers are on the same custom Docker network. Not `localhost`, which inside Sonarr's container is Sonarr itself.
 - **Method** - POST, the default. Username and password stay empty.

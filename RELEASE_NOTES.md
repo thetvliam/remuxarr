@@ -60,6 +60,10 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
+## Added
+
+- **Add Webhook**, a button in **Settings → Integrations** for Sonarr and for Radarr, adds the webhook that sends each import to Remuxarr as it happens. Until now it had to be set up by hand in each. Nothing is added unless a test from Sonarr or Radarr arrives here first, or if a webhook that reaches Remuxarr is already there.
+
 ## Fixed
 
 - If Sonarr's or Radarr's address in **Settings → Integrations** redirects, such as from http to https, or leaves out their **URL Base**, they were never told that a job had changed a file, and a converted file stayed listed under its old name. **Test Connection** succeeded all the same. They are told now.

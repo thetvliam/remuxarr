@@ -137,7 +137,9 @@ in the web UI, not in Unraid itself.
    you provide real connection details in Settings. Nothing is assumed
    enabled.
 7. To have Sonarr and Radarr send each import to Remuxarr as it happens,
-   add a **Webhook** in each, under **Settings → Connect**. The URLs are
+   save each one's URL and API key under **Settings → Integrations** and
+   press **Add Webhook**. To add them by hand instead, add a **Webhook** in
+   each, under **Settings → Connect**. The URLs are
    `http://<your-unraid-ip>:9191/api/webhooks/sonarr` and
    `http://<your-unraid-ip>:9191/api/webhooks/radarr` (with the port you
    set above), and the triggers to tick are **On File Import**, **On File

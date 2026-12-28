@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4319 tests across 177 test files, plus 1206 frontend tests under
+4363 tests across 178 test files, plus 1231 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -449,7 +449,7 @@ FFmpeg drops, are put back.
 
 **Integrations** — `test_webhook_paths.py`, `test_webhook_enable_scope.py`,
 `test_rename_tracking.py`, `test_webhook_intake.py`, `test_arr_client.py`,
-`test_arr_notifications.py`,
+`test_arr_webhook.py`, `test_arr_notifications.py`,
 `test_arr_quality_restore.py`, `test_plex_client.py`, `test_scheduler.py`,
 `test_plex_on_import.py`, `test_plex_after_review.py`, `test_email_notify.py`,
 `test_post_job_notify.py`.
@@ -463,6 +463,9 @@ that matters, a grab, and a three-week-old import at the same path the file
 returns to. An invented fixture would have agreed with every wrong answer.
 `test_arr_connection_check.py` covers the Test buttons beside the Sonarr and
 Radarr settings, for a key they reject.
+`test_arr_webhook.py` covers the Add Webhook button below them. Its stand-in
+for Sonarr calls our webhook route back while the button's own request waits,
+as the real one does.
 `test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface,
 the per-verb wiring, and a request of each kind arriving whole through a
 redirect: the rules all three verbs share — the base_url rstrip, the API key

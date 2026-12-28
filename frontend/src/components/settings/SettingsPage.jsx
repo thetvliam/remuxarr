@@ -10,6 +10,7 @@ import { FullBackupSection } from "./FullBackupSection";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { ExcludedFilesSection } from "./ExcludedFilesSection";
 import { RecycleBinSection } from "./RecycleBinSection";
+import { AddWebhook } from "./AddWebhook";
 import { BuildInfoSection } from "./BuildInfoSection";
 import { LogViewer } from "./LogViewer";
 import { SettingText } from "../atoms/SettingText";
@@ -831,6 +832,13 @@ const FieldRow = ({ field, value, onChange, isMobile, immediate = false }) => {
           })}
           {["Sonarr", "Radarr", "Plex", "Email"].includes(groupName) && (
             <TestConnectionButton api={api} service={groupName.toLowerCase()} />
+          )}
+          {["Sonarr", "Radarr"].includes(groupName) && (
+            <AddWebhook api={api} app={groupName}
+            ready={["url", "api_key"].every(k => {
+              const key = `${groupName.toLowerCase()}_${k}`;
+              return baseline[key] && !dirtyKeys.includes(key);
+            })} />
           )}
           {groupName === "Plex Analyze Backlog" && <PlexBacklogStatus api={api} />}
           {groupName === "Email" && <EmailBreakerStatus api={api} />}

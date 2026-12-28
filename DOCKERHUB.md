@@ -219,7 +219,9 @@ Everything from here happens in the web UI:
 
 ## Connecting Sonarr and Radarr
 
-Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. In Sonarr, go to **Settings → Connect**, add a **Webhook**, and set:
+Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Sonarr needs a webhook for that, and Remuxarr can add it for you: under **Settings → Integrations → Sonarr**, save Sonarr's URL and API key, then press **Add Webhook**. The address it asks for is where Sonarr finds Remuxarr, and starts as the one you have the page open at, unless that is `localhost`. Sonarr sends a test to it, and nothing is added unless the test arrives. Radarr has a button of its own.
+
+To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Webhook**, and set:
 
 - **URL** - `http://<address>:9191/api/webhooks/sonarr`. Use the host port you mapped if it is not 9191, and an address Sonarr can reach: your server's IP, or the container name if both containers are on the same custom Docker network. Not `localhost`.
 - **Method** - POST, the default. Username and password stay empty.

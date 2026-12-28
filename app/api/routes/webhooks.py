@@ -111,6 +111,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.api.ws_manager import ws_manager
 from app.config import settings
+from app.core import arr_webhook
 from app.core.exclude import ExcludeRules
 from app.core.langcodes import from_arr_language
 from app.core.hard_links import job_is_held
@@ -168,6 +169,7 @@ async def sonarr_webhook(request: Request):
     logger.info("Sonarr webhook: %s", event_type)
 
     if event_type == "Test":
+        arr_webhook.note_test("sonarr")
         return {"status": "ok", "message": "Sonarr connection test successful"}
 
     if event_type not in ("Download", "Rename"):
@@ -188,6 +190,7 @@ async def radarr_webhook(request: Request):
     logger.info("Radarr webhook: %s", event_type)
 
     if event_type == "Test":
+        arr_webhook.note_test("radarr")
         return {"status": "ok", "message": "Radarr connection test successful"}
     if event_type not in ("Download", "Rename"):
         return {"status": "ignored", "event": event_type}

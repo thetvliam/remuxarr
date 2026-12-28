@@ -10,6 +10,7 @@ GET  /api/settings/test-sonarr   — probe the configured Sonarr
 GET  /api/settings/test-radarr   — probe the configured Radarr
 GET  /api/settings/test-plex     — probe the configured Plex server
 GET  /api/settings/test-email    — send a test notification
+POST /api/settings/add-webhook/{service} — add our webhook in Sonarr or Radarr
 POST /api/settings/clear-database — wipe scanned files, queue and history
 GET  /api/settings/{key}         — single setting
 PUT  /api/settings/{key}         — update single setting
@@ -26,11 +27,12 @@ Values are arbitrary JSON (string, list, bool, int).
 import json
 import urllib.error
 import urllib.request
+from app.core import arr_webhook
 from app.core.langcodes import (keep_entry, keep_list_choices, language_choices,
                                 regional)
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
@@ -48,6 +50,10 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 class SettingValue(BaseModel):
     value: Any
+
+
+class WebhookAddress(BaseModel):
+    address: str
 
 
 def _test_arr_connection(url: str, api_key: str, app_name_fallback: str) -> dict:
@@ -252,6 +258,21 @@ def test_radarr(db: Session = Depends(get_db)):
         (cfg.get("radarr_url") or "").rstrip("/"),
         cfg.get("radarr_api_key") or "",
         "Radarr",
+    )
+
+
+@router.post("/add-webhook/{service}")
+def add_webhook(service: Literal["sonarr", "radarr"], body: WebhookAddress,
+                db: Session = Depends(get_db)):
+    """Add the webhook that sends imports here, in the configured Sonarr or
+    Radarr. A plain def, so it runs in a thread: the app calls our webhook
+    route back while this waits for its answer."""
+    cfg = get_app_settings(db)
+    return arr_webhook.add_webhook(
+        service,
+        cfg.get(f"{service}_url") or "",
+        cfg.get(f"{service}_api_key") or "",
+        body.address,
     )
 
 
@@ -1231,7 +1252,8 @@ SETTINGS_SCHEMA = [
                        "accepted whatever this is set to — to stop Remuxarr "
                        "acting on them, remove the webhook in Sonarr itself. "
                        "To send imports "
-                       "here, add a Webhook in Sonarr → Settings → Connect "
+                       "here, press Add Webhook on this page. To do it by hand, "
+                       "add a Webhook in Sonarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/sonarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
@@ -1302,7 +1324,8 @@ SETTINGS_SCHEMA = [
                        "accepted whatever this is set to — to stop Remuxarr "
                        "acting on them, remove the webhook in Radarr itself. "
                        "To send imports "
-                       "here, add a Webhook in Radarr → Settings → Connect "
+                       "here, press Add Webhook on this page. To do it by hand, "
+                       "add a Webhook in Radarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/radarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
