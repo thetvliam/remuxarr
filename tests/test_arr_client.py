@@ -1,5 +1,6 @@
 """
-arr_client — the GET and PUT surface, and the builder all three verbs share.
+arr_client — the GET and PUT surface, the builder all three verbs share, and
+what becomes of a redirected request.
 
 Restoring a file's quality after a container change needs to read from the
 *arr APIs and write back to them, which arr_client could not do: it POSTed
@@ -37,10 +38,26 @@ between a write that happened and one that did not. The restore then
 believes it succeeded and the file keeps the wrong quality — which is the
 state that has Radarr queueing a replacement download.
 
+Redirects came later, when a rescan behind one turned out to be lost without
+a word (arr_client._SendOnAsItWas). The whole suite as it stood (4306 tests)
+never met a redirect, so nothing covered the first five of these. The last
+is caught by the stand-ins too, as they take the place of the new call:
+
+  the handler   left out, so urllib's own rules apply     killed
+                the method, the body or the key lost      killed
+                a 303 sent again rather than read         killed
+  _request      going around the handler                  killed
+
+Verified by mutation, 19 applied, 19 killed: the thirteen above and these
+six.
+
 Run from the project root:
     pytest tests/test_arr_client.py -v
 """
+import json
+import threading
 import urllib.parse
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -48,7 +65,7 @@ import pytest
 @pytest.fixture
 def http(monkeypatch):
     """
-    Fake urlopen at the arr_client module, recording the Request objects so
+    Fake _open at the arr_client module, recording the Request objects so
     the URL, method, headers and body can be asserted.
 
     Unlike the fixture in test_arr_notifications.py this hands the state
@@ -69,11 +86,11 @@ def http(monkeypatch):
         def read(self):
             return state["body"]
 
-    def _urlopen(req, timeout=None):
+    def _open(req, timeout=None):
         state["requests"].append({"req": req, "timeout": timeout})
         return _Resp()
 
-    monkeypatch.setattr(arr_client.urllib.request, "urlopen", _urlopen)
+    monkeypatch.setattr(arr_client, "_open", _open)
 
     class _Harness:
         module = arr_client
@@ -174,3 +191,76 @@ def test_each_verb_sends_the_method_it_names(http):
 
     http.arr_post("http://radarr:7878", "key", {"name": "RescanMovie"})
     assert http.sent.method == "POST"
+
+
+# ── Redirects ─────────────────────────────────────────────────────────────────
+
+RESCAN = {"name": "RescanSeries", "seriesId": 7}
+
+
+@pytest.fixture
+def redirecting():
+    """
+    A real server on this machine. It answers anything under /old with the
+    redirect the test sets, to the same path under /new, and there with 200,
+    noting what arrived. Real, because what urllib makes of a redirect is
+    what these tests are about, and the stand-in above never meets one.
+    """
+    class _Moved(BaseHTTPRequestHandler):
+        def _answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if self.path.startswith("/old/"):
+                self.send_response(self.server.code)
+                self.send_header("Location", self.path.replace("/old/", "/new/", 1))
+            else:
+                self.server.arrived.append((self.command, self.path, self.headers["X-Api-Key"],
+                                            json.loads(body) if body else None))
+                self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = do_PUT = _answer
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), _Moved)
+    server.arrived = []
+    server.url = f"http://127.0.0.1:{server.server_port}/old"
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+    thread.start()
+    yield server
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+@pytest.mark.parametrize("code", [301, 302, 307, 308])
+@pytest.mark.parametrize("verb, body", [("GET", None), ("POST", RESCAN), ("PUT", RESCAN)],
+                         ids=["GET", "POST", "PUT"])
+def test_a_redirected_request_arrives_as_it_was_sent(redirecting, verb, body, code):
+    """
+    The rescan after a job is a POST, and a restored quality a PUT. Sonarr
+    and Radarr answer with a 307 when their URL Base is left out of the URL,
+    and a proxy that sends http to https can use any of the four. A GET was
+    followed all along, which is why Test Connection succeeded.
+    """
+    from app.core import arr_client
+
+    redirecting.code = code
+
+    arr_client._request(redirecting.url, "key", "/api/v3/command", verb, body=body)
+
+    assert redirecting.arrived == [(verb, "/new/api/v3/command", "key", body)]
+
+
+def test_a_303_is_followed_with_a_get(redirecting):
+    """It says the request was carried out and where its result is, so the
+    same request there would be a second one."""
+    from app.core import arr_client
+
+    redirecting.code = 303
+
+    arr_client.arr_post(redirecting.url, "key", RESCAN)
+
+    assert redirecting.arrived == [("GET", "/new/api/v3/command", "key", None)]

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4306 tests across 177 test files, plus 1206 frontend tests under
+4319 tests across 177 test files, plus 1206 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -463,11 +463,12 @@ that matters, a grab, and a three-week-old import at the same path the file
 returns to. An invented fixture would have agreed with every wrong answer.
 `test_arr_connection_check.py` covers the Test buttons beside the Sonarr and
 Radarr settings, for a key they reject.
-`test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface
-and the per-verb wiring: the rules all three verbs share — the base_url
-rstrip, the API key header, the timeout, errors propagating — are pinned
-through `arr_post` next door, and sharing one request builder means they are
-pinned once rather than three times. The last two are the two
+`test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface,
+the per-verb wiring, and a request of each kind arriving whole through a
+redirect: the rules all three verbs share — the base_url rstrip, the API key
+header, the timeout, errors propagating — are pinned through `arr_post` next
+door, and sharing one request builder means they are pinned once rather than
+three times. The last two are the two
 halves of a notification: `test_email_notify.py` covers the SMTP send path,
 and `test_post_job_notify.py` covers the layer in `worker.py` that decides
 whether Sonarr, Radarr or Plex are told anything at all and with which URL
