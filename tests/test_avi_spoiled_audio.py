@@ -4,17 +4,18 @@ An AVI whose sound a copy would spoil is left as it is.
 FFmpeg cannot copy AAC, DTS, FLAC or Vorbis from one AVI into another at the
 right times (ffmpeg.spoiled_audio, which says why and what was measured).
 Every AC3 Forge add to an AVI did that to its AAC 5.1, and the undo did not
-bring the times back. So did a job on an AVI that stayed AVI, as one that
-extracts a text subtitle from inside it does. Both reported success, and 60
-seconds of sound then ended after 13 in a player that reads files with FFmpeg.
+bring the times back. So did a job on an AVI that stayed AVI, as one that takes
+out a DivX subtitle can. Both reported success, and 60 seconds of sound then
+ended after 13 in a player that reads files with FFmpeg.
 
 Forge now offers no AVI, and refuses one that is queued, at once or in its
 turn. It treats an FLV the same: Remuxarr has no muxer for one, and every add
 to one failed. An AVI forged before is still undone
 (test_forge_undo_identity.py). A job leaves an AVI alone that would stay AVI
-with such sound, and says so in History; decision.analyze_file decides it, so
-the subtitle inside it is not extracted either. One that becomes an MP4 is
-converted as before: its AAC comes out right.
+with such sound, and says so in History (decision.analyze_file). One that
+becomes an MP4 is converted as before: its AAC comes out right. An AVI with a
+text subtitle inside is left alone whatever its sound
+(test_avi_text_subtitle.py).
 
 The first two tests pin FFmpeg, not Remuxarr: when one that copies such sound
 at the right times is moved to, the first fails and the rule can go.
@@ -27,7 +28,7 @@ forged an AVI it forges a WMV. The four marked * were caught there already:
   • AAC, DTS, FLAC or Vorbis off the list,
     one each                                → what FFmpeg spoils, left alone
   • MP3 * or AC3 on it                      → what FFmpeg copies right, the
-                                              subtitle still extracted
+                                              subtitle still removed
   • the rule for every container *          → any other container
   • an AVI that converts left alone too *   → one that becomes an MP4
   • only the first audio track looked at,
@@ -37,7 +38,8 @@ forged an AVI it forges a WMV. The four marked * were caught there already:
     do                                      → its usual reason
   • Prefer MP4 named where the tracks, a
     kept subtitle or the file's tags keep
-    it from MP4 as well, one each, or never → where it is named
+    it from MP4 as well, one each, or never → where it is named, and where a
+                                              kept subtitle would hold the file
   • an AVI and an FLV still offered, or a
     row with no container no longer *       → what Forge offers
   • one not refused when it is queued       → the refusal when queued
@@ -45,6 +47,10 @@ forged an AVI it forges a WMV. The four marked * were caught there already:
   • the undo of an old add refused too      → test_forge_undo_identity.py
   • AVI or FLV off Forge's list, one each   → what Forge offers, the refusal
                                               when queued
+
+All 23 were run again, and killed again, when an AVI with a text subtitle
+inside came to be left alone whatever its sound, and the film here got a DivX
+subtitle in place of an SRT.
 """
 import asyncio
 import subprocess
@@ -116,10 +122,21 @@ def test_ffmpeg_copies_the_usual_ones_right(tmp_path, codec):
 
 # ── A job ────────────────────────────────────────────────────────────────────
 
-def _film(*audio, container="avi", video="mpeg4", subtitles=("subrip",)):
-    """A film with a text subtitle inside it, which a job extracts."""
+# An untagged subtitle counts as English and is not kept, which takes a DivX
+# subtitle out of an AVI, whose tracks have no language of their own. The one
+# other job known to write an AVI from an AVI removes an audio track whose
+# language was answered while the file was still to become an MP4.
+@pytest.fixture
+def settings(settings):
+    settings.update(fix_undefined_language="always_fix", undefined_language_value="eng",
+                    keep_subtitle_languages=["jpn"], image_subtitle_handling="always_remove")
+    return settings
+
+
+def _film(*audio, container="avi", video="mpeg4", subtitles=1):
+    """A film with DivX subtitles."""
     tracks = [make_track(stream_index=0, track_type="video", codec=video)]
-    for kind, codecs in (("audio", audio), ("subtitle", subtitles)):
+    for kind, codecs in (("audio", audio), ("subtitle", ["xsub"] * subtitles)):
         for codec in codecs:
             tracks.append(make_track(stream_index=len(tracks), track_type=kind, codec=codec))
     return make_file_info(path=f"/media/x/Film.{container}", container=container,
@@ -140,13 +157,13 @@ def test_an_avi_that_stays_avi_with_such_sound_is_left_alone(settings, audio, na
 
 
 @pytest.mark.parametrize("codec", ["mp3", "ac3"])
-def test_with_other_sound_its_subtitle_is_still_extracted(settings, codec):
+def test_with_other_sound_its_subtitle_is_still_removed(settings, codec):
     settings.update(prefer_mp4_container=True)
 
     decision = analyze_file(*_film(codec, video="h264"), settings, has_untimed_bframes=True)
 
     assert (decision.should_process, decision.target_container) == (True, "avi")
-    assert decision.reason == "Extract 1 subtitle to external SRT"
+    assert decision.reason == "Remove 1 subtitle track"
 
 
 def test_one_that_becomes_an_mp4_is_still_converted(settings):
@@ -171,9 +188,8 @@ def test_any_other_container_is_still_processed(settings, container):
     # Each of these would stay an AVI, or be left alone, with the setting on.
     (_film("dts"), {}, False, ""),
     (_film("aac", video="h264"), {}, True, ""),
-    (_film("aac", subtitles=["subrip", "xsub"]), {}, False, ""),
     (_film("aac"), {"mp4_lost_tags": ["IMDB"]}, False, ""),
-], ids=["the setting alone", "sound", "B-frames", "a kept subtitle", "its tags"])
+], ids=["the setting alone", "sound", "B-frames", "its tags"])
 def test_prefer_mp4_is_named_only_where_it_would_convert_the_file(
         settings, film, facts, bframes, hint):
     settings.update(prefer_mp4_container=False)
@@ -185,10 +201,21 @@ def test_prefer_mp4_is_named_only_where_it_would_convert_the_file(
     assert (decision.should_process, decision.reason) == (False, LEFT.format(named) + hint)
 
 
+def test_nor_is_it_named_where_a_kept_subtitle_would_still_hold_the_file(settings):
+    """The German track goes, and the DivX subtitle stays."""
+    settings.update(prefer_mp4_container=False, keep_audio_languages=["eng"],
+                    keep_default_audio=False, keep_subtitle_languages=["eng"])
+
+    decision = analyze_file(*_film("aac", "aac"), settings,
+                            audio_language_overrides={2: "ger"})
+
+    assert (decision.should_process, decision.reason) == (False, LEFT.format("AAC"))
+
+
 def test_one_with_nothing_to_do_gives_its_usual_reason(settings):
     settings.update(prefer_mp4_container=False)
 
-    decision = analyze_file(*_film("aac", subtitles=[]), settings)
+    decision = analyze_file(*_film("aac", subtitles=0), settings)
 
     assert decision.reason == "File already meets all configured criteria — no changes needed."
 

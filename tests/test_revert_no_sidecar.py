@@ -106,6 +106,10 @@ Killed:
     for none at all (one mutant each)        -> the replaced test
   - the list and the revert not told         -> the refused-with-the-reason
                                                 test
+
+Those five were killed again, on an FLV and an AVI alike, when an AVI with a
+text subtitle inside came to be treated the same; what that added is recorded
+in test_avi_text_subtitle.py.
 """
 import asyncio
 import json
@@ -113,12 +117,14 @@ import logging
 import os
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from tests import test_revert_matroska_record as _rec
 from tests import test_revert_multiple_jobs as _rm
 from tests import test_revert_restore as _rr
+from tests.test_avi_text_subtitle import SRT, put_inside
 
 
 needs_tools = pytest.mark.skipif(
@@ -304,20 +310,45 @@ def test_a_flv_conversion_gets_no_point(plain):
     assert plain["db"].query(RevertPoint).count() == 0
 
 
-# An FLV that loses a track. Its captions are what an MP4 cannot hold, so a
-# conversion that does not extract them drops them.
+# The two originals no revert can write, each losing the subtitle inside it.
+# An FLV's captions are what an MP4 cannot hold, so a conversion that does not
+# extract them drops them. No job starts on an AVI with a text subtitle inside
+# any more (test_avi_text_subtitle.py), but an earlier version's did, and the
+# points it made are still there.
 
-def _with_captions(lib):
-    """The library's file as an FLV: video, English audio, captions."""
+def _flv_with_captions(lib):
     _remade_as(lib, "Show.flv", "-map", "-0:a:1", "-c:v", "copy", "-c:a", "copy",
                "-c:s", "text")
-    assert [s["codec_type"] for s in _rm._probe(lib["path"])["streams"]] == [
+
+
+def _avi_with_an_srt(lib):
+    _remade_as(lib, "Show.avi", "-map", "-0:s", "-map", "-0:a:1", "-c:v", "mpeg4",
+               "-c:a", "libmp3lame")
+    _moved(lib, put_inside(lib["path"], SRT))
+
+
+_UNWRITABLE = {
+    "flv": (_flv_with_captions,
+            "Remuxarr cannot write FLV files, so the original cannot be put back."),
+    "avi": (_avi_with_an_srt,
+            "FFmpeg cannot write a text subtitle into an AVI, so the original cannot be put back."),
+}
+
+
+@pytest.fixture(params=_UNWRITABLE)
+def unwritable(request, plain):
+    """The library's file as one of them: video, English audio, a subtitle.
+    Also its container and why it cannot be put back."""
+    make, why = _UNWRITABLE[request.param]
+    make(plain)
+    assert [s["codec_type"] for s in _rm._probe(plain["path"])["streams"]] == [
         "video", "audio", "subtitle"]
+    return SimpleNamespace(lib=plain, container=request.param, why=why)
 
 
-_DROPPING_CAPTIONS = dict(ffmpeg_args=["-map", "0:v", "-map", "0:a", "-c", "copy", *_KEEP_FLAGS],
-                          fmt="mp4", suffix=".mp4", removed=frozenset({2}))
-_CANNOT = "Remuxarr cannot write FLV files, so the original cannot be put back."
+_DROPPING_THE_SUBTITLE = dict(
+    ffmpeg_args=["-map", "0:v", "-map", "0:a", "-c", "copy", *_KEEP_FLAGS],
+    fmt="mp4", suffix=".mp4", removed=frozenset({2}))
 
 
 def _relabel(lib, *, job_id=2):
@@ -333,103 +364,130 @@ def _points(lib):
     return lib["db"].query(RevertPoint).all()
 
 
-def _a_point_from_before(lib, monkeypatch):
+def _a_point_from_before(unwritable, monkeypatch):
     """The point a version that did not ask made for such a conversion."""
     from app.core import revert_capture
 
-    _with_captions(lib)
+    lib = unwritable.lib
     with monkeypatch.context() as patch:
-        patch.setattr(revert_capture, "unwritable_reason", lambda container: None)
-        captured = _job(lib, **_DROPPING_CAPTIONS, job_id=1)
+        patch.setattr(revert_capture, "unwritable_reason", lambda *_: None)
+        captured = _job(lib, **_DROPPING_THE_SUBTITLE, job_id=1)
     (point,) = _points(lib)
-    assert (point.original_container, point.sidecar_path) == ("flv", captured.sidecar_path)
+    assert (point.original_container, point.sidecar_path) == (
+        unwritable.container, captured.sidecar_path)
     assert os.path.exists(point.sidecar_path)
     return point
 
 
 @needs_tools
-def test_a_flv_that_loses_a_track_gets_no_point_either(plain, caplog):
+def test_one_no_revert_can_write_gets_no_point_for_a_lost_track(unwritable, caplog):
     """One was made, and no revert could use it. The log says why there is
     none, and nothing is stored."""
-    _with_captions(plain)
-    film = plain["path"]
+    lib = unwritable.lib
+    film = lib["path"]
     with caplog.at_level(logging.WARNING, logger="app.core.revert_capture"):
-        assert _job(plain, **_DROPPING_CAPTIONS, job_id=1, require=False) is None
+        assert _job(lib, **_DROPPING_THE_SUBTITLE, job_id=1, require=False) is None
     assert [r.getMessage() for r in caplog.records] == [
-        f"Job 1: proceeding without a revert point for {film} — {_CANNOT}"]
-    assert _points(plain) == []
-    assert os.listdir(plain["recycle"]) == []
+        f"Job 1: proceeding without a revert point for {film} — {unwritable.why}"]
+    assert _points(lib) == []
+    assert os.listdir(lib["recycle"]) == []
 
 
 @needs_tools
-def test_and_is_refused_where_a_revert_point_is_required(plain):
-    """The user asked for no job that cannot be reverted. One that loses no
+def test_and_is_refused_where_a_revert_point_is_required(unwritable):
+    """The user asked for no job that cannot be reverted. An FLV that loses no
     track is still converted: test_a_flv_conversion_gets_no_point, where a
     point is required too."""
     from app.core.revert_capture import capture
 
-    _with_captions(plain)
-    produced = plain["tmp"] / "refused.remuxarr_tmp"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(plain["path"]),
-                    *_DROPPING_CAPTIONS["ffmpeg_args"], "-f", "mp4", str(produced)], check=True)
+    lib = unwritable.lib
+    produced = lib["tmp"] / "refused.remuxarr_tmp"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(lib["path"]),
+                    *_DROPPING_THE_SUBTITLE["ffmpeg_args"], "-f", "mp4", str(produced)], check=True)
     captured, error = asyncio.run(capture(
-        input_path=str(plain["path"]), produced_path=str(produced),
-        file_id=plain["media"].id, job_id=1, removed=_DROPPING_CAPTIONS["removed"],
+        input_path=str(lib["path"]), produced_path=str(produced),
+        file_id=lib["media"].id, job_id=1, removed=_DROPPING_THE_SUBTITLE["removed"],
         app_cfg={"revert_enabled": True, "revert_require_point": True}))
     assert captured is None
-    assert error == (f"No revert point could be recorded: {_CANNOT} "
+    assert error == (f"No revert point could be recorded: {unwritable.why} "
                      f"(Fail Jobs That Cannot Be Reverted is on)")
-    assert os.listdir(plain["recycle"]) == []
+    assert os.listdir(lib["recycle"]) == []
 
 
 @needs_tools
-def test_a_later_job_on_what_a_flv_became_can_be_reverted(plain):
-    """It was not: it extended the FLV's point, which nothing could use."""
-    _with_captions(plain)
-    _job(plain, **_DROPPING_CAPTIONS, job_id=1, require=False)
-    original = _original(plain)
+def test_a_later_job_on_what_it_became_can_be_reverted(unwritable):
+    """It was not: it extended the original's point, which nothing could
+    use."""
+    lib = unwritable.lib
+    _job(lib, **_DROPPING_THE_SUBTITLE, job_id=1, require=False)
+    original = _original(lib)
 
-    assert _relabel(plain) is not None
-    assert _rm._summarise(plain["path"]) != original["streams"]
-    _assert_restored(plain, _rm._revert(plain), original)
+    assert _relabel(lib) is not None
+    assert _rm._summarise(lib["path"]) != original["streams"]
+    _assert_restored(lib, _rm._revert(lib), original)
 
 
 @needs_tools
-def test_a_flvs_point_from_before_is_refused_with_the_reason(plain, monkeypatch):
+def test_its_point_from_before_is_refused_with_the_reason(unwritable, monkeypatch):
     """By the list and by the revert, which leaves everything as it is."""
     from app.core.revert_restore import restore_blocked_reason
 
-    point = _a_point_from_before(plain, monkeypatch)
-    before = plain["path"].read_bytes()
+    lib = unwritable.lib
+    point = _a_point_from_before(unwritable, monkeypatch)
+    before = lib["path"].read_bytes()
 
-    assert restore_blocked_reason(point, str(plain["path"])) == _CANNOT
-    outcome = _rm._revert(plain)
-    assert (outcome.success, outcome.error) == (False, _CANNOT)
-    assert plain["path"].read_bytes() == before
-    assert len(_points(plain)) == 1
+    assert restore_blocked_reason(point, str(lib["path"])) == unwritable.why
+    outcome = _rm._revert(lib)
+    assert (outcome.success, outcome.error) == (False, unwritable.why)
+    assert lib["path"].read_bytes() == before
+    assert len(_points(lib)) == 1
 
 
 @needs_tools
-def test_and_replaced_by_the_next_jobs(plain, monkeypatch):
+def test_and_replaced_by_the_next_jobs(unwritable, monkeypatch):
     """In the same row, so the file still has one, and its stored tracks go,
     as nothing could put them back."""
-    old = _a_point_from_before(plain, monkeypatch)
+    lib = unwritable.lib
+    old = _a_point_from_before(unwritable, monkeypatch)
     row, stored = old.id, old.sidecar_path
-    original = _original(plain)
+    original = _original(lib)
 
-    assert _relabel(plain) is not None
-    assert [(p.id, p.original_container) for p in _points(plain)] == [(row, "mp4")]
+    assert _relabel(lib) is not None
+    assert [(p.id, p.original_container) for p in _points(lib)] == [(row, "mp4")]
     assert not os.path.exists(stored)
-    _assert_restored(plain, _rm._revert(plain), original)
+    _assert_restored(lib, _rm._revert(lib), original)
 
 
-def test_only_a_container_the_app_cannot_write_is_refused():
-    """Every other kind of file Remuxarr takes can be put back, and a point
-    that does not say what its original was is not called unwritable."""
+@needs_tools
+def test_a_point_whose_record_cannot_be_read_is_still_judged(plain):
+    """The list asks this of every point, and one that raised took the whole
+    list with it. The revert itself says what is wrong."""
+    from app.core.revert_restore import restore_blocked_reason
+
+    _job(plain, **{**_DROPPING_THE_SUBTITLE, "removed": frozenset({3})}, job_id=1)
+    (point,) = _points(plain)
+    point.manifest = "{"
+
+    assert restore_blocked_reason(point, str(plain["path"])) is None
+
+
+def test_only_what_the_app_cannot_write_is_refused():
+    """Every other kind of file Remuxarr takes can be put back, an AVI with a
+    DivX subtitle and a Matroska with an SRT among them. A point that does not
+    say what its original was, or records no streams, is not called
+    unwritable."""
     from app.core.revert_restore import unwritable_reason
 
-    assert unwritable_reason("flv") == _CANNOT
-    assert [unwritable_reason(c) for c in ("mkv", "mp4", "avi", "ts", "wmv", None)] == [None] * 6
+    def why(container, *subtitles):
+        return unwritable_reason(container, {"streams": [
+            {"type": "video", "codec": "mpeg4"},
+            *({"type": "subtitle", "codec": codec} for codec in subtitles)]})
+
+    assert why("flv") == _UNWRITABLE["flv"][1]
+    assert why("avi", "subrip") == why("avi", "xsub", "ass") == _UNWRITABLE["avi"][1]
+    assert [why(c) for c in ("mkv", "mp4", "avi", "ts", "wmv", None)] == [None] * 6
+    assert why("avi", "xsub") is why("mkv", "subrip") is None
+    assert unwritable_reason("avi", {}) is None
 
 
 @needs_tools

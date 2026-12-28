@@ -73,7 +73,7 @@ command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
-for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py; do
+for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py make_gab2.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
 
@@ -908,7 +908,13 @@ f64() {  # H.264 AVI with B-frames, as file 59, whose AAC 5.1 AC3 Forge could wo
     "$OUT/64 - h264 with aac.avi"
 }
 
-for n in $(seq -w 1 64); do
+f65() {  # H.264 AVI with an SRT inside, as AVI-Mux GUI writes one (make_gab2.py) -> left as it is, as FFmpeg can misread the start of one, and can write no text subtitle back into an AVI.
+  local a=(); add a video_in "65 h264 avi with srt"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a libmp3lame -b:a 96k "$A/f65.avi"
+  "$PYTHON" "$SCRIPT_DIR/make_gab2.py" "$A/f65.avi" "$A/eng.srt" "$OUT/65 - srt inside.avi"
+}
+
+for n in $(seq -w 1 65); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

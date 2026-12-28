@@ -70,6 +70,7 @@ from app.core.ffmpeg import (
     lost_encoder_delays,
     output_muxer,
     restore_layout,
+    text_subtitle_in_avi,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
 from app.core.probe import (ProbeError, dolby_vision, extract_format_info,
@@ -139,13 +140,18 @@ def revert_blocked_reason(point, path: str) -> str | None:
     return None
 
 
+def _read_manifest(point) -> dict:
+    """The point's manifest, or an empty one where it cannot be read."""
+    try:
+        return json.loads(point.manifest)
+    except (TypeError, ValueError):
+        return {}
+
+
 def recorded_path(point, manifest: dict | None = None) -> str | None:
     """Where the file lived when the point was captured."""
     if manifest is None:
-        try:
-            manifest = json.loads(point.manifest)
-        except (TypeError, ValueError):
-            manifest = {}
+        manifest = _read_manifest(point)
     return manifest.get("path") or point.original_path
 
 
@@ -163,19 +169,27 @@ def restore_destination(original_path: str, current_path: str) -> str:
             + os.path.splitext(original_path)[1])
 
 
-def unwritable_reason(container: str | None) -> str | None:
+def unwritable_reason(container: str | None, manifest: dict) -> str | None:
     """
-    Why an original in this container cannot be put back, or None.
+    Why an original in this container, with the streams this manifest
+    records, cannot be put back, or None.
 
     Its container is one FFmpeg is given no muxer for (ffmpeg.output_muxer),
-    which of the files Remuxarr takes is only an FLV. A restore refuses it
-    (ffmpeg.restore_layout), so a revert point for one is no use to
-    anybody: capture makes none, builds on none made before it knew that,
-    and the list offers no revert for those.
+    which of the files Remuxarr takes is only an FLV; or it is an AVI with a
+    text subtitle inside, which FFmpeg writes into none
+    (ffmpeg.text_subtitle_in_avi). A restore fails on either, so a revert
+    point for one is no use to anybody: capture makes none, builds on none
+    made before it knew that, and the list offers no revert for those. No job
+    starts on such an AVI any more (decision.analyze_file), so of those there
+    are only the points made before.
 
-    None is not known rather than not writable, and the restore says what
-    is wrong with such a point.
+    A container of None is not known rather than not writable, and the
+    restore says what is wrong with such a point.
     """
+    if text_subtitle_in_avi(container, [s.get("codec") for s in manifest.get("streams") or ()
+                                        if s.get("type") == "subtitle"]):
+        return ("FFmpeg cannot write a text subtitle into an AVI, so the original "
+                "cannot be put back.")
     if container is None or output_muxer(container) is not None:
         return None
     return (f"Remuxarr cannot write {container.upper()} files, so the original "
@@ -193,16 +207,18 @@ def restore_blocked_reason(point, path: str,
     Revert on entries the revert then refuses, so the button appears
     broken rather than the file appearing changed.
 
-    Adds two checks to revert_blocked_reason: that the original is in a
-    container the app can write (unwritable_reason), and that the
-    destination, when it is not the file itself, is free. Something already
-    there is a file the user has, and the staged write would replace it
-    without asking. The message leads with the name because the failure
-    toast keeps only the first 60 characters.
+    Adds two checks to revert_blocked_reason: that the original is a file
+    the app can write (unwritable_reason), and that the destination, when it
+    is not the file itself, is free. Something already there is a file the
+    user has, and the staged write would replace it without asking. The
+    message leads with the name because the failure toast keeps only the
+    first 60 characters.
 
     Cheap enough to run per row: a few stats, no probing.
     """
-    problem = (unwritable_reason(point.original_container)
+    if manifest is None:
+        manifest = _read_manifest(point)
+    problem = (unwritable_reason(point.original_container, manifest)
                or revert_blocked_reason(point, path))
     if problem:
         return problem

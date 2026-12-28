@@ -1771,7 +1771,7 @@ def analyze_file(
     # Review question is raised, as its answer could not be used. Imported
     # here, as ffmpeg imports this module.
     from app.core.ffmpeg import (keeps_dolby_vision, output_muxer, spoiled_audio,
-                                 stores_language)
+                                 stores_language, text_subtitle_in_avi)
     writes_language = stores_language(target_container)
     # Whether a tag was left unwritten for that reason, for the reason
     # given when nothing else is to be done.
@@ -1906,12 +1906,12 @@ def analyze_file(
                     if action.stream_index in overrides_for_type:
                         continue
                     if action.stream_index in tag_si:
-                        if action.action_type == "copy_track" and not writes_language:
+                        if not writes_language:
                             # Kept as Primary Language, but not tagged: the
                             # output could not keep the tag. Not sent for
-                            # review either. An extracted subtitle is still
-                            # renamed below, as its sidecar is a file of its
-                            # own.
+                            # review either. No subtitle is extracted here:
+                            # such an output is an AVI, and one with a text
+                            # subtitle inside is left alone (below).
                             tag_unwritten = True
                             continue
                         if action.action_type == "extract_subtitle":
@@ -2169,14 +2169,33 @@ def analyze_file(
             faststart_enabled=add_faststart,
         )
 
+    # ── An AVI with a text subtitle inside ────────────────────────────────
+    # FFmpeg can misread the start of one, and cannot write the subtitle back
+    # (ffmpeg.text_subtitle_in_avi). A job extracted the subtitle and saved
+    # the film as it had been read, with ten seconds of wrong pictures in the
+    # one measured, and the revert that should have given back the original
+    # failed every time. Left as it is instead, whatever it would become. The
+    # subtitle could be extracted without a rewrite, but is not: a file is
+    # left alone or processed as a whole.
+    if text_subtitle_in_avi(current_container, [t.get("codec") for t in tracks
+                                                if t.get("track_type") == "subtitle"]):
+        return ProcessingDecision(
+            should_process=False,
+            reason=("This AVI has a text subtitle inside. FFmpeg can misread the start of "
+                    "such a file and cannot write one back, so it is left as it is."),
+            actions=[],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
     # ── An AVI whose sound a copy would spoil ─────────────────────────────
     # FFmpeg cannot copy AAC, DTS, FLAC or Vorbis from one AVI into another
     # at the right times (ffmpeg.spoiled_audio). A job on such an AVI that
-    # stayed AVI, as one that extracts a text subtitle from inside it does,
-    # reported success, and players that read files with FFmpeg then had
-    # broken sound. Left as it is instead, the subtitle included. Prefer MP4
-    # Container is named only where it alone keeps the file from MP4, which
-    # is written at the right times.
+    # stayed AVI, as one that takes out a DivX subtitle can, reported
+    # success, and players that read files with FFmpeg then had broken sound.
+    # Left as it is instead, the subtitle included. Prefer MP4 Container is
+    # named only where it alone keeps the file from MP4, which is written at
+    # the right times.
     spoiled = spoiled_audio(target_container, kept_audio)
     if spoiled:
         only_the_setting = (not prefer_mp4 and video_audio_ok and not subs_block_mp4

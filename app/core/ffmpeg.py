@@ -13,7 +13,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -199,6 +199,27 @@ def stores_language(container: str | None) -> bool:
     (decision.analyze_file leaves such a file alone).
     """
     return output_muxer(container) not in _NO_LANGUAGE_MUXERS
+
+def text_subtitle_in_avi(container: str | None, subtitle_codecs: Iterable[str | None]) -> bool:
+    """
+    Whether a file of this container is an AVI with a text subtitle inside,
+    given the codecs of its subtitles.
+
+    AVI-Mux GUI stores a whole SRT or SSA file in one piece of an AVI, and
+    FFmpeg reads it as a subtitle stream. It can write none back: its AVI
+    muxer takes a DivX bitmap (XSUB) and no other (avi_write_header,
+    libavformat/avienc.c, FFmpeg 8.1.3). And it can misread the film: with
+    that one piece near the start, FFmpeg takes the file for one whose
+    streams are not interleaved (guess_ni_flag, libavformat/avidec.c), and
+    then misread the second packet of a stream. On 12 s of x264 every picture
+    up to the next keyframe came out wrong, 249 of 288, and a job wrote that
+    into the new file. With the subtitle further in, the film was read right.
+
+    Any codec but xsub counts: text FFmpeg cannot name is no more written
+    back than text it can.
+    """
+    return output_muxer(container) == "avi" and any(c != "xsub" for c in subtitle_codecs)
+
 
 # Sound whose times FFmpeg spoils when it copies it from one AVI into
 # another, by the name shown for each. The copy takes the block size from the

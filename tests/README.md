@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4398 tests across 179 test files, plus 1247 frontend tests under
+4417 tests across 180 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -85,6 +85,10 @@ which FFmpeg cannot copy into another AVI at the right times: a job leaves one
 that would stay AVI alone, and AC3 Forge offers none. Both used to report
 success and spoil the sound. Two of its tests pin what FFmpeg does, and fail
 when one that does better is moved to.
+`test_avi_text_subtitle.py` covers an AVI with an SRT or SSA file inside, which
+no job starts on: FFmpeg can misread the start of one, and a job saved what it
+had read. FFmpeg cannot write one back either, so its revert always failed. It
+makes such an AVI itself, as FFmpeg cannot, and pins FFmpeg in the same way.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the
