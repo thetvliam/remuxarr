@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4417 tests across 180 test files, plus 1247 frontend tests under
+4454 tests across 181 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -89,6 +89,10 @@ when one that does better is moved to.
 no job starts on: FFmpeg can misread the start of one, and a job saved what it
 had read. FFmpeg cannot write one back either, so its revert always failed. It
 makes such an AVI itself, as FFmpeg cannot, and pins FFmpeg in the same way.
+`test_mp4_unwritable_tracks.py` covers an MP4 with a track FFmpeg reads and
+cannot write into one, such as the closed captions of a film from iTunes. Every
+job on one failed; none starts now while the track is kept, and AC3 Forge
+offers no such file.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the

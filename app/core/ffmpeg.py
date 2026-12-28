@@ -285,6 +285,51 @@ def output_muxer(container: str | None, quicktime: bool = False) -> str | None:
     fmt = _CONTAINER_FORMAT.get(container)
     return "mov" if quicktime and fmt == "mp4" else fmt
 
+
+# The video, audio and subtitle codecs FFmpeg's MP4 muxer has a tag for, by
+# the names ffprobe gives them (codec_mp4_tags, libavformat/movenc.c, FFmpeg
+# 8.1.3). Copying any other into an MP4 fails when the header is written:
+# "Could not find tag for codec eia_608 in stream #2, codec not currently
+# supported in container".
+MP4_CODECS = frozenset({
+    "h264", "hevc", "mpeg4", "mpeg2video", "mpeg1video", "av1", "vp9", "vvc", "evc", "avs3",
+    "apv", "vc1", "dirac", "tscc2", "ffv1", "mjpeg", "png", "jpeg2000",
+    "aac", "ac3", "eac3", "mp3", "mp2", "alac", "flac", "opus", "vorbis", "dts", "truehd",
+    "mp4als", "mpegh_3d_audio", "qcelp", "evrc",
+    "pcm_s16be", "pcm_s16le", "pcm_s24be", "pcm_s24le", "pcm_s32be", "pcm_s32le",
+    "pcm_f32be", "pcm_f32le", "pcm_f64be", "pcm_f64le",
+    "mov_text", "ttml", "dvd_subtitle",
+})
+
+
+def unwritable_in_mp4(container: str | None, tracks: Iterable[tuple[str, str | None]],
+                      quicktime: bool = False) -> list[str]:
+    """
+    What in `tracks` FFmpeg cannot write into a file of this container, in
+    words for the user and each named once; empty for any but an MP4.
+    `tracks` holds the type and codec of each, and quicktime is as in
+    output_muxer: the QuickTime muxer takes more.
+
+    An MP4 can hold what FFmpeg reads from one and does not write into one.
+    The closed captions of a film from iTunes are the usual case, a track of
+    their own (CEA-608, which ffprobe calls eia_608). Every job on such a
+    file failed, whatever it was for. A film with iTunes' copy protection is
+    another: ffprobe knows no codec for its video.
+    """
+    if output_muxer(container, quicktime) != "mp4":
+        return []
+    names = []
+    for kind, codec in tracks:
+        codec = (codec or "unknown").lower()
+        if codec in MP4_CODECS:
+            continue
+        names.append("closed captions (CEA-608)" if codec == "eia_608"
+                     else f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
+                     if codec == "unknown"
+                     else f"{codec} {kind}")
+    return list(dict.fromkeys(names))
+
+
 # Every stream keeps the flags it came with: default, forced, commentary
 # and the rest. FFmpeg copies each output stream's flags from its input,
 # and then, unless the command sets a disposition on some stream, marks

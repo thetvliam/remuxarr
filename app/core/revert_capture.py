@@ -192,9 +192,10 @@ def _load_existing_point(file_id: int, current_path: str) -> _ExistingPoint | No
             )
             return _ExistingPoint(point.id, point.sidecar_path)
 
-        # An older version made one for an FLV that lost a track, or an AVI
-        # that lost the text subtitle inside it. Extended, it took in every
-        # later job on the MP4 as well, and none of them could be reverted.
+        # An older version made one for an FLV that lost a track, an AVI that
+        # lost the text subtitle inside it, or an MP4 that lost a track FFmpeg
+        # cannot write into one. Extended, it took in every later job on the
+        # MP4 as well, and none of them could be reverted.
         problem = unwritable_reason(point.original_container, manifest)
         if problem:
             logger.warning(

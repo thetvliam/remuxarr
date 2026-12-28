@@ -1273,7 +1273,7 @@ def test_audio_can_be_fixed_while_subtitles_are_asked(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1301,7 +1301,7 @@ def test_subtitles_can_be_fixed_while_audio_is_left_alone(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1325,9 +1325,9 @@ def test_the_fix_rule_counts_each_type_on_its_own(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=3, track_type="subtitle", codec="subrip",
+        make_track(stream_index=3, track_type="subtitle", codec="mov_text",
                    language="und"),
-        make_track(stream_index=4, track_type="subtitle", codec="subrip",
+        make_track(stream_index=4, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1366,7 +1366,7 @@ def test_an_upgraded_install_does_not_lose_its_subtitles():
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="eng"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1417,7 +1417,7 @@ def _image_sub_tracks():
         # be the combined setting; once that split, the subtitle key left
         # this track untouched and the file had nothing to do.
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="hdmv_pgs_subtitle",
+        make_track(stream_index=2, track_type="subtitle", codec="dvd_subtitle",
                    language="eng"),
     ]
 

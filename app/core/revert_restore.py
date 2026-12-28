@@ -71,9 +71,10 @@ from app.core.ffmpeg import (
     output_muxer,
     restore_layout,
     text_subtitle_in_avi,
+    unwritable_in_mp4,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
-from app.core.probe import (ProbeError, dolby_vision, extract_format_info,
+from app.core.probe import (QUICKTIME_BRAND, ProbeError, dolby_vision, extract_format_info,
                             first_packet_times, rebuilt_track_indices,
                             extract_tracks, probe_file, start_time)
 from app.core.recycle import delete_sidecar
@@ -177,19 +178,34 @@ def unwritable_reason(container: str | None, manifest: dict) -> str | None:
     Its container is one FFmpeg is given no muxer for (ffmpeg.output_muxer),
     which of the files Remuxarr takes is only an FLV; or it is an AVI with a
     text subtitle inside, which FFmpeg writes into none
-    (ffmpeg.text_subtitle_in_avi). A restore fails on either, so a revert
-    point for one is no use to anybody: capture makes none, builds on none
-    made before it knew that, and the list offers no revert for those. No job
-    starts on such an AVI any more (decision.analyze_file), so of those there
-    are only the points made before.
+    (ffmpeg.text_subtitle_in_avi); or an MP4 with a track FFmpeg reads from
+    one and cannot write into one, such as closed captions
+    (ffmpeg.unwritable_in_mp4), which a job can have removed. A restore fails
+    on each, so a revert point for one is no use to anybody: capture makes
+    none, builds on none made before it knew that, and the list offers no
+    revert for those. No job starts on such an AVI any more
+    (decision.analyze_file), so of those there are only the points made
+    before. A cover is no track here: the MP4 muxer writes it as an image,
+    a BMP too, which it takes as no video.
 
     A container of None is not known rather than not writable, and the
     restore says what is wrong with such a point.
     """
-    if text_subtitle_in_avi(container, [s.get("codec") for s in manifest.get("streams") or ()
+    streams = manifest.get("streams") or ()
+    if text_subtitle_in_avi(container, [s.get("codec") for s in streams
                                         if s.get("type") == "subtitle"]):
         return ("FFmpeg cannot write a text subtitle into an AVI, so the original "
                 "cannot be put back.")
+    quicktime = (manifest.get("format_tags") or {}).get("major_brand") == QUICKTIME_BRAND
+    unwritable = unwritable_in_mp4(
+        container,
+        [(s["type"], s.get("codec")) for s in streams
+         if s.get("type") in ("video", "audio", "subtitle")
+         and "attached_pic" not in (s.get("disposition") or ())],
+        quicktime)
+    if unwritable:
+        return (f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so the "
+                "original cannot be put back.")
     if container is None or output_muxer(container) is not None:
         return None
     return (f"Remuxarr cannot write {container.upper()} files, so the original "

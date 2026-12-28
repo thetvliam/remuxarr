@@ -38,7 +38,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
 from app.core.ffmpeg import (
-    KEEP_STREAM_FLAGS, CoverArt, cover_attach_args, dolby_vision_args, find_matroska_covers,
+    KEEP_STREAM_FLAGS, MP4_CODECS, CoverArt, cover_attach_args, dolby_vision_args,
+    find_matroska_covers, unwritable_in_mp4,
 )
 from app.core.hard_links import forge_refusal
 from app.core.itunes_tags import room_for, to_put_back
@@ -602,7 +603,14 @@ def get_candidates(
     # that always fails is worse than none. A row not looked at yet (null)
     # is still listed, and the job looks. Nor is a file in a container no add
     # is made in (_NO_ADD), for the same reason; one whose row holds no
-    # container is listed, as before that rule.
+    # container is listed, as before that rule. Nor an MP4 with a track FFmpeg
+    # cannot write back into one (ffmpeg.MP4_CODECS), as an add copies every
+    # track.
+    has_unwritable = (
+        db.query(Track.file_id)
+        .filter(Track.codec.notin_(MP4_CODECS))
+        .scalar_subquery()
+    )
     query = (
         db.query(MediaFile)
         .filter(
@@ -610,6 +618,8 @@ def get_candidates(
             ~MediaFile.id.in_(is_forged),
             or_(MediaFile.recording_signs.is_(None), MediaFile.recording_signs == ""),
             or_(MediaFile.container.is_(None), MediaFile.container.notin_(_NO_ADD)),
+            or_(MediaFile.container.is_(None), MediaFile.container != "mp4",
+                ~MediaFile.id.in_(has_unwritable)),
         )
     )
 
@@ -698,7 +708,14 @@ def add_refusal(db: Session, media) -> str | None:
     when the file is queued and again when its turn comes. An undo does not
     ask.
     """
+    from app.database.models import Track
+
     why = _NO_ADD.get(media.container)
+    if not why:
+        tracks = db.query(Track.track_type, Track.codec).filter(Track.file_id == media.id)
+        unwritable = unwritable_in_mp4(media.container, [(kind, codec) for kind, codec in tracks])
+        if unwritable:
+            why = f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4"
     if why:
         return f"{why}, so AC3 Forge leaves this file as it is. It was not changed."
     if still_being_copied(media.path):

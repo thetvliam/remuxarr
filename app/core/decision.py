@@ -1771,7 +1771,7 @@ def analyze_file(
     # Review question is raised, as its answer could not be used. Imported
     # here, as ffmpeg imports this module.
     from app.core.ffmpeg import (keeps_dolby_vision, output_muxer, spoiled_audio,
-                                 stores_language, text_subtitle_in_avi)
+                                 stores_language, text_subtitle_in_avi, unwritable_in_mp4)
     writes_language = stores_language(target_container)
     # Whether a tag was left unwritten for that reason, for the reason
     # given when nothing else is to be done.
@@ -2075,7 +2075,18 @@ def analyze_file(
     tags_left = (bool(lost_in_mp4) and target_container == "mp4"
                  and (lost_tag_handling == "leave_file" or current_container == "mp4"
                       or not keeps_its_date))
-    if cannot_write or loses_dv or recording or tags_left or not writes_language:
+    # What it keeps that FFmpeg cannot write into an MP4, for the file left
+    # alone below. A question about one of those tracks is still asked, and
+    # any other with it: named in a language that is not kept, the track goes
+    # and the rest can be written.
+    kept = {t["stream_index"]: (t["track_type"], t.get("codec"))
+            for t in (*video_tracks, *kept_audio, *kept_subs)}
+    unwritable = unwritable_in_mp4(target_container, kept.values())
+    asked = und_flagged_audio | und_flagged_subtitle
+    stays_unwritable = unwritable_in_mp4(
+        target_container, [track for si, track in kept.items() if si not in asked])
+    if (cannot_write or loses_dv or recording or tags_left or stays_unwritable
+            or not writes_language):
         audio_language_mismatch = None
         undefined_audio_flags = []
         subtitle_language_mismatches = []
@@ -2164,6 +2175,24 @@ def analyze_file(
                     if video_audio_ok and not subs_block_mp4 else
                     f"Remuxarr cannot keep Dolby Vision in a {name} file, and this "
                     "one's tracks cannot go into MP4, so it is left as it is."),
+            actions=[],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── A track FFmpeg cannot write into an MP4 ───────────────────────────
+    # Only a file that is an MP4 already can have one here: nothing is
+    # converted with one (_video_audio_mp4_compatible, subs_block_mp4). A job
+    # on it could only fail, whatever it was for (ffmpeg.unwritable_in_mp4).
+    # Left as it is instead. Dropping the track would let the job run, and lose
+    # it for good: a Matroska sidecar takes no closed captions, and an MP4 could
+    # not be given them back. One whose language is not kept is dropped above,
+    # as any track is, and does not count here.
+    if unwritable:
+        return ProcessingDecision(
+            should_process=False,
+            reason=(f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so this "
+                    "one is left as it is."),
             actions=[],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,
