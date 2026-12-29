@@ -924,7 +924,14 @@ f66() {  # MP4 with closed captions (CEA-608) as a track of their own, as a film
     "$OUT/66 - closed captions.mp4"
 }
 
-for n in $(seq -w 1 66); do
+f67() {  # Matroska with plain English (en, as mkvmerge writes it) and German audio, both marked default: with only en-GB kept neither is in the list, both were kept, and the MP4 was queued again to drop the German (r02, check 7).
+  local a=(); add a video_in "67 english from nowhere"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac 2 "$A/f67.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/67 - english without a region.mkv" \
+    --language 1:en --language 2:de --default-track-flag 1:1 --default-track-flag 2:1 "$A/f67.mkv"
+}
+
+for n in $(seq -w 1 67); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

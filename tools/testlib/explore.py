@@ -378,8 +378,9 @@ FIXED_PROFILES = {
             "revert_enabled": True},
     # r02 converts to MP4, which holds no region: two tracks kept for their
     # region come back plain, and a rescan must still keep both (check 7,
-    # file 42). Subtitles extracted, as a kept text subtitle holds a file
-    # in Matroska.
+    # file 42), and must not drop what the first job kept of a file with no
+    # track in the list (file 67). Subtitles extracted, as a kept text
+    # subtitle holds a file in Matroska.
     "r02": {"prefer_mp4_container": True, "extract_text_subtitles_to_srt": True,
             "keep_audio_languages": ["en-GB"], "keep_subtitle_languages": ["en-GB", "es-419"],
             "revert_enabled": True},

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4454 tests across 181 test files, plus 1247 frontend tests under
+4497 tests across 181 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -110,8 +110,9 @@ one name for a chapter that has several. `test_itunes_tags.py` covers an MP4's o
 of which FFmpeg drops or changes some and ffprobe shows some: a job, an AC3
 Forge run and a revert put them back byte for byte, or leave the file alone.
 `test_regional_keep_lists.py` covers keep list entries with a region or a
-script: es-419 keeps Latin American Spanish and drops Spain's, and a track
-whose file records no region is kept by its language.
+script: es-419 keeps Latin American Spanish and drops Spain's, a track
+whose file records no region is kept by its language, and so is the audio of a
+file with none in the list.
 `test_original_language_audio.py` covers keeping the audio a film or series was
 made in, from Sonarr or Radarr naming the language to the decision.
 `test_subtitles_mp4_cannot_hold.py` covers an FLV's captions, which no MP4 can

@@ -511,6 +511,34 @@ def _regional_match(track: dict, regions: tuple[str, ...], language: str) -> boo
     return any(canonical(r.split("-")[0]) == language for r in regions)
 
 
+def _judged_by_language_if_none_match(
+    tracks: list[dict], in_list: Callable[[dict], bool],
+) -> list[dict]:
+    """
+    A file's audio tracks as Keep Audio Languages is to judge them: as they
+    are when one of them is in the list (in_list), and otherwise without
+    their regions, so that a regional entry matches them by its language
+    (_regional_match). Pure: the tracks given are left as they are.
+
+    mkvmerge writes plain English as en, which is not en-GB. With only en-GB
+    listed nothing in such a file was in the list, and Keep Default Audio and
+    the last resort chose what stayed, by flag and by order: beside a German
+    dub marked default the English was dropped and the dub kept, where the
+    same tracks in an MP4, which records no region, kept the English. With
+    both marked default both were kept, and once that job had made an MP4 of
+    the file the next scan queued it again to drop the German.
+
+    Only when nothing is in the list, as the regions are what the user asked
+    for: with eng and es-419 listed, Spain's Spanish still goes from a file
+    that has English. Not for subtitles: a file may be left with none, so
+    nothing has to be chosen when none is in the list, and es-419 alone
+    keeps meaning not Spain's.
+    """
+    if any(in_list(t) for t in tracks):
+        return tracks
+    return [{**t, "language_ietf": None} for t in tracks]
+
+
 def subtitle_language_kept(settings: dict, language: str, is_forced: bool,
                            language_ietf: str | None = None) -> bool:
     """
@@ -1178,10 +1206,17 @@ def analyze_file(
 
     remove_undefined_audio = settings.get("remove_undefined_audio")
     told_langs, told_regions = _languages_kept(_told_audio_lang)
+    # Judged here by what the tracks say, and again for the keep rules below,
+    # by which Always Fix may have made one of them a language in the list.
+    told_tracks = _judged_by_language_if_none_match(
+        audio_tracks,
+        lambda t: _told_audio_lang(t) in told_langs or _regional_match(
+            {**t, "language_ietf": None} if t["stream_index"] in audio_language_overrides else t,
+            told_regions, _told_audio_lang(t)))
     if remove_undefined_audio == "every_kept" and original_mode != "off":
         told_langs = told_langs | {original_language or "und"}
     undefined_audio_removed = _undefined_to_remove(
-        audio_tracks, remove_undefined_audio, _told_audio_lang, audio_language_overrides,
+        told_tracks, remove_undefined_audio, _told_audio_lang, audio_language_overrides,
         told_langs, told_regions, lambda track: True, forge_copy_si)
 
     # Which untagged audio track Always Fix is going to tag, and to what,
@@ -1213,6 +1248,10 @@ def analyze_file(
         lang = _audio_lang(track)
         return lang in langs or _regional_match(
             track if own else {**track, "language_ietf": None}, regions, lang)
+
+    audio_tracks = _judged_by_language_if_none_match(
+        audio_tracks,
+        lambda t: _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions))
 
     # Pre-check: is there at least one audio track in the preferred language
     # list?  The keep_default_audio guard below uses this to limit its scope —

@@ -109,7 +109,8 @@ kept, subtitles left in the file and revert on, for check 35. `r02` is the
 same converting to MP4, with subtitles extracted, as a kept text subtitle
 holds a file in Matroska: an MP4 holds no region, so file 42's two
 English tracks from Britain come back plain, and check 7 shows a rescan
-keeps both. A regional value added to the varied lists instead would
+keeps both. File 67 has English with no region beside German, so nothing the
+list names, and check 7 shows that one job settles it. A regional value added to the varied lists instead would
 rebuild every profile.
 
 Each profile is checked against the app's settings schema before it runs,

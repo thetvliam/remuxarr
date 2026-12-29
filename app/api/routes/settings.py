@@ -904,6 +904,9 @@ SETTINGS_SCHEMA = [
                        "a Matroska file tags with it, or with a narrower tag "
                        "under it (zh-Hant-TW under zh-Hant): es-419 keeps Latin "
                        "American Spanish and not Spain's, where spa keeps both. "
+                       "When none of a file's audio is in the list, such a code "
+                       "keeps the audio in its language from anywhere: en-GB "
+                       "keeps American English rather than only a German dub. "
                        "Audio in other languages will be removed.",
     },
     {
