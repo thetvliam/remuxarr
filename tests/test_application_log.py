@@ -13,6 +13,12 @@ Each line the buffer holds is numbered, so that the viewer, which fetches the
 whole buffer every few seconds, can tell a line it has from a new one and keep
 the one being read where it is (LogViewer.place.test.jsx covers that side).
 
+The database library writes lines of its own: a statement that failed, in the
+text of its error, and with REMUXARR_DEBUG on every statement there is. Both
+held the values too, so an API key whose save had failed was in the
+container's log, which people post in public. They hold the statement alone
+now.
+
 Verified by mutation, 4 applied, 4 killed. The whole suite as it stood passed
 with both lines at info, which is how they were, and with both removed:
 
@@ -27,9 +33,19 @@ stood, and the third the frontend tests that render the viewer:
   • a clear starts the numbers again
   • a line's number is its place in the list
   • the viewer asks for 200 lines (killed in LogViewer.place.test.jsx too)
+
+The values, 3 applied, 3 killed. All three passed the whole suite as it stood
+(4550 tests):
+
+  • the values shown
+  • the values hidden with REMUXARR_DEBUG on, and not without it
+  • the values hidden without it, and not with it
 """
 import logging
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -43,8 +59,8 @@ from app.core.probe import MEDIA_EXTENSIONS
 from tests.conftest import make_file_info, make_track
 
 
-SETTINGS_UI = (Path(__file__).parent.parent / "frontend" / "src" / "components"
-               / "settings")
+REPO = Path(__file__).parent.parent
+SETTINGS_UI = REPO / "frontend" / "src" / "components" / "settings"
 
 
 def _levels(caplog, start):
@@ -136,3 +152,57 @@ def test_the_viewer_knows_every_container_remuxarr_scans():
     listed = re.search(r"^const MEDIA = \[(.*)\];$", source, re.M).group(1)
 
     assert {f".{ext}" for ext in re.findall(r'"(\w+)"', listed)} == MEDIA_EXTENSIONS
+
+
+# ── What the database library writes ─────────────────────────────────────────
+
+# Saves one API key, is refused another, and logs that as the server does.
+# What the viewer would show is printed after it. The keys are arguments, as a
+# traceback shows the lines of the script.
+SAVE_KEYS = """
+import logging
+import sys
+
+from sqlalchemy import text
+
+import app.main
+from app.core.log_handler import get_handler
+from app.database.session import SessionLocal, init_db, update_app_setting
+
+init_db()
+with SessionLocal() as db:
+    update_app_setting(db, "sonarr_api_key", sys.argv[1])
+    db.execute(text("CREATE TRIGGER refuse BEFORE UPDATE ON app_settings "
+                    "BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+    try:
+        update_app_setting(db, "sonarr_api_key", sys.argv[2])
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+print(*(record["message"] for record in get_handler().get_records()), sep="\\n")
+"""
+
+
+def _log_of_saving_keys(tmp_path, debug):
+    """In a process of its own, as the engine and the log are set up once in
+    each, when the app is imported."""
+    child = subprocess.run(
+        [sys.executable, "-c", SAVE_KEYS, "KEY-SAVED", "KEY-REFUSED"],
+        cwd=REPO, capture_output=True, text=True, timeout=120,
+        env={**os.environ, "REMUXARR_DEBUG": debug, "REMUXARR_TEMP_DIR": str(tmp_path / "tmp"),
+             "REMUXARR_DATABASE_PATH": str(tmp_path / "remuxarr.db")})
+    assert child.returncode == 0, child.stderr[-3000:]
+    return child.stdout + child.stderr
+
+
+def test_a_key_whose_save_fails_is_not_in_the_log(tmp_path):
+    log = _log_of_saving_keys(tmp_path, debug="false")
+
+    assert "[SQL: UPDATE app_settings SET value=?" in log, "the refused save was not logged"
+    assert "KEY-REFUSED" not in log
+
+
+def test_a_key_saved_in_debug_mode_is_not_in_the_log(tmp_path):
+    log = _log_of_saving_keys(tmp_path, debug="true")
+
+    assert "| UPDATE app_settings SET value=?" in log, "the statements were not logged"
+    assert "KEY-SAVED" not in log

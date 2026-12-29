@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4306 tests across 177 test files, plus 1206 frontend tests under
+4552 tests across 182 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -80,6 +80,19 @@ either, and without them it is converted with the times it was stored with. A
 job used to put the first kind's frames out of order and start the second's
 picture a frame late. It covers a WMV the same way, where FFmpeg cannot tell
 when a frame is shown whatever the codec.
+`test_avi_spoiled_audio.py` covers an AVI with AAC, DTS, FLAC or Vorbis sound,
+which FFmpeg cannot copy into another AVI at the right times: a job leaves one
+that would stay AVI alone, and AC3 Forge offers none. Both used to report
+success and spoil the sound. Two of its tests pin what FFmpeg does, and fail
+when one that does better is moved to.
+`test_avi_text_subtitle.py` covers an AVI with an SRT or SSA file inside, which
+no job starts on: FFmpeg can misread the start of one, and a job saved what it
+had read. FFmpeg cannot write one back either, so its revert always failed. It
+makes such an AVI itself, as FFmpeg cannot, and pins FFmpeg in the same way.
+`test_mp4_unwritable_tracks.py` covers an MP4 with a track FFmpeg reads and
+cannot write into one, such as the closed captions of a film from iTunes. Every
+job on one failed; none starts now while the track is kept, and AC3 Forge
+offers no such file.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the
@@ -97,8 +110,9 @@ one name for a chapter that has several. `test_itunes_tags.py` covers an MP4's o
 of which FFmpeg drops or changes some and ffprobe shows some: a job, an AC3
 Forge run and a revert put them back byte for byte, or leave the file alone.
 `test_regional_keep_lists.py` covers keep list entries with a region or a
-script: es-419 keeps Latin American Spanish and drops Spain's, and a track
-whose file records no region is kept by its language.
+script: es-419 keeps Latin American Spanish and drops Spain's, a track
+whose file records no region is kept by its language, and so is the audio of a
+file with none in the list.
 `test_original_language_audio.py` covers keeping the audio a film or series was
 made in, from Sonarr or Radarr naming the language to the decision.
 `test_subtitles_mp4_cannot_hold.py` covers an FLV's captions, which no MP4 can
@@ -109,6 +123,7 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_clear_database.py`, `test_scan_library.py`, `test_scan_routes.py`,
 `test_scan_maintenance_routes.py`, `test_settings_persistence.py`,
 `test_settings_schema.py`, `test_setting_values.py`, `test_settings_export.py`,
+`test_change_log.py`,
 `test_backup_restore.py`,
 `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
@@ -124,7 +139,9 @@ finishing after one saved its revert point under an id the next scanned file
 was given. `test_settings_schema.py` asks
 whether a setting is reachable at all — default, accepted key, schema entry and
 a UI category that renders its group — after four Recycle Bin settings shipped
-with the first two and stayed invisible for a dozen commits.
+with the first two and stayed invisible for a dozen commits. It also checks
+that a section the page hides while it is switched off has its switch on the
+same page, and keeps what webhooks read then in view.
 `test_setting_values.py` covers values of the wrong kind: the settings routes
 refuse them, an integer below its minimum included (a negative Job Timeout
 stopped every job at once), an import skips and reports them, and a stored
@@ -136,6 +153,10 @@ read as the default, an old true had become Always Leave.
 leaves out exactly the four credentials, with them (the default) it writes
 them, and the file imports back whole while leaving the target's own
 credentials alone.
+`test_change_log.py` covers what a person's own changes leave in the log: a
+line for each setting changed, by a save, a switch, an import or an abort, and
+for Clear Database, Clear Queue and clearing the dry runs, with no value shown
+of a setting that should not be posted in public.
 `test_recheck_scan.py` covers the re-check scan, which decides files a
 routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan
@@ -405,7 +426,8 @@ from the job.
 `test_application_log.py` covers what reaches the log viewer: the two lines
 tracing a file's container are debug lines, which it does not take, each line
 has a number of its own, the viewer asks for every line kept, and it knows
-every container Remuxarr scans.
+every container Remuxarr scans. An API key that is saved is in neither that nor
+the container's log, also when the save fails or `REMUXARR_DEBUG` is on.
 `test_ffprobe_path_setting.py` runs the tags check, revert capture and
 attaching a revert point with `REMUXARR_FFPROBE_PATH` naming an ffprobe and
 none on PATH. Those calls ran the ffprobe on PATH instead, so every job
@@ -449,7 +471,7 @@ FFmpeg drops, are put back.
 
 **Integrations** — `test_webhook_paths.py`, `test_webhook_enable_scope.py`,
 `test_rename_tracking.py`, `test_webhook_intake.py`, `test_arr_client.py`,
-`test_arr_notifications.py`,
+`test_arr_webhook.py`, `test_arr_notifications.py`,
 `test_arr_quality_restore.py`, `test_plex_client.py`, `test_scheduler.py`,
 `test_plex_on_import.py`, `test_plex_after_review.py`, `test_email_notify.py`,
 `test_post_job_notify.py`.
@@ -463,11 +485,16 @@ that matters, a grab, and a three-week-old import at the same path the file
 returns to. An invented fixture would have agreed with every wrong answer.
 `test_arr_connection_check.py` covers the Test buttons beside the Sonarr and
 Radarr settings, for a key they reject.
-`test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface
-and the per-verb wiring: the rules all three verbs share — the base_url
-rstrip, the API key header, the timeout, errors propagating — are pinned
-through `arr_post` next door, and sharing one request builder means they are
-pinned once rather than three times. The last two are the two
+`test_arr_webhook.py` covers the Add Webhook button below them, and that the
+log gets neither the address given nor Sonarr's words, which can repeat it. Its
+stand-in for Sonarr calls our webhook route back while the button's own request
+waits, as the real one does.
+`test_arr_client.py` covers only the *arr HTTP client's GET and PUT surface,
+the per-verb wiring, and a request of each kind arriving whole through a
+redirect: the rules all three verbs share — the base_url rstrip, the API key
+header, the timeout, errors propagating — are pinned through `arr_post` next
+door, and sharing one request builder means they are pinned once rather than
+three times. The last two are the two
 halves of a notification: `test_email_notify.py` covers the SMTP send path,
 and `test_post_job_notify.py` covers the layer in `worker.py` that decides
 whether Sonarr, Radarr or Plex are told anything at all and with which URL

@@ -276,6 +276,12 @@ engine = create_engine(
     pool_size=10,
     max_overflow=20,
     echo=settings.DEBUG,
+    # SQLAlchemy puts a statement's values into the text of its errors, and
+    # echo into a line for each statement. Both go to the container's log,
+    # which people post in public, and an API key is a value: one whose save
+    # failed was in there, and with REMUXARR_DEBUG on, each one saved. The
+    # statement is still shown, without its values.
+    hide_parameters=True,
 )
 
 

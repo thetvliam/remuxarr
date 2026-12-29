@@ -47,10 +47,11 @@ _finish_job does. All fourteen survived that baseline:
   • the revert's settling ignoring it       → test_forge_undo_resolution
   • a marked job with no marker left falling
     back to the last-track rule             → the two dropped-track runs, the
-                                              unmarked run and the AVI and
-                                              MPEG-TS runs (the add decides
-                                              ac3_marked through the same
-                                              rule), test_forge_undo_resolution
+                                              unmarked run and the AVI,
+                                              MPEG-TS and WMV runs (the add
+                                              decides ac3_marked through the
+                                              same rule),
+                                              test_forge_undo_resolution
   • several marked tracks taking the last   → test_forge_undo_resolution
   • the probe not reporting handler_name    → the two dropped-track runs,
                                               both MP4 runs, the forced/SDH/
@@ -69,8 +70,8 @@ _finish_job does. All fourteen survived that baseline:
                                               test_forge_undo_resolution
   • a marked track's shape not checked      → test_forge_undo_resolution
   • ac3_marked set without the probe
-    finding the marker                      → the AVI and MPEG-TS runs, the
-                                              unmarked run
+    finding the marker                      → the AVI, MPEG-TS and WMV runs,
+                                              the unmarked run
   • the revert settling an only-audio file  → test_forge_undo_resolution
   • the undo not handling only-audio        → the unmarked run. Unhandled,
                                               that run raised on a log line
@@ -291,15 +292,9 @@ def test_the_marker_outlives_a_job_that_writes_mp4(lib, start):
     assert _codecs(lib.video) == [("aac", 6, "eng")], "the forged AC3 is still there"
 
 
-@needs_ffmpeg
-@pytest.mark.parametrize("suffix, fmt", [(".avi", "avi"), (".ts", "mpegts")])
-def test_a_container_that_keeps_no_handler_name_falls_back_to_the_last_track(lib, suffix, fmt):
-    """
-    AVI and MPEG-TS drop the marker the add writes. Marked regardless, the
-    undo would find no marker and take the AC3 for already removed. The
-    probe after the add finds none, so the job stays unmarked and the undo
-    removes the last audio track as it always did.
-    """
+def _forge_unmarked(lib, suffix, fmt):
+    """Forge a file of this kind, which keeps no marker. Returns the add's
+    job id."""
     lib.video.unlink()
     lib.video = lib.video.with_suffix(suffix)
     _source(lib.video, [("aac", "eng", 6, None)], fmt=fmt)
@@ -308,6 +303,33 @@ def test_a_container_that_keeps_no_handler_name_falls_back_to_the_last_track(lib
     add_id, _ = _forge(lib)
     assert _codecs(lib.video)[-1][:2] == ("ac3", 6), "the forge added nothing"
     assert _job(lib, add_id)[2] is False
+    return add_id
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("suffix, fmt", [(".ts", "mpegts"), (".wmv", "asf")])
+def test_a_container_that_keeps_no_handler_name_falls_back_to_the_last_track(lib, suffix, fmt):
+    """
+    MPEG-TS and WMV drop the marker the add writes. Marked regardless, the
+    undo would find no marker and take the AC3 for already removed. The
+    probe after the add finds none, so the job stays unmarked and the undo
+    removes the last audio track as it always did.
+    """
+    add_id = _forge_unmarked(lib, suffix, fmt)
+
+    _forge(lib, undo_of=add_id)
+
+    assert _job(lib, add_id)[:2] == ("undone", None)
+    assert [codec for codec, _, _ in _codecs(lib.video)] == ["aac"]
+
+
+@needs_ffmpeg
+def test_an_avi_forged_before_they_were_left_out_is_still_undone(lib, monkeypatch):
+    """No add is made in an AVI any more (test_avi_spoiled_audio.py). One an
+    earlier version made keeps no marker either, and its undo is let through."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(lib.forge, "_NO_ADD", {})
+        add_id = _forge_unmarked(lib, ".avi", "avi")
 
     _forge(lib, undo_of=add_id)
 

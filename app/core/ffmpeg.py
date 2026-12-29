@@ -13,7 +13,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -200,6 +200,56 @@ def stores_language(container: str | None) -> bool:
     """
     return output_muxer(container) not in _NO_LANGUAGE_MUXERS
 
+def text_subtitle_in_avi(container: str | None, subtitle_codecs: Iterable[str | None]) -> bool:
+    """
+    Whether a file of this container is an AVI with a text subtitle inside,
+    given the codecs of its subtitles.
+
+    AVI-Mux GUI stores a whole SRT or SSA file in one piece of an AVI, and
+    FFmpeg reads it as a subtitle stream. It can write none back: its AVI
+    muxer takes a DivX bitmap (XSUB) and no other (avi_write_header,
+    libavformat/avienc.c, FFmpeg 8.1.3). And it can misread the film: with
+    that one piece near the start, FFmpeg takes the file for one whose
+    streams are not interleaved (guess_ni_flag, libavformat/avidec.c), and
+    then misread the second packet of a stream. On 12 s of x264 every picture
+    up to the next keyframe came out wrong, 249 of 288, and a job wrote that
+    into the new file. With the subtitle further in, the film was read right.
+
+    Any codec but xsub counts: text FFmpeg cannot name is no more written
+    back than text it can.
+    """
+    return output_muxer(container) == "avi" and any(c != "xsub" for c in subtitle_codecs)
+
+
+# Sound whose times FFmpeg spoils when it copies it from one AVI into
+# another, by the name shown for each. The copy takes the block size from the
+# source's audio format (nBlockAlign) and writes it as the size of one sample
+# (dwSampleSize), and readers then time the sound by counting its bytes
+# (ff_parse_specific_params, libavformat/riffenc.c, FFmpeg 8.1.3). FFmpeg
+# leaves it out for AC3 and most MP3 (streamcopy_init,
+# fftools/ffmpeg_mux_init.c) and for no other, and its command line has no
+# option that does. MP2, PCM and WMA come out right all the same, as their
+# blocks are of one size. Measured on 60 s of sound: AAC came out 13 s long,
+# Vorbis 4 and FLAC 226. DTS came out 58.9 s long, as FFmpeg writes 1536 kb/s
+# for frames that hold 1509. mpv, which reads files with FFmpeg, played the
+# AAC in pieces and then nothing; VLC, which reads an AVI itself, played it
+# right. In an MP4 made from an AVI the AAC is right.
+_SPOILED_IN_AVI = {"aac": "AAC", "dts": "DTS", "flac": "FLAC", "vorbis": "Vorbis"}
+
+
+def spoiled_audio(container: str | None, audio: Sequence[dict]) -> list[str]:
+    """
+    The kinds of sound in `audio` whose times a job writing `container` would
+    spoil, each named once (_SPOILED_IN_AVI). A job writes an AVI only from
+    an AVI. A revert is not asked: it writes one from the MP4 a job made of
+    it, whose AAC has no block size to copy, and it comes out right.
+    """
+    if output_muxer(container) != "avi":
+        return []
+    codecs = {(t.get("codec") or "").lower() for t in audio}
+    return [name for codec, name in _SPOILED_IN_AVI.items() if codec in codecs]
+
+
 # The muxers that write a Dolby Vision configuration record: Matroska's
 # always, and the MP4 muxer when asked (dolby_vision_args). FFmpeg's MPEG-TS
 # demuxer reads a Dolby Vision descriptor, but its muxer writes none, and
@@ -234,6 +284,51 @@ def output_muxer(container: str | None, quicktime: bool = False) -> str | None:
     """
     fmt = _CONTAINER_FORMAT.get(container)
     return "mov" if quicktime and fmt == "mp4" else fmt
+
+
+# The video, audio and subtitle codecs FFmpeg's MP4 muxer has a tag for, by
+# the names ffprobe gives them (codec_mp4_tags, libavformat/movenc.c, FFmpeg
+# 8.1.3). Copying any other into an MP4 fails when the header is written:
+# "Could not find tag for codec eia_608 in stream #2, codec not currently
+# supported in container".
+MP4_CODECS = frozenset({
+    "h264", "hevc", "mpeg4", "mpeg2video", "mpeg1video", "av1", "vp9", "vvc", "evc", "avs3",
+    "apv", "vc1", "dirac", "tscc2", "ffv1", "mjpeg", "png", "jpeg2000",
+    "aac", "ac3", "eac3", "mp3", "mp2", "alac", "flac", "opus", "vorbis", "dts", "truehd",
+    "mp4als", "mpegh_3d_audio", "qcelp", "evrc",
+    "pcm_s16be", "pcm_s16le", "pcm_s24be", "pcm_s24le", "pcm_s32be", "pcm_s32le",
+    "pcm_f32be", "pcm_f32le", "pcm_f64be", "pcm_f64le",
+    "mov_text", "ttml", "dvd_subtitle",
+})
+
+
+def unwritable_in_mp4(container: str | None, tracks: Iterable[tuple[str, str | None]],
+                      quicktime: bool = False) -> list[str]:
+    """
+    What in `tracks` FFmpeg cannot write into a file of this container, in
+    words for the user and each named once; empty for any but an MP4.
+    `tracks` holds the type and codec of each, and quicktime is as in
+    output_muxer: the QuickTime muxer takes more.
+
+    An MP4 can hold what FFmpeg reads from one and does not write into one.
+    The closed captions of a film from iTunes are the usual case, a track of
+    their own (CEA-608, which ffprobe calls eia_608). Every job on such a
+    file failed, whatever it was for. A film with iTunes' copy protection is
+    another: ffprobe knows no codec for its video.
+    """
+    if output_muxer(container, quicktime) != "mp4":
+        return []
+    names = []
+    for kind, codec in tracks:
+        codec = (codec or "unknown").lower()
+        if codec in MP4_CODECS:
+            continue
+        names.append("closed captions (CEA-608)" if codec == "eia_608"
+                     else f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
+                     if codec == "unknown"
+                     else f"{codec} {kind}")
+    return list(dict.fromkeys(names))
+
 
 # Every stream keeps the flags it came with: default, forced, commentary
 # and the rest. FFmpeg copies each output stream's flags from its input,

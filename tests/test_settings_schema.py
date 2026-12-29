@@ -72,7 +72,15 @@ exceptions dropped. 3 applied, 3 killed, all three surviving the 4132-test
 suite with the descriptions already corrected. AC3 Forge or a revert refused
 while Dry Run is on was already killed, by the two modules
 test_dry_run_says_what_it_does_not_cover names.
+
+The sections the page hides while they are switched off came with SWITCHES in
+SettingsPage.jsx. 6 applied, 6 killed: Sonarr's switch misnamed, a setting
+that is no switch named as one, Plex Analyze Backlog on another page than
+Plex's switch, one of the paths that stay misnamed, Radarr's not kept, and
+webhooks.py reading another of Sonarr's settings. All six survived the
+4363-test suite before the two tests that kill them.
 """
+import inspect
 import re
 from pathlib import Path
 
@@ -187,6 +195,57 @@ def test_the_exemption_list_is_not_stale():
     """
     stale = UNRENDERED_KEYS & SCHEMA_KEYS
     assert not stale, f"exempted keys that now have schema entries: {sorted(stale)}"
+
+
+# ── Sections the page hides while they are switched off ──────────────────────
+
+def _switches():
+    """{section: (its switch, the settings that stay in view while it is
+    off)}, from SWITCHES in SettingsPage.jsx."""
+    if not SETTINGS_PAGE.exists():
+        pytest.skip("frontend sources not present in this checkout")
+
+    match = re.search(r"const SWITCHES = \{\n(.*?)\n\};", SETTINGS_PAGE.read_text(), re.S)
+    assert match, "could not find SWITCHES in SettingsPage.jsx"
+    switches = {
+        section: (key, set(re.findall(r'"([^"]+)"', paths)))
+        for section, key, paths in re.findall(
+            r'"([^"]+)": \{\s*key: "([^"]+)", paths: \[([^\]]*)\]', match.group(1))}
+    assert len(switches) == match.group(1).count("key:"), "an entry of SWITCHES was not read"
+    return switches
+
+
+def test_a_section_is_hidden_by_a_switch_on_the_same_page():
+    """
+    A section shows only its switch while that is off. A switch misnamed in
+    SWITCHES hides nothing, as the page has no value for it. One the page
+    draws elsewhere, or does not draw, hides its section with no word on how
+    to get it back.
+    """
+    fields = {field["key"]: field for field in SETTINGS_SCHEMA}
+    pages = [re.findall(r'"([^"]+)"', listing) for listing in
+             re.findall(r"groups:\s*\[([^\]]*)\]", SETTINGS_PAGE.read_text())]
+
+    for section, (key, _) in _switches().items():
+        assert fields[key]["type"] == "boolean"
+        assert any({section, fields[key]["group"]} <= set(groups) for groups in pages), (
+            f"{section} is hidden by {key}, which its page does not show")
+
+
+def test_a_hidden_section_keeps_what_webhooks_read_in_view():
+    """
+    Webhooks are accepted with the switch off (test_webhook_enable_scope.py),
+    so a setting they read still has an effect then, and a wrong value in one
+    has to be somewhere it can be seen. Read from webhooks.py, so another one
+    read there fails here until the page keeps it too.
+    """
+    from app.api.routes import webhooks
+
+    group = {field["key"]: field["group"] for field in SETTINGS_SCHEMA}
+    read = set(re.findall(r'cfg\.get\("(\w+)"', inspect.getsource(webhooks)))
+
+    for section, (_, kept) in _switches().items():
+        assert kept == {key for key in read if group[key] == section}
 
 
 # ── The recycle bin settings specifically ────────────────────────────────────

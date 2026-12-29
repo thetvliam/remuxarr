@@ -630,8 +630,8 @@ def test_a_file_left_alone_asks_nothing(settings):
 # for such an output, and no Language Review question is raised, as its
 # answer could not be used.
 #
-# Verified by mutation, 8 applied, 8 killed, each run first against the
-# whole suite as it stood, which all eight survived:
+# Verified by mutation, 7 applied, 7 killed, each run first against the
+# whole suite as it stood, which all seven survived:
 #
 #   • every container keeping tags           → the tests below that keep
 #                                              an AVI, and both in
@@ -644,7 +644,10 @@ def test_a_file_left_alone_asks_nothing(settings):
 #                                              and the real scan
 #   • the two reasons' hints swapped         → the same
 #   • the reason never given                 → the same
-#   • an extracted subtitle not renamed      → its sidecar still named
+#
+# An eighth, an extracted subtitle not renamed, went with its test: the only
+# such output is an AVI, and one with a text subtitle inside is left alone now
+# (test_avi_text_subtitle.py).
 
 def _avi(*audio, video="mpeg4", subtitles=()):
     """An AVI with the given (codec, language) audio and subtitle tracks."""
@@ -737,20 +740,6 @@ def test_the_same_file_as_mp4_is_still_tagged(settings):
     assert decision.target_container == "mp4"
     kept = [a for a in decision.actions if a.action_type == "copy_track" and a.stream_index == 1]
     assert kept[0].target_language == "eng"
-
-
-def test_an_extracted_subtitle_from_an_avi_is_still_named(settings):
-    """A sidecar's language is in its own file name, which an AVI does not
-    hold, so Always Fix still names it."""
-    settings.update(prefer_mp4_container=False, fix_undefined_language="always_fix",
-                    extract_text_subtitles_to_srt=True)
-    file_info, tracks = _avi(("mp3", "eng"), subtitles=[("subrip", "und")])
-
-    decision = analyze_file(file_info, tracks, settings)
-
-    extract = [a for a in decision.actions if a.action_type == "extract_subtitle"]
-    assert len(extract) == 1, extract
-    assert (extract[0].language, extract[0].external_path) == ("eng", "/media/x/clip.en.srt")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1284,7 +1273,7 @@ def test_audio_can_be_fixed_while_subtitles_are_asked(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1312,7 +1301,7 @@ def test_subtitles_can_be_fixed_while_audio_is_left_alone(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1336,9 +1325,9 @@ def test_the_fix_rule_counts_each_type_on_its_own(settings):
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=3, track_type="subtitle", codec="subrip",
+        make_track(stream_index=3, track_type="subtitle", codec="mov_text",
                    language="und"),
-        make_track(stream_index=4, track_type="subtitle", codec="subrip",
+        make_track(stream_index=4, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1377,7 +1366,7 @@ def test_an_upgraded_install_does_not_lose_its_subtitles():
     tracks = [
         make_track(stream_index=0, track_type="video", codec="h264"),
         make_track(stream_index=1, track_type="audio", codec="aac", language="eng"),
-        make_track(stream_index=2, track_type="subtitle", codec="subrip",
+        make_track(stream_index=2, track_type="subtitle", codec="mov_text",
                    language="und"),
     ]
 
@@ -1428,7 +1417,7 @@ def _image_sub_tracks():
         # be the combined setting; once that split, the subtitle key left
         # this track untouched and the file had nothing to do.
         make_track(stream_index=1, track_type="audio", codec="aac", language="und"),
-        make_track(stream_index=2, track_type="subtitle", codec="hdmv_pgs_subtitle",
+        make_track(stream_index=2, track_type="subtitle", codec="dvd_subtitle",
                    language="eng"),
     ]
 

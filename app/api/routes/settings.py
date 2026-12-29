@@ -10,6 +10,7 @@ GET  /api/settings/test-sonarr   — probe the configured Sonarr
 GET  /api/settings/test-radarr   — probe the configured Radarr
 GET  /api/settings/test-plex     — probe the configured Plex server
 GET  /api/settings/test-email    — send a test notification
+POST /api/settings/add-webhook/{service} — add our webhook in Sonarr or Radarr
 POST /api/settings/clear-database — wipe scanned files, queue and history
 GET  /api/settings/{key}         — single setting
 PUT  /api/settings/{key}         — update single setting
@@ -24,18 +25,21 @@ exists — adding one would shadow it.
 Values are arbitrary JSON (string, list, bool, int).
 """
 import json
+import logging
 import urllib.error
 import urllib.request
+from app.core import arr_webhook
 from app.core.langcodes import (keep_entry, keep_list_choices, language_choices,
                                 regional)
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.database.models import AppSetting
 from app.database.session import (
     DEFAULT_APP_SETTINGS,
     get_app_settings,
@@ -43,11 +47,16 @@ from app.database.session import (
     update_app_setting,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
 class SettingValue(BaseModel):
     value: Any
+
+
+class WebhookAddress(BaseModel):
+    address: str
 
 
 def _test_arr_connection(url: str, api_key: str, app_name_fallback: str) -> dict:
@@ -122,7 +131,7 @@ def update_bulk(
     if problems:
         raise HTTPException(400, "Nothing was saved. " + "; ".join(problems) + ".")
     for key, value in updates.items():
-        update_app_setting(db, key, value)
+        save_setting(db, key, value)
     return updates
 
 
@@ -220,7 +229,7 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
         elif problem := setting_problem(key, value):
             invalid[key] = problem
         else:
-            update_app_setting(db, key, value)
+            save_setting(db, key, value)
             applied.append(key)
 
     return {
@@ -252,6 +261,21 @@ def test_radarr(db: Session = Depends(get_db)):
         (cfg.get("radarr_url") or "").rstrip("/"),
         cfg.get("radarr_api_key") or "",
         "Radarr",
+    )
+
+
+@router.post("/add-webhook/{service}")
+def add_webhook(service: Literal["sonarr", "radarr"], body: WebhookAddress,
+                db: Session = Depends(get_db)):
+    """Add the webhook that sends imports here, in the configured Sonarr or
+    Radarr. A plain def, so it runs in a thread: the app calls our webhook
+    route back while this waits for its answer."""
+    cfg = get_app_settings(db)
+    return arr_webhook.add_webhook(
+        service,
+        cfg.get(f"{service}_url") or "",
+        cfg.get(f"{service}_api_key") or "",
+        body.address,
     )
 
 
@@ -290,7 +314,7 @@ def update_one(key: str, body: SettingValue, db: Session = Depends(get_db)):
     problem = setting_problem(key, body.value)
     if problem:
         raise HTTPException(400, f"Not saved: {problem}.")
-    setting = update_app_setting(db, key, body.value)
+    setting = save_setting(db, key, body.value)
     return {"key": setting.key, "value": body.value}
 
 
@@ -402,6 +426,14 @@ def clear_database(db: Session = Depends(get_db)):
         }
         db.commit()
 
+    # Without it, a log had the same files scanned as known and then as new,
+    # with nothing between to say why.
+    logger.info(
+        "Database cleared: %d file(s), %d queue and history entries, %d AC3 Forge "
+        "job(s) and %d revert point(s) removed. Settings are kept, and the next "
+        "scan reads every file as new",
+        deleted["media_files"], deleted["queue_items"], deleted["forge_jobs"],
+        deleted["revert_points"])
     return {"success": True, "deleted": deleted}
 
 
@@ -556,6 +588,82 @@ def _json_kind(value: Any) -> str:
     if isinstance(value, list):
         return "a list"
     return "an object"
+
+
+# ── Saving, with a line in the log ────────────────────────────────────────────
+
+# The settings with no schema entry, by the names the Maintenance page
+# (MaintenanceSection.jsx) gives them.
+_PAGE_LABELS = {
+    "scheduled_scan_enabled":    "Enable Scheduled Scans",
+    "scheduled_scan_times":      "Scan Times",
+    "restore_renamed_subtitles": "Restore Renamed Subtitle Files",
+    "auto_cleanup_on_scan":      "Auto-cleanup on Scan",
+}
+
+# The text settings whose value the log shows. A log is posted in public when
+# something goes wrong, so a text setting is only named unless it is here:
+# the credentials, and also the addresses of the user's servers (which can
+# hold a password of their own) and of their mail. The list says what may be
+# shown rather than what may not, so that a setting added later and forgotten
+# here is hidden. Folders are here, as the log names every file by its path.
+_TEXT_SHOWN_IN_LOG = frozenset({
+    "keep_audio_languages",
+    "keep_subtitle_languages",
+    "undefined_language_value",
+    "scan_paths",
+    "exclude_patterns",
+    "include_patterns",
+    "downloads_folders",
+    "plex_path_mappings",
+    "plex_analyze_window_start",
+    "plex_analyze_window_end",
+    "sonarr_path_prefix_remote",
+    "sonarr_path_prefix_local",
+    "radarr_path_prefix_remote",
+    "radarr_path_prefix_local",
+    "scheduled_scan_times",
+})
+
+
+def _for_log(key: str, value: Any) -> str:
+    """A setting's value as its log line shows it, as the page words it."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, list):
+        return f"[{', '.join(value)}]"
+    for option in _SCHEMA_BY_KEY.get(key, {}).get("options", []):
+        if option["value"] == value:
+            return option["label"]
+    return str(value) or "(empty)"
+
+
+def save_setting(db: Session, key: str, value: Any) -> AppSetting:
+    """
+    Save one setting a person changed, and say so in the log when that changed
+    it: a line for each, with the old value and the new one where the log may
+    show them (_TEXT_SHOWN_IN_LOG).
+
+    What a scan or a job does follows from the settings of that moment, and a
+    log that does not say when they changed cannot be read back. Every route
+    that saves one comes through here: the Settings page, the header's
+    switches, an import, and the abort that turns Auto-Start Processing off.
+
+    Compared as stored, so typing en where eng was saved is no change.
+    """
+    before = get_app_settings(db).get(key)
+    setting = update_app_setting(db, key, value)
+    after = json.loads(setting.value)
+    if after != before:
+        entry = _SCHEMA_BY_KEY.get(key)
+        label = entry["label"] if entry else _PAGE_LABELS.get(key, key)
+        kind = entry["type"] if entry else _DEFAULT_KINDS.get(key)
+        if kind in ("boolean", "integer", "select") or key in _TEXT_SHOWN_IN_LOG:
+            logger.info("Setting changed: %s, %s → %s", label,
+                        _for_log(key, before), _for_log(key, after))
+        else:
+            logger.info("Setting changed: %s", label)
+    return setting
 
 
 # ── Schema (consumed by the config UI) ────────────────────────────────────────
@@ -883,6 +991,9 @@ SETTINGS_SCHEMA = [
                        "a Matroska file tags with it, or with a narrower tag "
                        "under it (zh-Hant-TW under zh-Hant): es-419 keeps Latin "
                        "American Spanish and not Spain's, where spa keeps both. "
+                       "When none of a file's audio is in the list, such a code "
+                       "keeps the audio in its language from anywhere: en-GB "
+                       "keeps American English rather than only a German dub. "
                        "Audio in other languages will be removed.",
     },
     {
@@ -1228,10 +1339,11 @@ SETTINGS_SCHEMA = [
                        "is in, so " + mark("Sonarr's Container Path") + " and "
                        + mark("Remuxarr's Container Path for TV") + " must be right "
                        "for scanned files too. Incoming webhooks are "
-                       "accepted whatever this is set to — to stop Remuxarr "
-                       "acting on them, remove the webhook in Sonarr itself. "
-                       "To send imports "
-                       "here, add a Webhook in Sonarr → Settings → Connect "
+                       "accepted whatever this is set to, and use those two "
+                       "paths — to stop Remuxarr acting on them, remove the "
+                       "webhook in Sonarr itself. To send imports here, turn "
+                       "this on and press Add Webhook. To do it by hand, add "
+                       "a Webhook in Sonarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/sonarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
@@ -1299,10 +1411,11 @@ SETTINGS_SCHEMA = [
                        "is in, so " + mark("Radarr's Container Path") + " and "
                        + mark("Remuxarr's Container Path for Movies") + " must be right "
                        "for scanned files too. Incoming webhooks are "
-                       "accepted whatever this is set to — to stop Remuxarr "
-                       "acting on them, remove the webhook in Radarr itself. "
-                       "To send imports "
-                       "here, add a Webhook in Radarr → Settings → Connect "
+                       "accepted whatever this is set to, and use those two "
+                       "paths — to stop Remuxarr acting on them, remove the "
+                       "webhook in Radarr itself. To send imports here, turn "
+                       "this on and press Add Webhook. To do it by hand, add "
+                       "a Webhook in Radarr → Settings → Connect "
                        "with the URL http://<this server>:<port>"
                        "/api/webhooks/radarr and On File Import, On File "
                        "Upgrade and On Rename ticked.",
@@ -1365,7 +1478,8 @@ SETTINGS_SCHEMA = [
                        "inside Sonarr/Radarr, enable this so Plex still gets "
                        "notified. For the rare cases this refresh doesn't "
                        "catch, see " + mark("Enable Analyze Backlog") + ", in a "
-                       "section of its own — most installs won't need it.",
+                       "section of its own that shows while this is on — most "
+                       "installs won't need it.",
     },
     {
         "key":         "plex_url",

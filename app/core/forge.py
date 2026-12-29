@@ -38,7 +38,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
 from app.core.ffmpeg import (
-    KEEP_STREAM_FLAGS, CoverArt, cover_attach_args, dolby_vision_args, find_matroska_covers,
+    KEEP_STREAM_FLAGS, MP4_CODECS, CoverArt, cover_attach_args, dolby_vision_args,
+    find_matroska_covers, unwritable_in_mp4,
 )
 from app.core.hard_links import forge_refusal
 from app.core.itunes_tags import room_for, to_put_back
@@ -92,6 +93,16 @@ _FORMAT_MAP = {
     # Unreachable defensive key — _normalise_container can never return
     # "webm" (see ffmpeg.py's _CONTAINER_FORMAT comment). Kept for intent.
     "webm": "webm",
+}
+
+# The containers no add is made in, each with why. An add copies the AAC 5.1
+# it works from as well, and in an AVI that spoils its times
+# (ffmpeg.spoiled_audio). The undo copies it once more and does not bring
+# them back. "avi" is still in the map above for the undo of an add made
+# before AVIs were left out. "flv" is not, and every add to an FLV failed.
+_NO_ADD = {
+    "avi": "FFmpeg cannot copy AAC sound from one AVI into another at the right times",
+    "flv": "Remuxarr cannot write FLV files",
 }
 
 
@@ -590,13 +601,25 @@ def get_candidates(
     # A phone's or camera's own recording is no candidate: the job would
     # only refuse it (load_forge_job_data, probe.recording_signs), and a button
     # that always fails is worse than none. A row not looked at yet (null)
-    # is still listed, and the job looks.
+    # is still listed, and the job looks. Nor is a file in a container no add
+    # is made in (_NO_ADD), for the same reason; one whose row holds no
+    # container is listed, as before that rule. Nor an MP4 with a track FFmpeg
+    # cannot write back into one (ffmpeg.MP4_CODECS), as an add copies every
+    # track.
+    has_unwritable = (
+        db.query(Track.file_id)
+        .filter(Track.codec.notin_(MP4_CODECS))
+        .scalar_subquery()
+    )
     query = (
         db.query(MediaFile)
         .filter(
             MediaFile.id.in_(has_aac51),
             ~MediaFile.id.in_(is_forged),
             or_(MediaFile.recording_signs.is_(None), MediaFile.recording_signs == ""),
+            or_(MediaFile.container.is_(None), MediaFile.container.notin_(_NO_ADD)),
+            or_(MediaFile.container.is_(None), MediaFile.container != "mp4",
+                ~MediaFile.id.in_(has_unwritable)),
         )
     )
 
@@ -679,15 +702,26 @@ def get_candidates(
     return {"total": total, "items": result}
 
 
-def add_refusal(db: Session, path: str) -> str | None:
+def add_refusal(db: Session, media) -> str | None:
     """
-    Why AC3 Forge may not add a track to this file now, or None. Asked when
-    the file is queued and again when its turn comes. An undo does not ask.
+    Why AC3 Forge may not add a track to this MediaFile now, or None. Asked
+    when the file is queued and again when its turn comes. An undo does not
+    ask.
     """
-    if still_being_copied(path):
+    from app.database.models import Track
+
+    why = _NO_ADD.get(media.container)
+    if not why:
+        tracks = db.query(Track.track_type, Track.codec).filter(Track.file_id == media.id)
+        unwritable = unwritable_in_mp4(media.container, [(kind, codec) for kind, codec in tracks])
+        if unwritable:
+            why = f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4"
+    if why:
+        return f"{why}, so AC3 Forge leaves this file as it is. It was not changed."
+    if still_being_copied(media.path):
         return ("This file looks like it is still being copied into the library. "
                 "It was not changed. Add it again once the copy has finished.")
-    return forge_refusal(get_app_settings(db), path)
+    return forge_refusal(get_app_settings(db), media.path)
 
 
 def queue_forge_job(db: Session, file_id: int):
@@ -702,7 +736,7 @@ def queue_forge_job(db: Session, file_id: int):
     media = db.get(MediaFile, file_id)
     if not media:
         raise ValueError(f"MediaFile {file_id} not found")
-    refusal = add_refusal(db, media.path)
+    refusal = add_refusal(db, media)
     if refusal:
         raise ValueError(refusal)
 
@@ -1038,9 +1072,9 @@ def load_forge_job_data(job_id: int) -> dict | None:
     An ADD resolves the AAC 5.1 track and the audio count from the probe
     via resolve_forge_aac_for_add, and stores them on the job in place of
     the values recorded when it was queued. No AAC 5.1 track left fails
-    the job, file untouched. So does a file that is still being copied, or
-    has another hard link while Hold Hard-Linked Files is on, before the
-    probe.
+    the job, file untouched. So does a file in a container no add is made
+    in (_NO_ADD), one that is still being copied, or one with another hard
+    link while Hold Hard-Linked Files is on, before the probe.
 
     For UNDO jobs it resolves the forge AC3's CURRENT position via
     resolve_forge_ac3_for_undo (see its docstring for why the stored
@@ -1080,7 +1114,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
 
         # Asked when the job was queued as well. The link, the setting or a
         # new file being copied to the name can have come since.
-        refusal = None if job.is_undo else add_refusal(db, media.path)
+        refusal = None if job.is_undo else add_refusal(db, media)
         if refusal:
             finish_forge_job(job_id, False, None, refusal)
             return None

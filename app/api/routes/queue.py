@@ -1021,6 +1021,7 @@ def clear_pending(db: Session = Depends(get_db)):
         .update({"status": "cancelled", "completed_at": utcnow()})
     )
     db.commit()
+    logger.info("Queue cleared: %d waiting job(s) cancelled", count)
     return {"cancelled": count}
 
 
@@ -1061,6 +1062,7 @@ def clear_dry_run(db: Session = Depends(get_db)):
             item.media_file.status = "skipped"
         db.delete(item)
     db.commit()
+    logger.info("Dry-run previews cleared: %d", count)
     return {"cleared": count}
 
 

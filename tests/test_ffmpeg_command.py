@@ -66,11 +66,13 @@ def test_all_supported_containers_still_build():
         "wmv": "asf", "webm": "webm", "mov": "mov",
     }
     for container, fmt in expected.items():
+        # An AVI with AAC is left as it is (test_avi_spoiled_audio).
+        sound = "mp3" if container == "avi" else "aac"
         tracks = [
             make_track(stream_index=0, track_type="video", codec="h264"),
-            make_track(stream_index=1, track_type="audio", codec="aac",
+            make_track(stream_index=1, track_type="audio", codec=sound,
                        language="eng", is_default=True),
-            make_track(stream_index=2, track_type="audio", codec="aac",
+            make_track(stream_index=2, track_type="audio", codec=sound,
                        language="fre"),
         ]
         file_info = make_file_info(path=f"/media/x/f.{container}",

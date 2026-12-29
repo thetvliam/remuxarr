@@ -303,7 +303,12 @@ def test_a_regional_entry_is_there_when_its_region_is(settings, kind):
         return _dropped(d)
 
     assert gone([LATIN, "und"], ANY, ["es-419"]) == [2]
-    assert gone([SPAIN, "und"], ANY, ["es-419"]) == [1]
+    # Spain's alone: a subtitle goes, and says nothing about the undefined
+    # one. Audio in a file with none in the list is judged by its language
+    # (decision._judged_by_language_if_none_match), so it stays and the
+    # undefined track goes, as in an MP4 of the same film. The undefined one
+    # was kept before, and Spain's dropped.
+    assert gone([SPAIN, "und"], ANY, ["es-419"]) == ([2] if kind == "audio" else [1])
     assert gone(["eng", SPAIN, "und"], EVERY, ["eng", "es-419"]) == [2]
     assert gone(["eng", LATIN, "und"], EVERY, ["eng", "es-419"]) == [3]
     # An answer replaces the region, so Spanish may be either.

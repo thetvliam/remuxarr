@@ -511,6 +511,34 @@ def _regional_match(track: dict, regions: tuple[str, ...], language: str) -> boo
     return any(canonical(r.split("-")[0]) == language for r in regions)
 
 
+def _judged_by_language_if_none_match(
+    tracks: list[dict], in_list: Callable[[dict], bool],
+) -> list[dict]:
+    """
+    A file's audio tracks as Keep Audio Languages is to judge them: as they
+    are when one of them is in the list (in_list), and otherwise without
+    their regions, so that a regional entry matches them by its language
+    (_regional_match). Pure: the tracks given are left as they are.
+
+    mkvmerge writes plain English as en, which is not en-GB. With only en-GB
+    listed nothing in such a file was in the list, and Keep Default Audio and
+    the last resort chose what stayed, by flag and by order: beside a German
+    dub marked default the English was dropped and the dub kept, where the
+    same tracks in an MP4, which records no region, kept the English. With
+    both marked default both were kept, and once that job had made an MP4 of
+    the file the next scan queued it again to drop the German.
+
+    Only when nothing is in the list, as the regions are what the user asked
+    for: with eng and es-419 listed, Spain's Spanish still goes from a file
+    that has English. Not for subtitles: a file may be left with none, so
+    nothing has to be chosen when none is in the list, and es-419 alone
+    keeps meaning not Spain's.
+    """
+    if any(in_list(t) for t in tracks):
+        return tracks
+    return [{**t, "language_ietf": None} for t in tracks]
+
+
 def subtitle_language_kept(settings: dict, language: str, is_forced: bool,
                            language_ietf: str | None = None) -> bool:
     """
@@ -1178,10 +1206,17 @@ def analyze_file(
 
     remove_undefined_audio = settings.get("remove_undefined_audio")
     told_langs, told_regions = _languages_kept(_told_audio_lang)
+    # Judged here by what the tracks say, and again for the keep rules below,
+    # by which Always Fix may have made one of them a language in the list.
+    told_tracks = _judged_by_language_if_none_match(
+        audio_tracks,
+        lambda t: _told_audio_lang(t) in told_langs or _regional_match(
+            {**t, "language_ietf": None} if t["stream_index"] in audio_language_overrides else t,
+            told_regions, _told_audio_lang(t)))
     if remove_undefined_audio == "every_kept" and original_mode != "off":
         told_langs = told_langs | {original_language or "und"}
     undefined_audio_removed = _undefined_to_remove(
-        audio_tracks, remove_undefined_audio, _told_audio_lang, audio_language_overrides,
+        told_tracks, remove_undefined_audio, _told_audio_lang, audio_language_overrides,
         told_langs, told_regions, lambda track: True, forge_copy_si)
 
     # Which untagged audio track Always Fix is going to tag, and to what,
@@ -1213,6 +1248,10 @@ def analyze_file(
         lang = _audio_lang(track)
         return lang in langs or _regional_match(
             track if own else {**track, "language_ietf": None}, regions, lang)
+
+    audio_tracks = _judged_by_language_if_none_match(
+        audio_tracks,
+        lambda t: _in_audio_list(t, file_keep_audio_langs, file_keep_audio_regions))
 
     # Pre-check: is there at least one audio track in the preferred language
     # list?  The keep_default_audio guard below uses this to limit its scope —
@@ -1770,7 +1809,8 @@ def analyze_file(
     # applied Language Review answer is not written, and no Language
     # Review question is raised, as its answer could not be used. Imported
     # here, as ffmpeg imports this module.
-    from app.core.ffmpeg import keeps_dolby_vision, output_muxer, stores_language
+    from app.core.ffmpeg import (keeps_dolby_vision, output_muxer, spoiled_audio,
+                                 stores_language, text_subtitle_in_avi, unwritable_in_mp4)
     writes_language = stores_language(target_container)
     # Whether a tag was left unwritten for that reason, for the reason
     # given when nothing else is to be done.
@@ -1905,12 +1945,12 @@ def analyze_file(
                     if action.stream_index in overrides_for_type:
                         continue
                     if action.stream_index in tag_si:
-                        if action.action_type == "copy_track" and not writes_language:
+                        if not writes_language:
                             # Kept as Primary Language, but not tagged: the
                             # output could not keep the tag. Not sent for
-                            # review either. An extracted subtitle is still
-                            # renamed below, as its sidecar is a file of its
-                            # own.
+                            # review either. No subtitle is extracted here:
+                            # such an output is an AVI, and one with a text
+                            # subtitle inside is left alone (below).
                             tag_unwritten = True
                             continue
                         if action.action_type == "extract_subtitle":
@@ -2074,7 +2114,18 @@ def analyze_file(
     tags_left = (bool(lost_in_mp4) and target_container == "mp4"
                  and (lost_tag_handling == "leave_file" or current_container == "mp4"
                       or not keeps_its_date))
-    if cannot_write or loses_dv or recording or tags_left or not writes_language:
+    # What it keeps that FFmpeg cannot write into an MP4, for the file left
+    # alone below. A question about one of those tracks is still asked, and
+    # any other with it: named in a language that is not kept, the track goes
+    # and the rest can be written.
+    kept = {t["stream_index"]: (t["track_type"], t.get("codec"))
+            for t in (*video_tracks, *kept_audio, *kept_subs)}
+    unwritable = unwritable_in_mp4(target_container, kept.values())
+    asked = und_flagged_audio | und_flagged_subtitle
+    stays_unwritable = unwritable_in_mp4(
+        target_container, [track for si, track in kept.items() if si not in asked])
+    if (cannot_write or loses_dv or recording or tags_left or stays_unwritable
+            or not writes_language):
         audio_language_mismatch = None
         undefined_audio_flags = []
         subtitle_language_mismatches = []
@@ -2163,6 +2214,73 @@ def analyze_file(
                     if video_audio_ok and not subs_block_mp4 else
                     f"Remuxarr cannot keep Dolby Vision in a {name} file, and this "
                     "one's tracks cannot go into MP4, so it is left as it is."),
+            actions=[],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── A track FFmpeg cannot write into an MP4 ───────────────────────────
+    # Only a file that is an MP4 already can have one here: nothing is
+    # converted with one (_video_audio_mp4_compatible, subs_block_mp4). A job
+    # on it could only fail, whatever it was for (ffmpeg.unwritable_in_mp4).
+    # Left as it is instead. Dropping the track would let the job run, and lose
+    # it for good: a Matroska sidecar takes no closed captions, and an MP4 could
+    # not be given them back. One whose language is not kept is dropped above,
+    # as any track is, and does not count here. One whose language is not known
+    # is asked about, as the answer can be what drops it. Nothing is extracted
+    # while the file waits for that, so no question names a subtitle file: one
+    # with that name would be the user's own, and an answer would rename it.
+    if unwritable:
+        return ProcessingDecision(
+            should_process=False,
+            reason=(f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so this "
+                    "one is left as it is."),
+            actions=[],
+            audio_language_mismatch=audio_language_mismatch,
+            undefined_audio_flags=undefined_audio_flags,
+            subtitle_language_mismatches=[
+                {**asked_about, "extracted_path": None}
+                for asked_about in subtitle_language_mismatches],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── An AVI with a text subtitle inside ────────────────────────────────
+    # FFmpeg can misread the start of one, and cannot write the subtitle back
+    # (ffmpeg.text_subtitle_in_avi). A job extracted the subtitle and saved
+    # the film as it had been read, with ten seconds of wrong pictures in the
+    # one measured, and the revert that should have given back the original
+    # failed every time. Left as it is instead, whatever it would become. The
+    # subtitle could be extracted without a rewrite, but is not: a file is
+    # left alone or processed as a whole.
+    if text_subtitle_in_avi(current_container, [t.get("codec") for t in tracks
+                                                if t.get("track_type") == "subtitle"]):
+        return ProcessingDecision(
+            should_process=False,
+            reason=("This AVI has a text subtitle inside. FFmpeg can misread the start of "
+                    "such a file and cannot write one back, so it is left as it is."),
+            actions=[],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── An AVI whose sound a copy would spoil ─────────────────────────────
+    # FFmpeg cannot copy AAC, DTS, FLAC or Vorbis from one AVI into another
+    # at the right times (ffmpeg.spoiled_audio). A job on such an AVI that
+    # stayed AVI, as one that takes out a DivX subtitle can, reported
+    # success, and players that read files with FFmpeg then had broken sound.
+    # Left as it is instead, the subtitle included. Prefer MP4 Container is
+    # named only where it alone keeps the file from MP4, which is written at
+    # the right times.
+    spoiled = spoiled_audio(target_container, kept_audio)
+    if spoiled:
+        only_the_setting = (not prefer_mp4 and video_audio_ok and not subs_block_mp4
+                            and not lost_in_mp4)
+        return ProcessingDecision(
+            should_process=False,
+            reason=(f"FFmpeg cannot copy {' or '.join(spoiled)} sound from one AVI into "
+                    "another at the right times, so this one is left as it is."
+                    + (f" {turn_on}" if only_the_setting else "")),
             actions=[],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,

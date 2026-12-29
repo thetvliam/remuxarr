@@ -53,7 +53,7 @@ import pytest
 @pytest.fixture
 def http(monkeypatch):
     """
-    Fake urllib.request.urlopen at the arr_client module. Records the Request
+    Fake _open at the arr_client module. Records the Request
     object so headers, method and body can be asserted, and returns a
     configurable JSON payload.
 
@@ -75,13 +75,13 @@ def http(monkeypatch):
         def read(self):
             return json.dumps(state["response"]).encode()
 
-    def _urlopen(req, timeout=None):
+    def _open(req, timeout=None):
         state["requests"].append({"req": req, "timeout": timeout})
         if state["raise"]:
             raise state["raise"]
         return _Resp()
 
-    monkeypatch.setattr(arr_client.urllib.request, "urlopen", _urlopen)
+    monkeypatch.setattr(arr_client, "_open", _open)
     monkeypatch.setattr(arr_client, "_state", state, raising=False)
     return arr_client
 

@@ -45,7 +45,24 @@ whatever the list said, so a track the Fix pass makes English tests it); an
 entry's language not taken from it; the preferred languages taken from Keep
 Audio Languages only, a regional entry not read as its language, or none
 carried by the decision (one mutant each).
+
+A file none of whose audio is in the list, judged by language (item 97,
+decision._judged_by_language_if_none_match), verified by mutation, 11 applied,
+11 killed. A run of the whole suite that noted each use of a regional audio
+entry found them in this file and test_remove_undefined_tracks only, so those
+two and test_decision were the scope. Run first against them as they stood,
+with the one case of test_remove_undefined_tracks that the rule changes
+brought to it, six were killed: by that case alone, the keep rules or Remove
+Undefined Audio judging by region as before, and a plain entry not counted as
+in the list by either; by it and three tests here, regions never looked at,
+or only when every track is in the list. Five survived, and are killed by the
+tests under "none of it is in the list": an answered track counted by its old
+region; what Always Fix makes of a track not counted; the original language
+not counted, by the keep rules or by Remove Undefined Audio (one mutant
+each); the caller's own tracks changed.
 """
+from copy import deepcopy
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -295,6 +312,103 @@ def test_an_audio_track_the_fix_pass_makes_english_is_kept_by_it(settings):
         settings, keep_audio_languages=["en-GB"], keep_default_audio=False,
         fix_undefined_language_audio="always_fix", undefined_language_value="eng"))
     assert _dropped(decision) == [3]
+
+
+# ── Audio, when none of it is in the list ────────────────────────────────────
+
+BRITISH = {"keep_audio_languages": ["en-GB"]}
+
+
+@pytest.mark.parametrize("tag", ["en", "en-US"])
+@pytest.mark.parametrize("default", [1, 2, None])
+@pytest.mark.parametrize("first", ["eng", "ger"])
+@pytest.mark.parametrize("mp4, keep_default", [(True, True), (True, False), (False, True)])
+def test_english_from_elsewhere_is_kept_rather_than_a_dub(
+        settings, caplog, tag, default, first, mp4, keep_default):
+    """The fault this rule is for: en, which is how mkvmerge writes plain
+    English, is not en-GB, so nothing was in the list and the German stayed
+    whenever it was marked default, or came first with no track marked. The
+    English is in the list now: the file is not one to ask about, and no
+    warning says its language is wrong."""
+    tracks = [_audio(1, "eng", tag), _audio(1, "ger", "de")]
+    if first == "ger":
+        tracks.reverse()
+    for index, track in enumerate(tracks, 1):
+        track.update(stream_index=index, is_default=index == default)
+    decision = analyze_file(_mkv(), [_video(), *tracks], _settings(
+        settings, **BRITISH, keep_default_audio=keep_default, prefer_mp4_container=mp4))
+    assert _dropped(decision) == [t["stream_index"] for t in tracks if t["language"] == "ger"]
+    assert decision.audio_language_mismatch is None
+    assert "No usable audio track" not in caplog.text
+
+
+def test_one_job_settles_a_file_with_none_in_the_list(settings):
+    """Both marked default, so both were kept, and the MP4 the job wrote was
+    queued again for its German: it records no region, so its English was in
+    the list and the German was not."""
+    tracks = [_video(), _audio(1, "eng", "en", is_default=True), _audio(2, "ger", "de", is_default=True)]
+    settings = _settings(settings, **BRITISH, prefer_mp4_container=True)
+    first = analyze_file(_mkv(), tracks, settings)
+    assert (first.target_container, _dropped(first)) == ("mp4", [2])
+    mp4 = make_file_info(path="/media/Film/Film.mp4", container="mp4")
+    left = [_video(), _audio(1, "eng", "", is_default=True)]
+    assert not analyze_file(mp4, left, settings).should_process
+
+
+def test_every_track_in_the_language_is_kept_when_none_has_the_region(settings):
+    """As in an MP4 of the same film: nothing says which is nearer."""
+    tracks = [_video(), _audio(1, "eng", "en"), _audio(2, "eng", "en-US"), _audio(3, "ger", "de")]
+    assert _dropped(analyze_file(_mkv(), tracks, _settings(settings, **BRITISH))) == [3]
+
+
+def test_a_region_still_counts_beside_audio_in_the_list(settings):
+    """English is listed, so there is audio in the list, and es-419 goes on
+    meaning not Spain's."""
+    tracks = [_video(), _audio(1, "eng", "en"), _audio(2, "spa", "es-ES", is_default=True)]
+    decision = analyze_file(_mkv(), tracks, _settings(
+        settings, keep_audio_languages=["eng", "es-419"]))
+    assert _dropped(decision) == [2]
+
+
+def test_what_always_fix_tags_is_audio_in_the_list(settings):
+    """The untagged track becomes English, which en-GB keeps by its language,
+    so the American track goes, as it did before. Judged by its tag alone
+    there would be nothing in the list, both would stay, and the next scan
+    would drop the one this job kept."""
+    tracks = [_video(), _audio(1, "eng", "en-US"), _audio(2, "und", "")]
+    decision = analyze_file(_mkv(), tracks, _settings(
+        settings, **BRITISH, fix_undefined_language_audio="always_fix", undefined_language_value="eng"))
+    assert _dropped(decision) == [1]
+
+
+def test_the_original_language_is_audio_in_the_list(settings):
+    """A Japanese original kept by Keep both: the file has audio to keep, so
+    American English goes as it did, and with every language wanted before an
+    untagged track may go, the British one is still missing."""
+    tracks = [_video(), _audio(1, "jpn", "ja"), _audio(2, "eng", "en-US"), _audio(3, "und", "")]
+    decision = analyze_file({**_mkv(), "original_language": "jpn"}, tracks, _settings(
+        settings, **BRITISH, original_language_audio="keep_both", remove_undefined_audio="every_kept"))
+    assert _dropped(decision) == [2]
+
+
+def test_an_answered_track_is_not_in_the_list_by_its_old_region(settings):
+    """Tagged es-419 and answered English, the first track is no Spanish, so
+    none of the audio is in the list. Spain's Spanish is then what es-419
+    keeps, and the untagged track may go."""
+    tracks = [_video(), _audio(1, "spa", "es-419"), _audio(2, "spa", "es-ES"), _audio(3, "und", "")]
+    decision = analyze_file(_mkv(), tracks, _settings(
+        settings, keep_audio_languages=["es-419"], remove_undefined_audio="any_kept"),
+        audio_language_overrides={1: "eng"})
+    assert _dropped(decision) == [1, 3]
+
+
+def test_the_tracks_given_are_left_as_they_are(settings):
+    """analyze_file changes nothing it is given, and a region taken out of
+    the caller's own track would be stored as the file having none."""
+    tracks = [_video(), _audio(1, "eng", "en-US"), _audio(2, "ger", "de")]
+    before = deepcopy(tracks)
+    analyze_file(_mkv(), tracks, _settings(settings, **BRITISH))
+    assert tracks == before
 
 
 def test_preferred_languages_follow_the_keep_lists():

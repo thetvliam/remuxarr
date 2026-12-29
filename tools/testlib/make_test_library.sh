@@ -73,7 +73,7 @@ command -v "$FFPROBE" >/dev/null || die "ffprobe not found (set FFPROBE=...)"
 command -v "$PYTHON"  >/dev/null || die "python3 not found (set PYTHON=...)"
 command -v "$MKVMERGE" >/dev/null || die "mkvmerge not found (set MKVMERGE=...); the files holding what FFmpeg cannot write need MKVToolNix"
 command -v "$MKVPROPEDIT" >/dev/null || die "mkvpropedit not found (set MKVPROPEDIT=...); files 52 and 53 need it"
-for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py; do
+for helper in make_pgs.py corrupt_aac.py make_chpl.py make_itunes.py make_gab2.py; do
   [[ -f "$SCRIPT_DIR/$helper" ]] || die "$helper must sit next to this script"
 done
 
@@ -190,6 +190,8 @@ ass "$A/eng_plain.ass"  "ENG ASS without fonts" 0
 # Windows-1252 bytes FFmpeg cannot decode as UTF-8: é è à ç ï
 printf '1\r\n00:00:00,500 --> 00:00:01,800\r\nCaf\xe9 cr\xe8me (latin-1, 1/2)\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,300\r\nNa\xefve d\xe9j\xe0 vu (latin-1, 2/2)\r\n\r\n' > "$A/latin1.srt"
 printf 'Release notes: this is a non-font attachment.\n' > "$A/release-notes.txt"
+# Closed captions in the form they are exchanged in: "Hello" from 1 s to 3.
+printf 'Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 94ae 94ae 9470 9470 c8e5 ecec ef80 942f 942f\n\n00:00:03:00\t942c 942c\n' > "$A/captions.scc"
 printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=%d\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=Main\n' \
   $((DUR*500)) $((DUR*500)) $((DUR*1000)) > "$A/chapters.txt"
 "${FF[@]}" -f lavfi -i "color=c=0x8B0000:s=300x300:d=1,drawtext=fontfile=${FONT//:/\\:}:text='COVER':fontsize=48:fontcolor=white:x=(w-tw)/2:y=(h-th)/2" -frames:v 1 "$A/cover.jpg"
@@ -902,7 +904,34 @@ f63() {  # Windows Media with H.264 and B-frames (-bf, as in file 59), whose AC3
     -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -f asf "$OUT/63 - h264 with b-frames.wmv"
 }
 
-for n in $(seq -w 1 63); do
+f64() {  # H.264 AVI with B-frames, as file 59, whose AAC 5.1 AC3 Forge could work from -> stays AVI and is not offered, as FFmpeg cannot copy AAC from one AVI into another at the right times.
+  local a=(); add a video_in "64 h264 avi with aac"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a aac -ac 6 \
+    "$OUT/64 - h264 with aac.avi"
+}
+
+f65() {  # H.264 AVI with an SRT inside, as AVI-Mux GUI writes one (make_gab2.py) -> left as it is, as FFmpeg can misread the start of one, and can write no text subtitle back into an AVI.
+  local a=(); add a video_in "65 h264 avi with srt"; add a tone_in 440
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 "${H264[@]}" -bf 2 -c:a libmp3lame -b:a 96k "$A/f65.avi"
+  "$PYTHON" "$SCRIPT_DIR/make_gab2.py" "$A/f65.avi" "$A/eng.srt" "$OUT/65 - srt inside.avi"
+}
+
+f66() {  # MP4 with closed captions (CEA-608) as a track of their own, as a film from iTunes has, a German track, a text subtitle and AAC 5.1 AC3 Forge could work from -> left as it is and not offered while the captions' language is kept, as FFmpeg cannot write them into an MP4. Written by its QuickTime muxer, which can, under an MP4's brand.
+  local a=(); add a video_in "66 mp4 with captions"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -i "$A/eng.srt" -i "$A/captions.scc" -map 0 -map 1 -map 2 -map 3 -map 4 "${H264[@]}" \
+    -c:a aac -ac:a:0 6 -c:s:0 mov_text -c:s:1 copy -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
+    -metadata:s:s:0 language=eng -metadata:s:s:1 language=eng -movflags +faststart -f mov -brand mp42 \
+    "$OUT/66 - closed captions.mp4"
+}
+
+f67() {  # Matroska with plain English (en, as mkvmerge writes it) and German audio, both marked default: with only en-GB kept neither is in the list, both were kept, and the MP4 was queued again to drop the German (r02, check 7).
+  local a=(); add a video_in "67 english from nowhere"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac 2 "$A/f67.mkv"
+  "$MKVMERGE" -q --no-date -o "$OUT/67 - english without a region.mkv" \
+    --language 1:en --language 2:de --default-track-flag 1:1 --default-track-flag 2:1 "$A/f67.mkv"
+}
+
+for n in $(seq -w 1 67); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

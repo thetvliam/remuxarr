@@ -29,6 +29,36 @@ import urllib.request
 _TIMEOUT = 15
 
 
+class _SendOnAsItWas(urllib.request.HTTPRedirectHandler):
+    """
+    Follows a redirect with the method and body the request was sent with.
+
+    urllib does so for a GET, which is all Test Connection sends. A POST it
+    turns into a GET for a 301 or 302, and refuses for a 307 or 308, as it
+    does any redirected PUT. Measured with Sonarr 4.0.20 and Radarr 7.1.2,
+    each time after a Test Connection that succeeded:
+
+      • Behind a 301 or 302, as a proxy that sends http to https can answer
+        with, a rescan became a GET of the command list. The list came back
+        as if it were the answer, so nothing was logged, and Sonarr went on
+        listing the .mkv that a job had turned into an .mp4.
+      • With the URL Base left out of the saved URL, which both apps answer
+        with a 307, the rescan failed, with that in the log.
+
+    A 303 is left to urllib, which follows a POST's with a GET: it says the
+    request was carried out, and where to read the result.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if code == 303:
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return urllib.request.Request(
+            newurl, data=req.data, headers=req.headers, method=req.get_method())
+
+
+_open = urllib.request.build_opener(_SendOnAsItWas).open
+
+
 def _request(
     base_url: str,
     api_key:  str,
@@ -57,15 +87,16 @@ def _request(
         },
         method=method,
     )
-    with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+    with _open(req, timeout=_TIMEOUT) as resp:
         raw = resp.read()
 
     return json.loads(raw) if raw else None
 
 
-def arr_post(base_url: str, api_key: str, body: dict):
-    """POST to /api/v3/command. See _request for the base_url rule."""
-    return _request(base_url, api_key, "/api/v3/command", "POST", body=body)
+def arr_post(base_url: str, api_key: str, body: dict, path: str = "/api/v3/command"):
+    """POST to an *arr resource path: a command, unless another is given.
+    See _request for the base_url rule."""
+    return _request(base_url, api_key, path, "POST", body=body)
 
 
 def arr_get(base_url: str, api_key: str, path: str, params: dict | None = None):

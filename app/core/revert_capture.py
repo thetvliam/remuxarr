@@ -48,7 +48,7 @@ changed, so with it missing and revert_require_point on every job is
 refused. A full disk stops only a job with something to store.
 
 UNAVAILABLE — the volume is not mounted, the disk is full, FFmpeg failed,
-or a track went from an original the app cannot write back, an FLV
+or a track went from an original the app cannot write back, such as an FLV
 (revert_restore.unwritable_reason): its tracks could be stored, and no
 revert could ever use them. One that lost no track is IMPOSSIBLE, above.
 The user asked for a revert point and the system could not provide one.
@@ -192,10 +192,11 @@ def _load_existing_point(file_id: int, current_path: str) -> _ExistingPoint | No
             )
             return _ExistingPoint(point.id, point.sidecar_path)
 
-        # An older version made one for an FLV that lost a track. Extended,
-        # it took in every later job on the MP4 as well, and none of them
-        # could be reverted.
-        problem = unwritable_reason(point.original_container)
+        # An older version made one for an FLV that lost a track, an AVI that
+        # lost the text subtitle inside it, or an MP4 that lost a track FFmpeg
+        # cannot write into one. Extended, it took in every later job on the
+        # MP4 as well, and none of them could be reverted.
+        problem = unwritable_reason(point.original_container, manifest)
         if problem:
             logger.warning(
                 "Revert point %d can never be used (%s); replacing it",
@@ -929,7 +930,7 @@ async def capture(
         # UNAVAILABLE, and said before anything is stored. Only now that a
         # track is known to be lost: a conversion that lost none has nothing
         # to refuse over, and went its way above.
-        problem = unwritable_reason(container)
+        problem = unwritable_reason(container, manifest)
         if problem:
             raise _Unavailable(problem)
 
