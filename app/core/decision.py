@@ -2226,13 +2226,21 @@ def analyze_file(
     # Left as it is instead. Dropping the track would let the job run, and lose
     # it for good: a Matroska sidecar takes no closed captions, and an MP4 could
     # not be given them back. One whose language is not kept is dropped above,
-    # as any track is, and does not count here.
+    # as any track is, and does not count here. One whose language is not known
+    # is asked about, as the answer can be what drops it. Nothing is extracted
+    # while the file waits for that, so no question names a subtitle file: one
+    # with that name would be the user's own, and an answer would rename it.
     if unwritable:
         return ProcessingDecision(
             should_process=False,
             reason=(f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so this "
                     "one is left as it is."),
             actions=[],
+            audio_language_mismatch=audio_language_mismatch,
+            undefined_audio_flags=undefined_audio_flags,
+            subtitle_language_mismatches=[
+                {**asked_about, "extracted_path": None}
+                for asked_about in subtitle_language_mismatches],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,
         )

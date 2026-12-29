@@ -49,6 +49,14 @@ and in test_revert_no_sidecar.py:
   • a QuickTime movie's point refused, a
     cover taken for a video track, a data
     track counted *                         → only what the app cannot write
+
+A question about the track itself was asked only of a film with nothing else to
+do. Asked of any now, 4 applied, 4 killed. No test of the 4547 got that far:
+
+  • none asked about audio in the wrong
+    language, audio with none, or captions  → where there is other work
+  • a subtitle file named before there is
+    one                                     → no file is named
 """
 import asyncio
 import json
@@ -255,6 +263,36 @@ def test_one_about_the_track_itself_is(asking):
                             audio_language_overrides={1: "eng"},
                             subtitle_language_overrides={2: "fre"})
     assert answered.reason == "Remove 1 subtitle track; Correct language tag on 1 track"
+
+
+@pytest.mark.parametrize("language, questions", [("und", ([], [1], [2])), ("jpn", ([1], [], [2]))])
+def test_so_is_one_where_there_is_other_work(asking, language, questions):
+    """French subtitles to remove. The file is left as it is until the answer,
+    and the job then does both."""
+    film = _film(("subtitle", "eia_608", "und"), ("subtitle", "mov_text", "fre"),
+                 language=language)
+
+    decision = analyze_file(*film, asking, has_faststart=True)
+
+    assert (_asked(decision), decision.reason) == (questions, LEFT.format(CAPTIONS))
+    answered = analyze_file(*film, asking, has_faststart=True,
+                            subtitle_language_overrides={2: "ger"})
+    assert answered.reason == "Remove 2 subtitle tracks"
+
+
+def test_no_file_is_named_for_a_subtitle_that_is_not_extracted_yet(asking):
+    """An answer renames the file its question names. While nothing has been
+    extracted, one with that name is the user's own."""
+    text = ("subtitle", "mov_text", "und")
+    named = analyze_file(*_film(text), asking, has_faststart=True).subtitle_language_mismatches
+    assert named[0]["extracted_path"], "no file named even without the captions"
+
+    decision = analyze_file(*_film(text, ("subtitle", "eia_608", "und")), asking,
+                            has_faststart=True)
+
+    assert decision.subtitle_language_mismatches == [
+        {"stream_index": 2, "language": "und", "extracted_path": None},
+        {"stream_index": 3, "language": "und", "extracted_path": None}]
 
 
 # ── Real files ───────────────────────────────────────────────────────────────
