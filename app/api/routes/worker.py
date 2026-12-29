@@ -9,6 +9,7 @@ POST /api/worker/abort/{id}   — cancel a currently-processing job + pause auto
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.api.routes.settings import save_setting
 from app.core.worker import (
     abort_job,
     get_active_job_count,
@@ -16,7 +17,7 @@ from app.core.worker import (
     pause_worker,
     resume_worker,
 )
-from app.database.session import get_db, update_app_setting
+from app.database.session import get_db
 
 router = APIRouter(prefix="/api/worker", tags=["worker"])
 
@@ -65,5 +66,5 @@ def abort(job_id: int, db: Session = Depends(get_db)):
     if not aborted:
         raise HTTPException(404, "Job is not currently processing")
 
-    update_app_setting(db, "auto_start_jobs", False)
+    save_setting(db, "auto_start_jobs", False)
     return {"aborted": True, "auto_start_disabled": True}

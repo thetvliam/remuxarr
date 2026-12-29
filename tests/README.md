@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4497 tests across 181 test files, plus 1247 frontend tests under
+4535 tests across 182 test files, plus 1247 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -123,6 +123,7 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_clear_database.py`, `test_scan_library.py`, `test_scan_routes.py`,
 `test_scan_maintenance_routes.py`, `test_settings_persistence.py`,
 `test_settings_schema.py`, `test_setting_values.py`, `test_settings_export.py`,
+`test_change_log.py`,
 `test_backup_restore.py`,
 `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
@@ -152,6 +153,10 @@ read as the default, an old true had become Always Leave.
 leaves out exactly the four credentials, with them (the default) it writes
 them, and the file imports back whole while leaving the target's own
 credentials alone.
+`test_change_log.py` covers what a person's own changes leave in the log: a
+line for each setting changed, by a save, a switch, an import or an abort, and
+for Clear Database, Clear Queue and clearing the dry runs, with no value shown
+of a setting that should not be posted in public.
 `test_recheck_scan.py` covers the re-check scan, which decides files a
 routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan

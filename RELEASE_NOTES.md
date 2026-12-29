@@ -63,6 +63,7 @@ state for a cycle in which nothing user-visible has changed yet.
 ## Added
 
 - **Add Webhook**, a button in **Settings → Integrations** for Sonarr and for Radarr, shown while each is turned on, adds the webhook that sends each import to Remuxarr as it happens. Until now it had to be set up by hand in each. Nothing is added unless a test from Sonarr or Radarr arrives here first, or if a webhook that reaches Remuxarr is already there.
+- The log now says when a setting is changed, with the old value and the new one, and when the database, the queue or the dry-run previews are cleared. For API keys, passwords, tokens and the addresses of your servers and mail it says only that they changed.
 
 ## Changed
 
