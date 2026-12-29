@@ -9,8 +9,8 @@ the whole path runs: the right tool for each file, what comes out, the date
 put back as stored, the subtitles of a job that extracts them written by one
 FFmpeg pass beside mkvmerge's file, and every way back to FFmpeg: mkvmerge
 exiting with a warning (a Latin-1 subtitle, whose bytes it would replace),
-a check after the mux failing, mkvmerge not starting. A refusal by the job's
-own checks is not retried.
+a check after the mux failing, packets missing, mkvmerge not starting. A
+refusal by the job's own checks is not retried.
 
 Every file here is built with FFmpeg and MKVToolNix; the tests skip without
 them. CI installs both, the releases the image ships.
@@ -40,6 +40,24 @@ what mkvmerge is used for. Killed now, each by the test for its behaviour:
 Retired: removing the temps after mkvmerge's attempt failed or was thrown
 away in an extracting job changed nothing, as the runner removes every
 output it was handed; the two calls were deleted.
+
+What mkvmerge leaves out without a word (_packets_missing) came later, with 15
+of its own, 15 killed. The eight files with an old test that reaches it,
+recorded over one run of the whole suite, were run on each mutant first. Two
+were killed there already and are not claimed here: the output counted after
+mkvpropedit had it, by test_matroska_put_back.py, and the job failing instead
+of going to FFmpeg, by the test here of a failed check. The other 13 survived:
+what mkvmerge wrote not counted; a source believed whatever its own count says;
+only the first track's own count looked at, or only the first track compared
+with what FFmpeg reads; a source that could not be counted passing; one with a
+count of its own read all the same; the count without its time limit, or going
+on by itself once cut off; each of the three replies that are no count stopping
+the job (out of time, no JSON, no tracks); a count with a language after its
+name not found; and one that is no number read as one.
+
+Rejected: comparing the size of the packets as well. The number showed the loss
+in all 120 runs with a random block that could not be read, and the size only
+beside it.
 """
 import asyncio
 import json
@@ -47,6 +65,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -54,6 +73,12 @@ from app.config import settings as app_settings
 from app.core import ffmpeg as ff
 from app.core import mkvtoolnix as mkv
 from app.core.decision import Action, ProcessingDecision
+from app.core.subprocess_runner import count_packets
+from tests import test_unreadable_source as _unreadable
+
+# A read of a film that fails half way, for FFmpeg alone. Bound by assignment:
+# pyflakes reads an imported fixture as unused.
+reads = _unreadable.reads
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")
@@ -85,10 +110,11 @@ def _run(*cmd):
     subprocess.run([str(c) for c in cmd], check=True, capture_output=True)
 
 
-def _streams(tmp_path, latin1=False, english="eng"):
+def _streams(tmp_path, latin1=False, english="eng", without=None):
     """FFmpeg-made video, two audio tracks and three subtitles: es-419,
     es-ES and English (Latin-1 bytes when asked, and tagged `english`,
-    which FFmpeg writes as given)."""
+    which FFmpeg writes as given). without="v" or "a" leaves the sixth packet
+    of the video, or of the first audio track, out."""
     base = tmp_path / "base.mkv"
     subs = []
     for name, text in (("419", "Hola"), ("ES", "Vale"), ("en", "Caf\xe9" if latin1 else "Cafe")):
@@ -104,6 +130,10 @@ def _streams(tmp_path, latin1=False, english="eng"):
          "-metadata:s:s:0", "language=spa", "-metadata:s:s:1", "language=spa",
          "-metadata:s:s:2", f"language={english}",
          "-metadata", "creation_time=2026-01-02T03:04:05.250000Z", base)
+    if without:
+        whole = base.rename(tmp_path / "whole.mkv")
+        _run("ffmpeg", "-v", "error", "-i", whole, "-map", "0", "-c", "copy",
+             f"-bsf:{without}:0", "noise=amount=0:drop=eq(n\\,5)", base)
     return base
 
 
@@ -114,11 +144,11 @@ def _regional(path):
          "--edit", "track:5", "--set", "language-ietf=es-ES")
 
 
-def _source(tmp_path, *, latin1=False, date=True, english="eng"):
+def _source(tmp_path, *, latin1=False, date=True, english="eng", without=None):
     """A Matroska that gains through mkvmerge: regional languages and two
     chapter editions. With latin1, written so mkvmerge never rewrites the
     English subtitle's bytes before the job does."""
-    base = _streams(tmp_path, latin1, english)
+    base = _streams(tmp_path, latin1, english, without)
     (tmp_path / "chapters.xml").write_text(CHAPTERS)
     source = tmp_path / "film.mkv"
     if latin1 or english != "eng":
@@ -311,6 +341,186 @@ def test_a_refusal_by_the_jobs_own_checks_is_not_retried(tmp_path):
     assert len(hook.calls) == 1
     assert source.read_bytes() == before
     assert _temps(7306) == []
+
+
+# ── What mkvmerge leaves out without a word ──────────────────────────────────
+
+def _packets(path):
+    """Each track's packets, by their content."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0", "-c", "copy",
+                          "-f", "streamhash", "-hash", "md5", "-"],
+                         capture_output=True, text=True, check=True).stdout
+    return [line.split(",", 1)[1] for line in out.splitlines()]
+
+
+def _kept(path):
+    """_packets without the German audio, the track the job drops."""
+    packets = _packets(path)
+    return packets[:2] + packets[3:]
+
+
+def _loses_a_packet(tmp_path, monkeypatch, track):
+    """
+    An mkvmerge that leaves one packet of a track out of what it writes, as
+    the real one does where a block of the film cannot be read. It is the real
+    one, handed the same film with that packet missing.
+    """
+    other = tmp_path / "without"
+    other.mkdir()
+    short = _source(other, without=track)
+    script = tmp_path / "mkvmerge"
+    script.write_text(f"""#!{sys.executable}
+import os, sys
+args = sys.argv[1:]
+if "--output" in args:
+    args[-1] = {str(short)!r}
+os.execv({shutil.which("mkvmerge")!r}, ["mkvmerge", *args])
+""")
+    script.chmod(0o755)
+    monkeypatch.setattr(app_settings, "MKVMERGE_PATH", str(script))
+
+
+def _uncounted(source):
+    """As a film FFmpeg wrote is: without mkvmerge's count of its packets."""
+    _run("mkvpropedit", "-q", source, "--delete-track-statistics-tags")
+    probe = ff.probe_file(str(source))
+    assert [mkv.packet_count(s) for s in probe["streams"]] == [None] * 6
+
+
+@pytest.mark.parametrize("track, left_out", [
+    ("v", "holds 47 packets of track 0, where FFmpeg reads 48"),
+    ("a", "packets of track 1, where FFmpeg reads "),
+])
+@pytest.mark.parametrize("counted", [True, False])
+def test_a_packet_left_out_sends_the_job_to_ffmpeg(tmp_path, monkeypatch, caplog, counted,
+                                                   track, left_out):
+    source = _source(tmp_path)
+    if not counted:
+        _uncounted(source)
+    before = _kept(source)
+    _loses_a_packet(tmp_path, monkeypatch, track)
+    hook = Hook()
+
+    with caplog.at_level(logging.WARNING, logger="app.core.ffmpeg"):
+        result = _execute(source, _decision(), hook, job_id=7307)
+
+    assert result.success, result.error
+    assert left_out in caplog.text and "remuxing with FFmpeg instead" in caplog.text
+    assert _writer(source).startswith("Lavf")
+    assert _packets(source) == before
+    assert len(hook.calls) == 1
+    assert _temps(7307) == []
+
+
+def test_a_film_with_its_own_count_is_not_read_again(tmp_path, monkeypatch):
+    async def read_again(*args):
+        raise AssertionError("the film was read a second time")
+    source = _source(tmp_path)
+    before = _kept(source)
+    monkeypatch.setattr(ff, "count_packets", read_again)
+
+    assert _execute(source, _decision()).success
+    assert _writer(source).startswith("mkvmerge") and _packets(source) == before
+
+
+@pytest.mark.parametrize("own", ["none", "another film's"])
+def test_a_whole_film_without_a_count_of_its_own_stays_with_mkvmerge(tmp_path, own):
+    """Its packets are counted. FFmpeg copies the tags of a film it cuts, so
+    a count can be another file's."""
+    source = _source(tmp_path)
+    if own == "none":
+        _uncounted(source)
+    else:
+        probe = ff.probe_file(str(source))
+        frames = mkv.packet_count(probe["streams"][0])
+        tags = tmp_path / "tags.xml"
+        _run("mkvextract", source, "tags", tags)
+        text = tags.read_text()
+        assert text.count(f"<String>{frames}</String>") == 1
+        tags.write_text(text.replace(f"<String>{frames}</String>", "<String>9999</String>"))
+        _run("mkvpropedit", "-q", source, "--tags", f"all:{tags}")
+        assert mkv.packet_count(ff.probe_file(str(source))["streams"][0]) == 9999
+    before = _kept(source)
+
+    assert _execute(source, _decision()).success
+    assert _writer(source).startswith("mkvmerge") and _packets(source) == before
+
+
+def test_a_film_that_cannot_be_counted_goes_to_ffmpeg(tmp_path, monkeypatch, caplog):
+    async def nothing(path, timeout_seconds):
+        assert timeout_seconds == 90
+        return {}
+    source = _source(tmp_path)
+    _uncounted(source)
+    monkeypatch.setattr(ff, "count_packets", nothing)
+
+    with caplog.at_level(logging.WARNING, logger="app.core.ffmpeg"):
+        result = asyncio.run(ff.execute_ffmpeg(
+            str(source), str(source), _decision(), TRACKS, 7308, timeout_seconds=90))
+
+    assert result.success, result.error
+    assert "of track 0, where FFmpeg reads none" in caplog.text
+    assert _writer(source).startswith("Lavf")
+
+
+def test_a_film_ffmpeg_cannot_read_either_is_left_as_it_was(tmp_path, monkeypatch, reads):
+    source = _source(tmp_path)
+    before = source.read_bytes()
+    _loses_a_packet(tmp_path, monkeypatch, "v")
+    reads(source)
+
+    result = _execute(source, _decision(), job_id=7309)
+
+    assert not result.success
+    assert result.error.startswith("film.mkv could not be read to its end")
+    assert source.read_bytes() == before
+    assert _temps(7309) == []
+
+
+@pytest.mark.parametrize("tags, count", [
+    ({"title": "x", "NUMBER_OF_FRAMES": "48"}, 48),
+    ({"NUMBER_OF_FRAMES-eng": "48"}, 48),
+    ({"NUMBER_OF_FRAMES": "many"}, None),
+    ({"NUMBER_OF_BYTES": "48"}, None),
+    (None, None),
+])
+def test_the_count_a_track_carries(tags, count):
+    assert mkv.packet_count({"tags": tags} if tags else {}) == count
+
+
+@pytest.mark.parametrize("prints", ["", "{}"])
+def test_what_ffprobe_cannot_count_is_no_count(tmp_path, monkeypatch, prints):
+    script = tmp_path / "ffprobe"
+    script.write_text(f"#!/bin/sh\nprintf '%s' '{prints}'; exit 1\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(app_settings, "FFPROBE_PATH", str(script))
+
+    assert asyncio.run(count_packets("film.mkv")) == {}
+
+
+@pytest.mark.parametrize("ending", ["time", "abort"])
+def test_a_count_cut_off_leaves_nothing_running(tmp_path, monkeypatch, ending):
+    """Counting reads the whole film, which can take minutes from a disk."""
+    pid = tmp_path / "pid"
+    script = tmp_path / "ffprobe"
+    script.write_text(f"#!/bin/sh\necho $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 60\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(app_settings, "FFPROBE_PATH", str(script))
+
+    async def run():
+        if ending == "time":
+            assert await count_packets("film.mkv", 0.5) == {}
+            return
+        task = asyncio.create_task(count_packets("film.mkv"))
+        while not pid.exists():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(run())
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
 
 
 def _run_progress(seen):

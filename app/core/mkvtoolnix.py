@@ -184,6 +184,19 @@ def is_statistics_tag(name: str) -> bool:
     return name in _STATISTICS or name.startswith("_STATISTICS")
 
 
+def packet_count(stream: dict) -> int | None:
+    """
+    How many packets a Matroska track holds, as the program that wrote it
+    counted them, from ffprobe's view of the track; None where it says
+    nothing. mkvmerge writes the count for every track, FFmpeg for none. The
+    tag's name can have a language after it ("NUMBER_OF_FRAMES-eng").
+    """
+    for name, value in (stream.get("tags") or {}).items():
+        if name.split("-", 1)[0] == "NUMBER_OF_FRAMES" and value.isdecimal():
+            return int(value)
+    return None
+
+
 def read_matroska(path: str) -> MatroskaInfo | None:
     """
     What mkvmerge and mkvextract read of a Matroska file. None for a file

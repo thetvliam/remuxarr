@@ -12,6 +12,7 @@ their own separate, near-identical copy of this logic.
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -124,6 +125,28 @@ async def probe_duration(path: str) -> float | None:
         return float(stdout.decode().strip())
     except Exception:
         return None
+
+
+async def count_packets(path: str, timeout_seconds: float | None = None) -> dict[int, int]:
+    """
+    How many packets FFmpeg reads from each track, by stream index. Reads the
+    whole file. Empty when they could not be counted, or not within the time;
+    a count cut off, by that or by an abort, leaves no ffprobe behind.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        app_settings.FFPROBE_PATH, "-v", "quiet", "-count_packets",
+        "-show_entries", "stream=index,nb_read_packets", "-of", "json", path,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout_seconds or None)
+        return {s["index"]: int(s["nb_read_packets"]) for s in json.loads(stdout)["streams"]
+                if "nb_read_packets" in s}
+    except (asyncio.TimeoutError, ValueError, KeyError):
+        return {}
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
 
 
 # ── A file that could not be read to its end ─────────────────────────────────

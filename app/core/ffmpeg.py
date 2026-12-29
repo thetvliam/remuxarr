@@ -28,6 +28,7 @@ from app.core.subprocess_runner import (
     STAGING_ACTION,
     StagedOutput,
     cleanup_temp_file,
+    count_packets,
     parse_out_time_seconds,
     probe_duration,
     run_staged_subprocess,
@@ -2100,7 +2101,8 @@ async def execute_ffmpeg_combined(
 # only when its output would hold something FFmpeg drops and nothing
 # measured to change under mkvmerge can reach it (plan_mkvmerge). Then:
 #
-#   1. mkvmerge writes the temp file;
+#   1. mkvmerge writes the temp file, and what it wrote is counted against
+#      what the source holds (_packets_missing);
 #   2. the source's date goes back onto it as stored (mkvmerge writes the
 #      time it ran), and the output is checked against the source for what
 #      mkvmerge could have done differently from FFmpeg (_finish_mkvmerge_output);
@@ -2108,7 +2110,7 @@ async def execute_ffmpeg_combined(
 #      revert point's capture (the worker's before_staging), and staging.
 #
 # A non-zero exit (1 is warnings: a text subtitle that is not UTF-8, whose
-# bytes it replaced), a temp file missing, or a failed check in step 2
+# bytes it replaced), a temp file missing, or a failed check in step 1 or 2
 # throws the output away and runs the job through FFmpeg as before, so a
 # job is never worse than it was. A refusal by the job's own checks is not
 # retried: it can mean the source changed, and FFmpeg would be refused too.
@@ -2210,6 +2212,47 @@ async def _put_back_after_ffmpeg(input_path: str, produced: str, decision: Proce
                        job_id, "; ".join(reasons), problem)
     elif reasons:
         logger.info("Job %d: put back what FFmpeg drops: %s", job_id, "; ".join(reasons))
+
+
+async def _packets_missing(plan: MkvmergePlan, produced: str,
+                           timeout_seconds: float | None) -> str | None:
+    """
+    None when mkvmerge's output holds every packet of the tracks the job
+    keeps; otherwise what is wrong, and the job runs through FFmpeg instead.
+
+    mkvmerge passes over a block it cannot read, exits 0 and says nothing. Of
+    120 runs with 4 or 64 KB that could not be read, at a random place, every
+    one left packets out and seven gave a warning. FFmpeg says that it could
+    not read on (unread_input), so where the block still cannot be read the
+    job fails there, with the film as it was.
+
+    mkvmerge writes how many packets each track holds into every file it
+    makes, so a source it made needs no more than a look at both files' tags.
+    A source without the count, one FFmpeg wrote, or whose count does not
+    agree, as it can have been copied from a longer film, is read again and
+    counted. Before _finish_mkvmerge_output, whose mkvpropedit can take the
+    output's count away with its other tags.
+
+    A film that is only damaged stays with mkvmerge: both read the same
+    packets of 80 damaged at random, but for those mkvmerge warned about.
+    """
+    try:
+        probe = await asyncio.get_running_loop().run_in_executor(
+            None, probe_file, produced, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"could not be counted: {exc}"
+    source = _tracks_of(plan.probe)
+    wrote = [(index, mkvtoolnix.packet_count(stream))
+             for index, stream in zip(plan.kept, _tracks_of(probe).values())]
+    if all(count is not None and count == mkvtoolnix.packet_count(source[index])
+           for index, count in wrote):
+        return None
+    read = await count_packets(plan.input_path, timeout_seconds)
+    for index, count in wrote:
+        whole = read.get(index, "none")
+        if count != whole:
+            return f"holds {count} packets of track {index}, where FFmpeg reads {whole}"
+    return None
 
 
 def _finish_mkvmerge_output(plan: MkvmergePlan, produced: str) -> str | None:
@@ -2324,7 +2367,8 @@ async def _run_mkvmerge(
                                                    current_action=current_action))
 
     async def finish_then_check() -> str | None:
-        problem = await loop.run_in_executor(None, _finish_mkvmerge_output, plan, temp_output)
+        problem = (await _packets_missing(plan, temp_output, timeout_seconds)
+                   or await loop.run_in_executor(None, _finish_mkvmerge_output, plan, temp_output))
         if problem:
             rejected.append(problem)
             return f"mkvmerge's output {problem}"
