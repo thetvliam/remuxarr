@@ -10,7 +10,7 @@
  * silently. Showing it every load means people dismiss it without reading,
  * which is the same thing with extra steps.
  *
- * Verified by mutation, 5 applied, 5 killed:
+ * Verified by mutation, 16 applied, 16 killed:
  *
  *   • The seen-version check dropped, so it shows every load  → killed
  *   • The version never stored, so it shows again next load   → killed
@@ -18,6 +18,14 @@
  *   • Any stored version treated as "seen", ignoring which    → killed
  *   • Sections rendered but their items dropped               → killed
  *   • The panel background left unset, so it renders clear    → killed
+ *   • Bold, or code, not drawn, or an entry shown as written  → killed
+ *   • Bold and code each drawn as the other                   → killed
+ *   • The marks left around either                            → killed
+ *   • The text before the first mark, or after one, lost      → killed
+ *   • A mark of either kind with no partner taken for a pair  → killed
+ *
+ * The last ten passed every test of the page as it was: none drew an entry
+ * with a mark in it.
  */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -98,7 +106,12 @@ describe("ReleaseNotesModal", () => {
     /* The normal state of a cycle with no user-visible changes yet: the
      * file holds only its workflow comment, so the backend reports no
      * version. An empty dialog on every update would train people to
-     * dismiss the one that matters. */
+     * dismiss the one that matters.
+     *
+     * An older version is stored, as it is for anyone who dismissed an
+     * earlier set. With none, null would match null, and nothing would show
+     * whether the check is there or not. */
+    localStorage.setItem(STORAGE_KEY, "an-older-hash");
     mockNotes({ version: null, sections: [] });
     renderModal();
 
@@ -134,6 +147,38 @@ describe("ReleaseNotesModal", () => {
 
     expect(dialog.style.background).toBeTruthy();
     expect(dialog.style.background).not.toBe("transparent");
+  });
+
+  /* Shows the dialog with these entries, and returns each as it is drawn. */
+  const entries = async (...items) => {
+    mockNotes({ ...NOTES, sections: [{ title: "Added", items }] });
+    renderModal();
+    await screen.findByRole("dialog");
+    return screen.getAllByRole("listitem");
+  };
+  const texts = (entry, tag) => [...entry.querySelectorAll(tag)].map((el) => el.textContent);
+
+  it("draws a name in bold and a command as code, and keeps every word", async () => {
+    /* The marks themselves were shown: "**Add Webhook**, a button in ...". */
+    const [first, second] = await entries(
+      "Turn on **Prefer MP4 Container** in **Settings**, or run `docker pull` first.",
+      "`docker pull` it, then open **Settings**");
+
+    expect(first.textContent)
+      .toBe("Turn on Prefer MP4 Container in Settings, or run docker pull first.");
+    expect(texts(first, "strong")).toEqual(["Prefer MP4 Container", "Settings"]);
+    expect(texts(first, "code")).toEqual(["docker pull"]);
+    expect(second.textContent).toBe("docker pull it, then open Settings");
+    expect(texts(second, "strong")).toEqual(["Settings"]);
+    expect(texts(second, "code")).toEqual(["docker pull"]);
+  });
+
+  it("leaves a mark with no partner as it was written", async () => {
+    const written = ["A pattern can hold ** by itself", "or a ` by itself"];
+
+    const drawn = await entries(...written);
+
+    expect(drawn.map((entry) => entry.innerHTML)).toEqual(written);
   });
 
   it("closes on Escape", async () => {

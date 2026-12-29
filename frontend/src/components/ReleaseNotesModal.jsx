@@ -23,6 +23,25 @@ import { Btn } from "./atoms/Btn";
 
 const STORAGE_KEY = "remuxarr.releaseNotesSeen";
 
+/* An entry arrives as it was written, in Markdown, and uses two of its marks:
+ * **bold** for a name on the page, and `code` for a command, a file name or a
+ * value. The dialog used to show the marks themselves. They are drawn here
+ * rather than by a renderer, which would be a dependency for two of them. A
+ * mark with no partner is left as it was written. */
+const MARKED = /(\*\*[^*]+\*\*|`[^`]+`)/;
+
+const Entry = ({ text }) => {
+  const { palette, type } = useTheme();
+  /* Splitting on a group keeps what it matched, so every second piece is a
+   * marked one. */
+  return text.split(MARKED).map((piece, i) => {
+    if (i % 2 === 0) return piece;
+    return piece.startsWith("*")
+      ? <strong key={i} style={{ color: palette.text, fontWeight: type.weight.semibold }}>{piece.slice(2, -2)}</strong>
+      : <code key={i} style={{ color: palette.text, fontFamily: type.mono }}>{piece.slice(1, -1)}</code>;
+  });
+};
+
 export const ReleaseNotesModal = ({ api }) => {
   const { palette, type, space, radius, surface } = useTheme();
   const [notes, setNotes] = useState(null);
@@ -167,7 +186,7 @@ export const ReleaseNotesModal = ({ api }) => {
         lineHeight: type.leading.relaxed,
       }}>
       {section.items.map((item, i) => (
-        <li key={i} style={{ marginBottom: space.xs }}>{item}</li>
+        <li key={i} style={{ marginBottom: space.xs }}><Entry text={item} /></li>
       ))}
       </ul>
       </div>
