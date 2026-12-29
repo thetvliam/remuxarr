@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4550 tests across 182 test files, plus 1249 frontend tests under
+4552 tests across 182 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -426,7 +426,8 @@ from the job.
 `test_application_log.py` covers what reaches the log viewer: the two lines
 tracing a file's container are debug lines, which it does not take, each line
 has a number of its own, the viewer asks for every line kept, and it knows
-every container Remuxarr scans.
+every container Remuxarr scans. An API key that is saved is in neither that nor
+the container's log, also when the save fails or `REMUXARR_DEBUG` is on.
 `test_ffprobe_path_setting.py` runs the tags check, revert capture and
 attaching a revert point with `REMUXARR_FFPROBE_PATH` naming an ffprobe and
 none on PATH. Those calls ran the ffprobe on PATH instead, so every job
