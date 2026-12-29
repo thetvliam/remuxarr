@@ -33,6 +33,7 @@ from app.core.subprocess_runner import (
     run_staged_subprocess,
     staging_percent,
     subprocess_percent,
+    unread_input,
 )
 
 logger = logging.getLogger(__name__)
@@ -1627,13 +1628,13 @@ async def execute_ffmpeg(
     if not result.success:
         # Original only logged the genuine-FFmpeg-failure case (non-zero
         # exit), not the "temp file missing after a clean exit" edge case
-        # — preserve that distinction. A clean exit (rc=0) combined with
-        # success=False uniquely identifies the missing-temp-file case.
+        # — preserve that distinction. A file that could not be read to its
+        # end also exits 0, and is logged like the time limit (unread).
         # No exit code means the run was stopped at its time limit: that is
         # the only result run_staged_subprocess returns without one. Logged
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
-        if result.returncode is None:
+        if result.returncode is None or result.unread:
             logger.error("Job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error("Job %d: FFmpeg failed (rc=%d):\n%s",
@@ -1723,12 +1724,13 @@ async def execute_subtitle_extraction(
         if not result.success:
             # Only log for genuine FFmpeg failures (rc != 0), not for the
             # "temp file missing after a clean exit" edge case — matches the
-            # original asymmetric logging behaviour.
+            # original asymmetric logging behaviour. unread is a file FFmpeg
+            # could not read to its end, for which it exits 0 as well.
             # No exit code means the run was stopped at its time limit: that is
             # the only result run_staged_subprocess returns without one. Logged
             # with its reason; it used to be either skipped or formatted with
             # %d, which raised inside logging and left a traceback instead.
-            if result.returncode is None:
+            if result.returncode is None or result.unread:
                 logger.error("Job %d: subtitle extraction failed (stream %d): %s",
                              job_id, stream_index, result.error)
             elif result.returncode != 0:
@@ -2052,11 +2054,13 @@ async def execute_ffmpeg_combined(
     if not result.success:
         # Log only for genuine FFmpeg failures (rc != 0), not for the
         # missing-temp edge case — matches original asymmetric logging.
+        # unread is a file FFmpeg could not read to its end, for which it
+        # exits 0 as well.
         # No exit code means the run was stopped at its time limit: that is
         # the only result run_staged_subprocess returns without one. Logged
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
-        if result.returncode is None:
+        if result.returncode is None or result.unread:
             logger.error("Job %d: FFmpeg (combined) failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(
@@ -2728,8 +2732,9 @@ async def copy_cover_out(input_path: str, stream_index: int, dest: str) -> str |
 
 async def _copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:
     """Run the extraction; None on success, otherwise what went wrong."""
+    cmd = _cover_extraction_command(input_path, stream_index, dest)
     proc = await asyncio.create_subprocess_exec(
-        *_cover_extraction_command(input_path, stream_index, dest),
+        *cmd,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), _COVER_EXTRACTION_TIMEOUT)
@@ -2741,7 +2746,8 @@ async def _copy_cover_out(input_path: str, stream_index: int, dest: str) -> str 
         return stderr.decode(errors="replace").strip()[-500:] or f"exit {proc.returncode}"
     if not os.path.exists(dest) or not os.path.getsize(dest):
         return "FFmpeg wrote nothing"
-    return None
+    # Half a cover, from an MP4 whose cover could not be read whole.
+    return unread_input(cmd, stderr.decode(errors="replace").splitlines())
 
 
 def _describe_action(decision: ProcessingDecision) -> str:

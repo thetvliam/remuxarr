@@ -513,11 +513,13 @@ async def run_forge_command(
     )
 
     if not result.success:
+        # unread is a file FFmpeg could not read to its end, for which it
+        # exits 0.
         # No exit code means the run was stopped at its time limit: that is
         # the only result run_staged_subprocess returns without one. Logged
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
-        if result.returncode is None:
+        if result.returncode is None or result.unread:
             logger.error("Forge job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(

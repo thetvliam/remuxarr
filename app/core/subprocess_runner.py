@@ -14,7 +14,8 @@ their own separate, near-identical copy of this logic.
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -38,6 +39,9 @@ class SubprocessRunResult:
     success: bool
     error: str | None
     returncode: int | None = None
+    # FFmpeg stopped reading a file before its end (unread_input). It exits 0
+    # then, so a caller that logs a failure by its exit code asks this too.
+    unread: bool = False
 
 
 # ── Progress parsing ─────────────────────────────────────────────────────────
@@ -120,6 +124,44 @@ async def probe_duration(path: str) -> float | None:
         return float(stdout.decode().strip())
     except Exception:
         return None
+
+
+# ── A file that could not be read to its end ─────────────────────────────────
+
+# What FFmpeg writes when reading an input fails before its end:
+# "[in#0/matroska,webm @ 0x55d3] Error during demuxing: Input/output error".
+_STOPPED_READING = re.compile(r"\[in#(\d+)[^\]]*\] Error during demuxing: (.*)")
+
+
+def unread_input(cmd: list[str], stderr_lines: Iterable[str]) -> str | None:
+    """
+    What a run fails with when FFmpeg could not read one of its files to the
+    end, or None when it read them all. Asked whatever the exit code.
+
+    FFmpeg takes a read that fails, for a bad sector or a network share that
+    went away, as the end of the input: it finishes the output with what it
+    had, writes the line above and exits 0 (input_thread in
+    fftools/ffmpeg_demux.c, FFmpeg 8.1.3). Going by the exit code alone, a job
+    put that output in place and deleted the original. One 4 KB block that
+    could not be read, half way through a film of two minutes, left one of 60
+    seconds, in a job recorded as a success with nothing in the log.
+
+    That line is the only one looked for. A film that is damaged or cut short
+    but can be read makes FFmpeg write others, and is processed as before: its
+    output holds what FFmpeg can read of it, which is what the film had. 240
+    films damaged at random did not give this line once. FFmpeg's own way to
+    fail here, -xerror, also refuses a TS with a kilobyte of damage in it,
+    which is converted today.
+    """
+    for line in stderr_lines:
+        if m := _STOPPED_READING.search(line):
+            inputs = [cmd[i + 1] for i, arg in enumerate(cmd[:-1]) if arg == "-i"]
+            index = int(m[1])
+            name = os.path.basename(inputs[index]) if index < len(inputs) else "The file"
+            return (f"{name} could not be read to its end ({m[2].strip()}), so nothing "
+                    f"was replaced. The disk or the network share it is on may be at "
+                    f"fault.")
+    return None
 
 
 # ── The generic executor ─────────────────────────────────────────────────────
@@ -515,6 +557,17 @@ async def run_staged_subprocess(
             for o in outputs:
                 cleanup_temp_file(o.temp_path)
             raise   # re-raise so the cancellation still propagates to the caller
+
+        # Before the exit code, which this leaves at 0. One file can have both
+        # wrong, a subtitle that cannot be decoded (exit 69) and a block that
+        # cannot be read, and what is in it can only be judged once it has
+        # been read whole.
+        unread = unread_input(cmd, stderr_lines)
+        if unread:
+            for o in outputs:
+                cleanup_temp_file(o.temp_path)
+            return SubprocessRunResult(
+                success=False, error=unread, returncode=proc.returncode, unread=True)
 
         if proc.returncode != 0:
             for o in outputs:

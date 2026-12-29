@@ -60,20 +60,6 @@ An empty file — no `##` sections — means no dialog. That is the correct
 state for a cycle in which nothing user-visible has changed yet.
 -->
 
-## Added
-
-- **Add Webhook**, a button in **Settings → Integrations** for Sonarr and for Radarr, shown while each is turned on, adds the webhook that sends each import to Remuxarr as it happens. Until now it had to be set up by hand in each. Nothing is added unless a test from Sonarr or Radarr arrives here first, or if a webhook that reaches Remuxarr is already there.
-- The log now says when a setting is changed, with the old value and the new one, and when the database, the queue or the dry-run previews are cleared. For API keys, passwords, tokens and the addresses of your servers and mail it says only that they changed.
-
-## Changed
-
-- In **Settings**, Sonarr, Radarr, Plex and email show only their switch while it is off, with a line saying what it is for. Turn one on and the rest of its settings appear, still filled in as you left them. Sonarr's and Radarr's **Container Path** settings stay in view while they are filled in, as webhooks use them whether the switch is on or not.
-
 ## Fixed
 
-- An API key or password could end up in the container's log as you saved it, if the save failed or `REMUXARR_DEBUG` was on. With that on, it was in the log viewer too. It is left out now. If you have posted either log anywhere, look through it for yours, and replace any you find.
-- With a regional entry such as en-GB in **Keep Audio Languages**, a file whose English did not say it was British, as MKVToolNix writes plain English, could lose that English and keep a German dub. It happened when the dub was the default track, or came first with no default. When none of a file's audio is in the list, such an entry now keeps the audio in its language from anywhere. A Matroska that kept both is put right by **Re-check Scanned Files**. English that was removed comes back only by reverting the file, if its entry is still in the Recycle Bin.
-- If Sonarr's or Radarr's address in **Settings → Integrations** redirects, such as from http to https, or leaves out their **URL Base**, they were never told that a job had changed a file, and a converted file stayed listed under its old name. **Test Connection** succeeded all the same. They are told now.
-- **AC3 Forge** no longer offers an AVI. FFmpeg cannot copy AAC sound from one AVI into another at the right times, so in players that read files with it, such as mpv, the sound of a file it had added a track to broke up and stopped early, and undoing the add did not help. `mkvmerge -o Film.mkv Film.avi`, run in the container, writes such a file as an MKV with its sound right. A job leaves an AVI alone where it would do the same. An FLV is no longer offered either, as adding to one always failed.
-- An AVI with a text subtitle (SRT or SSA) inside is now left as it is. FFmpeg can misread the start of one, so a job could save wrong pictures or sound there, and those cannot be put right. Reverting such a file always failed, and the Recycle Bin now says so. In one that stayed AVI, a job also spoiled AAC sound and left DTS ahead of the picture, which the command above puts right. The README's conversion section says how to have such a file processed.
-- An MP4 with closed captions (CEA-608) as a track of their own, as some films from iTunes have, is now left as it is. FFmpeg cannot write such a track into an MP4, so every job on one failed, and so did **AC3 Forge**, which no longer offers it. The same goes for an MP4 with ProRes, H.263 or AMR inside. Captions in a language you do not keep are still removed, which cannot be reverted.
+- When part of a film could not be read, because of a failing disk or a network share that went away for a moment, a job could replace it with only the part before that, delete the original and count as a success. Extracted subtitles, **AC3 Forge** and reverts could be cut short in the same way. The film is now left as it was, and the job fails and says why. Once the disk or the share is all right again, press **Retry** in History, or run **Re-check Scanned Files**. A film that was cut short before this is not found or put right.
