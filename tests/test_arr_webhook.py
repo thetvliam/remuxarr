@@ -33,6 +33,15 @@ waits for, and passed with forty of the fifty in at once:
   • the wiring: Sonarr's URL or its key used for Radarr, any service taken,
     every POST sent to the commands path
 
+What the log gets, 13 applied, 13 killed. Ten of them passed the whole suite
+as it stood, all at once. The other three were caught by the one line it
+pinned, or by the response left open:
+
+  • the log given what the page is told: for every refusal at once, and for
+    each of the ten by itself
+  • one that is there and does not reach us: logged with Sonarr's words, or
+    the response with them left open
+
 Run from the project root:
     pytest tests/test_arr_webhook.py -v
 """
@@ -130,7 +139,7 @@ class _Replies(BaseHTTPRequestHandler):
                                       "severity": "error"}])
         url = urlsplit(webhook["fields"][0]["value"])
         arr.tested.append(webhook)
-        failed = arr.at[url.netloc](url.path)
+        failed = arr.at[url.netloc.rpartition("@")[2]](url.path)
         if arr.over.is_set():
             return None  # nobody is waiting any more
         if failed:
@@ -246,7 +255,8 @@ def test_an_address_where_something_else_answers_adds_nothing(arr, caplog):
 
     assert message == ("Something answered Sonarr at http://other:9191, but not this Remuxarr: a "
                        "login page, perhaps, or another Remuxarr. Nothing was added.")
-    assert f"Sonarr webhook: {message}" in caplog.messages
+    assert ("Adding the webhook in Sonarr failed: something else answers at the address given"
+            in caplog.messages)
 
 
 def test_a_test_from_the_other_app_does_not_count(arr):
@@ -346,6 +356,61 @@ def test_what_goes_wrong_once_the_test_has_arrived(arr, answer, message):
 def test_only_sonarr_and_radarr_have_one(arr):
     assert arr.browser.post("/api/settings/add-webhook/plex",
                             json={"address": HERE}).status_code == 422
+
+
+# ── What the log gets ─────────────────────────────────────────────────────────
+
+LOGIN = "http://me:hunter2@"
+
+
+def logged(caplog):
+    """What the button wrote to the log, at any level."""
+    return [record.getMessage() for record in caplog.records
+            if record.name == "app.core.arr_webhook"]
+
+
+@pytest.mark.parametrize("address, changed, why", [
+    ("", {}, "no address was given"),
+    (f"{LOGIN}silent:9191", {}, "Sonarr got no answer from the address given"),
+    (f"{LOGIN}nowhere:9191", {}, "Sonarr could not reach the address given"),
+    (f"{LOGIN}refuses:9191", {}, "Sonarr could not reach the address given"),
+    (f"{LOGIN}other:9191", {}, "something else answers at the address given"),
+    (HERE, {"on_add": (400, [{"errorMessage": f"HTTP request failed at [{LOGIN}remuxarr]"}])},
+     "Sonarr refused it"),
+    (HERE, {"on_add": (200, {})}, "Sonarr did not say whether it was added"),
+    (HERE, {"saved": {"sonarr_api_key": KEY}}, "its URL or API key is not saved"),
+    (HERE, {"saved": {"sonarr_api_key": KEY, "sonarr_url": f"{LOGIN}sonarr:8989"}},
+     "Remuxarr could not reach Sonarr"),
+    (HERE, {"status": ["not", "Sonarr's"]}, "Remuxarr could not reach Sonarr"),
+    (HERE, {"status": {"appName": "Radarr"}}, "its URL leads to Radarr"),
+])
+def test_the_log_says_which_refusal_it_was_and_no_address(arr, caplog, monkeypatch,
+                                                          address, changed, why):
+    """
+    People post their logs in public. An address can have a password in it,
+    and what Sonarr answers can repeat the address.
+    """
+    from app.core import arr_client
+    if "silent" in address:
+        monkeypatch.setattr(arr_client, "_TIMEOUT", 0.2)
+    for name, value in changed.items():
+        setattr(arr, name, value)
+
+    with caplog.at_level("DEBUG"):
+        refused(arr, address)
+
+    assert logged(caplog) == [f"Adding the webhook in Sonarr failed: {why}"]
+
+
+def test_one_that_does_not_reach_us_is_logged_by_name_alone(arr, caplog):
+    """The log with REMUXARR_DEBUG on is posted just the same."""
+    arr.add("Old", f"{LOGIN}nowhere:9191/api/webhooks/sonarr")
+
+    with caplog.at_level("DEBUG"):
+        added = press(arr)
+
+    assert logged(caplog) == ["Sonarr's webhook Old does not reach Remuxarr",
+                              f"Sonarr webhook: {added['message']}"]
 
 
 # ── One that is already there ─────────────────────────────────────────────────

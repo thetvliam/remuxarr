@@ -68,7 +68,16 @@ def note_test(service: str) -> None:
 
 
 class _Refused(Exception):
-    """Nothing was added, for the reason given."""
+    """
+    Nothing was added. The page gets the reason in full. The log is posted in
+    public when something goes wrong, so it gets `logged`: which refusal it
+    was, without the address, which can have a password in it, and without
+    the app's own words, which can repeat the address.
+    """
+
+    def __init__(self, reason: str, logged: str):
+        super().__init__(reason)
+        self.logged = logged
 
 
 def add_webhook(service: str, base_url: str, api_key: str, address: str) -> dict:
@@ -85,16 +94,16 @@ def add_webhook(service: str, base_url: str, api_key: str, address: str) -> dict
         with _ADDING:
             result = _add(service, app, base_url, api_key, address)
     except _Refused as exc:
-        reason = str(exc)
-        logger.warning("%s webhook: %s", app, reason)
-        return {"status": "error", "message": reason}
+        logger.warning("Adding the webhook in %s failed: %s", app, exc.logged)
+        return {"status": "error", "message": str(exc)}
     logger.info("%s webhook: %s", app, result["message"])
     return result
 
 
 def _add(service: str, app: str, base_url: str, api_key: str, address: str) -> dict:
     if not base_url or not api_key:
-        raise _Refused(f"Fill in {app}'s URL and API key, and save them first.")
+        raise _Refused(f"Fill in {app}'s URL and API key, and save them first.",
+                       "its URL or API key is not saved")
     path = f"/api/webhooks/{service}"
     address = _address(address, path)
 
@@ -108,8 +117,9 @@ def _add(service: str, app: str, base_url: str, api_key: str, address: str) -> d
         except Exception as exc:
             # Another install's, or one whose address has died. Not ours to
             # judge, and no reason not to add one that works.
-            logger.debug("%s's webhook %s does not reach Remuxarr: %s",
-                         app, webhook.get("name"), _why(exc))
+            logger.debug("%s's webhook %s does not reach Remuxarr", app, webhook.get("name"))
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()  # it holds the server's response
 
     # Both apps refuse a name in use, whatever its capitals.
     names = {(webhook.get("name") or "").lower() for webhook in there}
@@ -127,23 +137,27 @@ def _add(service: str, app: str, base_url: str, api_key: str, address: str) -> d
     try:
         reached = _reaches_us(service, base_url, api_key, webhook)
     except TimeoutError as exc:
-        raise _Refused(f"{app} got no answer from {address}. Nothing was added.") from exc
+        raise _Refused(f"{app} got no answer from {address}. Nothing was added.",
+                       f"{app} got no answer from the address given") from exc
     except Exception as exc:
         raise _Refused(f"{app} could not reach Remuxarr at {address}: {_why(exc)}. "
-                       "Nothing was added.") from exc
+                       "Nothing was added.",
+                       f"{app} could not reach the address given") from exc
     if not reached:
         raise _Refused(f"Something answered {app} at {address}, but not this Remuxarr: a login "
-                       "page, perhaps, or another Remuxarr. Nothing was added.")
+                       "page, perhaps, or another Remuxarr. Nothing was added.",
+                       "something else answers at the address given")
 
     try:
         added = arr_post(base_url, api_key, webhook, _WEBHOOKS)
     except urllib.error.HTTPError as exc:
-        raise _Refused(f"{app} did not add the webhook: {_why(exc)}.") from exc
+        raise _Refused(f"{app} did not add the webhook: {_why(exc)}.",
+                       f"{app} refused it") from exc
     except Exception:
         added = None  # it may have been, as the module docstring says
     if not isinstance(added, dict) or not added.get("id"):
         raise _Refused(f"{app} did not say whether it added the webhook. Look for it in {app}, "
-                       "under Settings → Connect.")
+                       "under Settings → Connect.", f"{app} did not say whether it was added")
     return {"status": "added", "message":
             f"Added in {app}, named \"{name}\". {app} tested it, and the test arrived."}
 
@@ -154,13 +168,16 @@ def _connections(app: str, base_url: str, api_key: str) -> list[dict]:
         status = arr_get(base_url, api_key, "/api/v3/system/status")
         there = arr_get(base_url, api_key, _WEBHOOKS)
     except Exception as exc:
-        raise _Refused(f"Remuxarr could not reach {app}: {_why(exc)}.") from exc
+        raise _Refused(f"Remuxarr could not reach {app}: {_why(exc)}.",
+                       f"Remuxarr could not reach {app}") from exc
     if not isinstance(status, dict) or not isinstance(there, list):
-        raise _Refused(f"Remuxarr could not reach {app}: {_SOMETHING_ELSE}.")
+        raise _Refused(f"Remuxarr could not reach {app}: {_SOMETHING_ELSE}.",
+                       f"Remuxarr could not reach {app}")
     # The other app takes this one's webhook just as well, and nothing it
     # would send there names a file.
     if status.get("appName") in set(APPS.values()) - {app}:
-        raise _Refused(f"{app}'s URL leads to {status['appName']}. Check it.")
+        raise _Refused(f"{app}'s URL leads to {status['appName']}. Check it.",
+                       f"its URL leads to {status['appName']}")
     return there
 
 
@@ -183,7 +200,7 @@ def _address(typed: str, path: str) -> str:
     """
     address = typed.strip().split("#")[0].split("?")[0].rstrip("/").removesuffix(path)
     if not address:
-        raise _Refused("Enter the address of this Remuxarr.")
+        raise _Refused("Enter the address of this Remuxarr.", "no address was given")
     return address if "://" in address else f"http://{address}"
 
 
