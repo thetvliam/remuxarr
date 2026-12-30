@@ -36,6 +36,12 @@ written for it, all of them here but one:
     deleted, and a library file that was replaced, not watched anew.
   * watchfiles' own line for every batch left in the log, and the folder's
     path lowercased by the settings page (SettingInput.test.jsx).
+
+Stopping has 5 more, all killed, with anyio 4.16 installed and with 4.17. With
+4.16 the tests that were here before missed the first four, and with 4.17 the
+third and fourth: the watch not given the event that ends it; the event not
+set; the reading of the reports not cancelled, or not waited for; what went
+wrong with the watch not passed on.
 """
 import asyncio
 import json
@@ -46,6 +52,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import anyio.to_thread
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -113,7 +120,8 @@ def lib(tmp_path, monkeypatch):
     ws = SimpleNamespace(broadcast_json=broadcast_json)
 
     def watching(task, scenario):
-        """Run scenario(until) beside one of the two tasks, then cancel it."""
+        """Run scenario(until) beside one of the two tasks, then cancel it.
+        Nothing of it may be running after that."""
         async def until(condition, seconds=8.0):
             deadline = time.monotonic() + seconds
             while not condition():
@@ -128,6 +136,7 @@ def lib(tmp_path, monkeypatch):
             finally:
                 running.cancel()
                 await asyncio.gather(running, return_exceptions=True)
+            assert asyncio.all_tasks() == {asyncio.current_task()}, "a task was left behind"
 
         asyncio.run(main())
 
@@ -478,6 +487,60 @@ def test_stopping_does_not_wait_for_the_next_look(lib, watched, monkeypatch):
 
     async def scenario(until):
         await _in_place(until, watched)
+        stopping.append(time.monotonic())
+
+    lib.watching(link_watch.watch_downloads_folders, scenario)
+
+    assert time.monotonic() - stopping[0] < 3
+
+
+@pytest.mark.parametrize("watch", ["watch_held_files", "watch_downloads_folders"])
+def test_nor_where_a_cancellation_waits_for_the_thread(lib, watched, monkeypatch, watch):
+    """
+    As anyio 4.17 has it, whichever is installed. watchfiles tells its thread
+    to stop when the cancellation reaches it, and here that is once the thread
+    is done.
+    """
+    monkeypatch.setattr(link_watch, "LOOK_SECONDS", 30)
+    real, held_back = anyio.to_thread.run_sync, []
+
+    async def run_sync(*args, **kwargs):
+        running = asyncio.ensure_future(real(*args, **kwargs))
+        cancelled = None
+        while not running.done():
+            try:
+                await asyncio.wait({running})
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+                held_back.append(running.done())
+        if cancelled:
+            raise cancelled
+        return running.result()
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", run_sync)
+    lib.film("One")
+    stopping = []
+
+    async def scenario(until):
+        await _in_place(until, watched)
+        stopping.append(time.monotonic())
+
+    lib.watching(getattr(link_watch, watch), scenario)
+
+    assert time.monotonic() - stopping[0] < 3
+    assert held_back == [False], "no cancellation was held back"
+
+
+def test_nor_for_the_pause_before_the_links_are_read(lib, watched, monkeypatch):
+    monkeypatch.setattr(link_watch, "SETTLE_SECONDS", 30)
+    lib.film("One")
+    stopping = []
+
+    async def scenario(until):
+        await _in_place(until, watched)
+        lib.download("One").unlink()
+        await asyncio.sleep(1)
+        assert lib.held() == {"One"}, "there was no pause"
         stopping.append(time.monotonic())
 
     lib.watching(link_watch.watch_downloads_folders, scenario)

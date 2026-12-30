@@ -111,7 +111,30 @@ async def _release(ws_manager) -> None:
 
 async def _follow(paths: list[str], wanted: Callable[[], Wanted], now: Wanted,
                   any_change: bool, ws_manager) -> None:
-    """Watch paths until something else is wanted, or one of them is gone."""
+    """
+    Watch paths until something else is wanted, or one of them is gone.
+
+    The reports are read in a task of their own, so that stopping can tell the
+    watch to end. watchfiles waits for them in a thread, and ends that when the
+    cancellation reaches it. anyio 4.17 holds one back until the thread is
+    done, so the app's shutdown waited for the next look. The event is set
+    before the cancellation, and the thread asks for it every 50 ms.
+    """
+    stop = asyncio.Event()
+    reading = asyncio.create_task(
+        _read_reports(paths, wanted, now, any_change, ws_manager, stop))
+    try:
+        await asyncio.wait({reading})
+    finally:
+        stop.set()
+        reading.cancel()
+        await asyncio.gather(reading, return_exceptions=True)
+    # What went wrong with the watch, for _watch to say.
+    reading.result()
+
+
+async def _read_reports(paths: list[str], wanted: Callable[[], Wanted], now: Wanted,
+                        any_change: bool, ws_manager, stop: asyncio.Event) -> None:
     checked = False
     looked = time.monotonic()
     async with aclosing(awatch(
@@ -119,6 +142,7 @@ async def _follow(paths: list[str], wanted: Callable[[], Wanted], now: Wanted,
         watch_filter=None,
         rust_timeout=int(LOOK_SECONDS * 1000),
         yield_on_timeout=True,
+        stop_event=stop,
         # Off, though it would also let an unreadable folder be passed over:
         # it hides running out of watches as well. With 100 allowed and 300
         # folders, 203 deletions were missed and nothing said so.

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4667 tests across 185 test files, plus 1249 frontend tests under
+4670 tests across 185 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -235,7 +235,8 @@ that is out of date: it is decided again from the file.
 actions only, where a new item could show ones left by an earlier item.
 `test_hard_linked_files.py` covers Hold Hard-Linked Files: a job waits while its
 file has another link, and what releases it. `test_link_watch.py` covers the
-release within seconds of a download being deleted, with real files and links.
+release within seconds of a download being deleted, with real files and links,
+and that stopping the app does not wait for the watch.
 `test_retry_unreadable_file.py`
 retries failed items whose file
 ffprobe cannot read, through Retry All and the item's own Retry: both deleted
