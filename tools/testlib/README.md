@@ -469,8 +469,8 @@ Tags an MP4 Can't Hold says, so the refusal is accepted only where they
 could not be found out, or where the job kept a container other than MP4
 and Matroska (check 1), and a conversion under `drop_tags` that loses tags found that
 way, and no others, is listed too (check 30). What an MP4 cannot hold of a
-Matroska file (checks 31 to 33) is listed too, as the root README says for
-a conversion and a revert. These are listed
+Matroska file (checks 31 to 33) is listed too, as docs/mp4-conversion.md
+and docs/reverting.md say. These are listed
 under "Accepted losses" with where each decision is recorded, and do not
 count as findings. Add to
 `KNOWN_LOSSES` in `explore.py` only when the decision is written down

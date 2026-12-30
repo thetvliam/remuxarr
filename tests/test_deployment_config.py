@@ -189,6 +189,48 @@ at the Docker Hub page or at a test changed since were run again then, 47
 killed. The README's Metadata section and the list pasted into the Docker Hub
 page were aimed at docs/features.md, where their text now is.
 
+The README's four long sections on pages of their own, 19 applied, 19 killed,
+all 19 surviving the suite as it stood first:
+
+  • two paragraphs run together in the
+    README, on a page in docs/ and on the
+    Docker Hub page, and an item of a list
+    grown too long                        → killed by test_no_paragraph_of_a_
+                                            guide_is_too_long_to_read_on_a_
+                                            phone
+  • a codec left out of what fits an MP4,
+    one named that does not, and one put
+    in or taken out in the app            → killed by test_the_page_on_mp4_
+                                            conversion_names_what_fits_one
+  • the recycle bin's limits changed in
+    the README, once each, in the Unraid
+    guide, and the days in the app        → killed by test_every_guide_gives_
+                                            the_recycle_bins_limits_as_they_
+                                            are
+  • docker exec and docker logs with
+    Unraid's name on docs/docker.md       → killed by test_docker_commands_
+                                            name_the_container_each_guide_
+                                            creates
+  • /recycle or the downloads mount left
+    out of its SELinux note, and :ro,z
+    written :ro:z                         → killed by test_the_selinux_labels_
+                                            are_the_ones_the_compose_file_uses
+  • the cover art's new place not told on
+    docs/reverting.md                     → killed by test_the_known_
+                                            limitations_of_a_revert_are_
+                                            recorded
+  • Keep Removed Tracks not named there
+    where it says how to turn it on       → killed by test_every_guide_names_
+                                            the_setting_that_turns_reverting_
+                                            on
+
+The 70 older ones that aim at the guides (the 47, and the 19 and 4 of the
+README's first change) were run again then, 70 killed. Nine were aimed anew,
+as their text had moved. The README's :ro,z is one of them, and now the same
+edit as the one above. Keep Removed Tracks dropped from the Docker Hub page
+survived at first: the page had come to name it in another section too, and the
+test looks under the heading since.
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
@@ -665,16 +707,18 @@ def test_readme_images_use_absolute_urls():
     )
 
 
-def test_the_readme_records_the_known_limitations():
+def test_the_known_limitations_of_a_revert_are_recorded():
     """
     Both are cases where a revert produces a valid file that differs from
     the original. Left undocumented, each looks like a bug to whoever
-    hits it first.
+    hits it first. Looked for where they are told, as the README names cover
+    art and attachments for other reasons.
     """
-    readme = _read("README.md")
+    page = _read("docs/reverting.md")
+    told = page[page.index("## What comes back differently"):].lower()
 
-    assert "cover art" in readme.lower()
-    assert "attachment" in readme.lower()
+    assert "cover art" in told
+    assert "attachment" in told
 
 
 def test_the_webhook_urls_are_given_where_a_user_sets_them_up():
@@ -784,12 +828,31 @@ def test_every_guide_names_the_setting_that_turns_reverting_on():
 
     label = next(f["label"] for f in SETTINGS_SCHEMA
                  if f["key"] == "revert_enabled")
-    readme = _read("README.md")
-    reverting = readme[readme.index("## Reverting a processed file"):
-                       readme.index("## Development")]
-    assert f"**{label}**" in reverting
-    for name in ("UNRAID_DEPLOYMENT.md", "DOCKERHUB.md"):
-        assert f"**{label}**" in _read(name), name
+    # Under the heading where someone looks for it, as a guide can name the
+    # setting elsewhere for another reason.
+    for name, heading in (("README.md", "## Reverting a processed file"),
+                          ("DOCKERHUB.md", "## Reverting a processed file"),
+                          ("docs/reverting.md", "## Turn it on"),
+                          ("UNRAID_DEPLOYMENT.md", "### By hand")):
+        told = re.split(r"^##", _read(name).partition(f"\n{heading}\n")[2],
+                        maxsplit=1, flags=re.M)[0]
+        assert f"**{label}**" in told, f"{name}, {heading}"
+
+
+def test_every_guide_gives_the_recycle_bins_limits_as_they_are():
+    """
+    How long a removed track is kept is what someone plans by, and four
+    guides say it. The Docker Hub page's figures were held to the README's,
+    and nothing held either to the app.
+    """
+    from app.database.session import DEFAULT_APP_SETTINGS
+
+    limits = {("day", str(DEFAULT_APP_SETTINGS["revert_retention_days"])),
+              ("GB", str(DEFAULT_APP_SETTINGS["revert_retention_max_gb"]))}
+    for name in ("README.md", "DOCKERHUB.md", "UNRAID_DEPLOYMENT.md", "docs/reverting.md"):
+        told = {(unit, number) for number, unit in
+                re.findall(r"\b(\d+) ?(day|GB)s?\b", _read(name))}
+        assert told == limits, f"{name} gives other limits than the app has"
 
 
 def test_docker_commands_name_the_container_each_guide_creates():
@@ -807,7 +870,7 @@ def test_docker_commands_name_the_container_each_guide_creates():
     compose = re.search(r"container_name: (\S+)", readme).group(1)
 
     assert commanded(guide) == {unraid}
-    assert commanded(readme) == {compose}
+    assert commanded(readme) == commanded(_read("docs/docker.md")) == {compose}
     # Where the guide gives the name: its table and its quick reference.
     assert f"| Name | `{unraid}` |" in guide
     assert re.search(rf"^Name: +{re.escape(unraid)}$", guide, re.M)
@@ -850,8 +913,8 @@ def test_building_from_source_says_which_paths_to_change():
     mapped = re.findall(r"^\s*- (/path/to/[^:]+):", _read("docker-compose.yml"), re.M)
     assert mapped, "docker-compose.yml maps no placeholder paths"
     readme = _read("README.md")
-    steps = readme[readme.index("### Building from source"):
-                   readme.index("## First-time configuration")]
+    steps = re.split(r"^##+ ", readme[readme.index("### Building from source") + 4:],
+                     maxsplit=1, flags=re.M)[0]
     missing = [path for path in mapped if f"`{path}`" not in steps]
     assert not missing, f"not said to change: {missing}"
 
@@ -1802,7 +1865,7 @@ def test_the_docker_hub_page_gives_the_readmes_compose_example():
     assert _compose_example(_DOCKERHUB_PAGE) == _compose_example("README.md")
 
 
-@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md"])
+@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md", "docs/docker.md"])
 def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
     """
     The README's note labelled /config and the library and left out /recycle,
@@ -1812,7 +1875,8 @@ def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
     Verified by mutation, 4 applied, 4 killed, each surviving the tests that
     read these files first: /recycle dropped from the README's note, or from
     the page's; the compose file sharing /recycle; and the README's :ro,z
-    written :ro:z, which Compose refuses ("too many colons").
+    written :ro:z, which Compose refuses ("too many colons"). The downloads
+    mount is only in docs/docker.md since the note became short.
     """
     labels = dict(re.findall(r"^\s*(?:# )?- \S+?:(/[\w/]+):(\S+)$",
                              _read("docker-compose.yml"), re.M))
@@ -1823,8 +1887,9 @@ def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
                      _read(name))
     assert note, f"{name} does not say how to label the mounts"
     assert set(re.findall(r"`([^`]+)`", note[1])) == private
-    if "downloads" in note[0]:
-        assert f"`:{labels['/downloads']}`" in note[0]
+    if name == "docs/docker.md":
+        downloads = re.search(r"^- The downloads mount .+$", _read(name), re.M)
+        assert downloads and f"`:{labels['/downloads']}`" in downloads[0]
 
 
 def test_the_docker_hub_page_gives_names_as_the_readme_does():
@@ -1889,6 +1954,50 @@ def test_a_guide_starts_with_a_link_to_each_of_its_sections(name):
     sections = [s for s in re.findall(r"^## (.+)$", text, re.M) if s != "License"]
     missing = [s for s in sections if _anchor(s) not in linked]
     assert not missing, f"not linked from the top of {name}: {missing}"
+
+
+@pytest.mark.parametrize("name", ["README.md", _DOCKERHUB_PAGE, *_DOCS_PAGES])
+def test_no_paragraph_of_a_guide_is_too_long_to_read_on_a_phone(name):
+    """
+    One of the README's was 626 words, two and a half screens of a phone
+    without a break, with the two commands someone needed in the middle. It
+    had grown there a sentence at a time. A sentence too many now asks for a
+    list, a heading or a page in docs/.
+    """
+    text = re.sub(r"<table>.*?</table>", "", _prose(name), flags=re.S)
+    # A paragraph or one item of a list: what follows a blank line or a marker.
+    blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.) )", text)
+    # A link counts for its words, a row of links or of a table not at all.
+    words = {" ".join(re.sub(r"\]\([^)]*\)", "", block).split()) for block in blocks
+             if not block.lstrip().startswith("|") and " · " not in block}
+    assert max(len(w.split()) for w in words) > 30, "found no paragraphs"
+
+    long = {f"{len(w.split())} words: {w[:60]}..." for w in words if len(w.split()) > 80}
+    assert not long, f"over 80 words in {name}: {sorted(long)}"
+
+
+# What docs/mp4-conversion.md calls each codec the app puts into an MP4.
+_CODEC_NAMES = {
+    "h264": "H.264", "avc": "H.264", "hevc": "HEVC", "h265": "HEVC", "mpeg4": "MPEG-4",
+    "mpeg2video": "MPEG-2", "mjpeg": "MJPEG",
+    "aac": "AAC", "ac3": "AC3", "eac3": "E-AC3", "mp3": "MP3", "alac": "ALAC", "opus": "Opus",
+}
+
+
+def test_the_page_on_mp4_conversion_names_what_fits_one():
+    """
+    Which files become an MP4 depends on their video and their sound first,
+    and no guide said which kinds count: someone with AV1 or FLAC could only
+    find out by trying.
+    """
+    from app.core.decision import MP4_COMPATIBLE_AUDIO, MP4_COMPATIBLE_VIDEO
+
+    page = _read("docs/mp4-conversion.md")
+    for kind, codecs in (("Video", MP4_COMPATIBLE_VIDEO), ("Audio", MP4_COMPATIBLE_AUDIO)):
+        line = re.search(rf"^- \*\*{kind}:\*\* (.+)\.$", page, re.M)
+        assert line, f"the page does not list the {kind.lower()} that fits"
+        said = set(re.split(r", | or ", re.sub(r" \([^)]*\)", "", line[1])))
+        assert said == {_CODEC_NAMES.get(codec, codec) for codec in codecs}
 
 
 def _settings_lines():

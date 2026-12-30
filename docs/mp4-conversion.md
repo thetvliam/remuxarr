@@ -1,0 +1,78 @@
+# Converting to MP4
+
+Which files become an MP4, what it keeps and loses, and which files are left as they are. The short version is in the [README](../README.md#what-a-conversion-to-mp4-keeps-and-loses).
+
+**On this page:** [What is converted](#what-is-converted) · [What the MP4 keeps](#what-the-mp4-keeps) · [What it loses](#what-it-loses) · [Files that keep their container](#files-that-keep-their-container) · [Files left as they are](#files-left-as-they-are)
+
+## What is converted
+
+A file becomes an MP4 when everything you keep in it already fits one. Nothing is transcoded to make it fit.
+
+- **Video:** H.264, HEVC, MPEG-4 (such as Xvid and DivX), MPEG-2 or MJPEG.
+- **Audio:** AAC, AC3, E-AC3, MP3, ALAC or Opus.
+- **Subtitles:** none left inside. Text ones are saved as SRT files first. One that stays in the video, such as a PGS track you keep, keeps the file in its container.
+
+Anything else keeps a file in its container too, such as AV1 video, or DTS, TrueHD or FLAC audio. Tracks you don't want are still removed from it.
+
+Settings: **Prefer MP4 Container**, on by default, and **Convert Dolby Vision Files to MP4**, off by default, in **Settings → Library & Processing → Library**.
+
+## What the MP4 keeps
+
+- **The tracks you keep,** in their order.
+- **Which audio track is the default,** as the one the MP4 enables. VLC starts on that track. Plex ignores the default in a Matroska and an MP4 alike, and usually starts on the first audio track.
+- **A Matroska's show, season, episode, title and release date,** as the MP4's own. FFmpeg alone drops them, and writes the season as the track number.
+- **Any other tag an MP4 has a place for,** such as a comment. That includes one the Matroska gives a level, as MKVToolNix does with the comment of an MP4 it is given, or a language, which the MP4 does not record.
+- **Chapters,** as one flat list. A chapter named in several languages takes the name in the first language you keep.
+- **What marks the video as Dolby Vision,** if you have such files converted. Profile 5, which has no HDR10 picture to fall back on, is written as `dvh1`, the form Apple asks for.
+
+## What it loses
+
+An MP4 can't hold these parts of a Matroska, or FFmpeg can't write them into one:
+
+- fonts;
+- chapter editions after the first, nested chapters, and a chapter's names in other languages;
+- tags above or below the film's own level;
+- the region or script of a track's language, so an en-GB track becomes plain English.
+
+**An entry with a region still keeps that track.** The next time the MP4 is scanned, en-GB in your list matches it by its language, as it does any track whose file records no region.
+
+**A revert gives all of these back,** fonts included, with **Keep Removed Tracks** on. The conversion gets a revert point even if it removed no track. See [Reverting a processed file](reverting.md).
+
+**Some of a file's own tags don't fit either,** such as an IMDB ID. A file with one is left as it is unless you choose otherwise: see [The file's own tags](features.md#the-files-own-tags).
+
+## Files that keep their container
+
+These stay in their container even when every track would fit an MP4. Tracks you don't want are still removed from them, unless they are among the files in the next section.
+
+- **Dolby Vision video,** unless **Convert Dolby Vision Files to MP4** is on. Whether a player shows Dolby Vision from an MP4 depends on the player.
+- **A Matroska whose chapters set the order it plays in.** Ordered chapters let one file hold two cuts of a film, or an episode play an opening kept in a file of its own. An MP4 plays straight through, whatever its chapters say.
+- **An AVI with H.264 or HEVC video that has B-frames.** An AVI does not record when each frame is shown, and FFmpeg can't work it out for these.
+- **An AVI with Xvid or DivX video that stores its B-frames packed.** Its frames can't be timed correctly in an MP4 without altering the video.
+- **A WMV whose video has B-frames.** FFmpeg can't tell from a WMV when each frame is shown.
+
+## Files left as they are
+
+Nothing at all is done to these, as a job would spoil them or lose part of them. Where one would otherwise have run, History says why it did not.
+
+- **An AVI with a text subtitle (SRT or SSA) inside.** FFmpeg can misread the start of such a film, and can't write the subtitle back.
+- **An AVI that would stay an AVI, with AAC, DTS, FLAC or Vorbis sound.** FFmpeg can't copy these from one AVI into another at the right times.
+- **A TS or M2TS that would stay one, with Dolby Vision video, or with PGS subtitles or LPCM sound from a Blu-ray.** FFmpeg can't write any of them into a TS.
+- **An MP4 with a track FFmpeg can't write into one,** such as the closed captions (CEA-608) some films from iTunes have as a track of their own.
+- **An FLV that can't become an MP4.** Remuxarr can't write an FLV.
+
+In a TS or an MP4, such a track counts only if you keep it. One in a language you don't keep is removed, and the rest of the file is processed.
+
+Other files are left alone on purpose, such as a phone's own recordings: see [What is left alone](features.md#what-is-left-alone).
+
+### To have one processed
+
+**An AVI with a text subtitle.** Run these two in the container. The first takes the subtitle out, and the second writes the rest as an MKV:
+
+```bash
+ffmpeg -i Film.avi Film.srt
+mkvmerge -o Film.mkv Film.avi
+```
+
+Check that the MKV plays before you delete the AVI.
+
+**A TS or M2TS with PGS subtitles.** Answer Remove for them in review, or set **Image-Based Subtitle Handling** to remove them. That is not enough for one that keeps LPCM sound as well.

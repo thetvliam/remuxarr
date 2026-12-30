@@ -9,7 +9,7 @@ FFmpeg's MP4 muxer writes a file's chapters twice, as a chpl atom in
 moov/udta and as a QuickTime chapter track, and has no option that leaves
 the track out (disable_chpl drops the atom instead). Files with the atom
 alone exist, and a job, an AC3 Forge run or a revert writing one with
-FFmpeg adds the track (the root README, Limitations worth knowing).
+FFmpeg adds the track (docs/reverting.md, What comes back differently).
 
 So the chpl atom is taken byte for byte from WITH_CHAPTERS, a file FFmpeg
 wrote with the chapters, and put at the end of moov/udta in

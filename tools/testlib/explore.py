@@ -882,14 +882,14 @@ _FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file's chapters with no language "
                     "nothing back: tools/testlib/README.md, checks 31 to 33")
 _MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
                    "levels, and FFmpeg writes no regional language into one: "
-                   "README.md, What a conversion to MP4 keeps and loses")
+                   "docs/mp4-conversion.md, What it loses")
 # A revert writes back each track's region and UID, the attachments' UIDs,
 # the segment's title and UIDs, the chapters and the tags, from its point,
 # but nothing at all when mkvmerge numbers the tracks differently from
 # ffprobe, where a UID or a region could land on the wrong track.
 _REVERT_UNNUMBERED = ("mkvmerge numbers the original's tracks differently from ffprobe, "
-                      "so the revert writes none of these back: README, Reverting a "
-                      "processed file: Limitations worth knowing")
+                      "so the revert writes none of these back: docs/reverting.md, "
+                      "What MKVToolNix puts back")
 
 # Tags a muxer writes for itself, left out of check 33. mkvmerge's statistics
 # say what a track's bitrate and counts were in the Matroska file it wrote, so
@@ -2340,8 +2340,8 @@ def chapter_track_added(original: dict, restored: dict) -> bool:
     added at the end, a QuickTime chapter track, beside chapters the
     original held only as a Nero chpl atom (library file 49). FFmpeg's MP4
     muxer writes both forms for any file with chapters and has no option
-    to leave the track out, so a revert adds it; the root README says so
-    under Limitations worth knowing. Worked out from the two probes: the
+    to leave the track out, so a revert adds it; docs/reverting.md says so
+    under What comes back differently. Worked out from the two probes: the
     original has chapters and no such stream, the restored file has one
     more stream than the original, and that last one is the track as
     ffprobe shows it (data, bin_data, a "text" sample entry). Anything
@@ -2502,8 +2502,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             holds = holds[:-1] if holds is not None else None
             known.append({"file": rel(source),
                           "lost": "a QuickTime chapter track added beside Nero chapters",
-                          "why": "README, Reverting a processed file: "
-                                 "Limitations worth knowing"})
+                          "why": "docs/reverting.md, What comes back differently"})
         if held is None or holds is None:
             find(11, source, "could not checksum the streams of "
                              f"{'the original' if held is None else 'the restored file'}")
@@ -2530,8 +2529,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             if cover_moved_after_attachments(want, got):
                 known.append({"file": rel(source),
                               "lost": "cover comes back after the other attachments",
-                              "why": "README, Reverting a processed file: "
-                                     "Limitations worth knowing"})
+                              "why": "docs/reverting.md, What comes back differently"})
             else:
                 find(11, source, _first_difference(want, got))
         # And what kind of file it is, which can change while every stream
@@ -2539,8 +2537,8 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         if _brand(original) != _brand(info):
             find(11, source, f"brand {_brand(original)} in the original, "
                              f"{_brand(info)} after the revert")
-        # The layout too, where the README's "exact original state" can
-        # differ without a stream changing: an MP4's moov before or after
+        # The layout too, which can differ from the original's without a
+        # stream changing: an MP4's moov before or after
         # its media data.
         was = faststart_before.get(rel(source))
         if was is not None:
@@ -2652,14 +2650,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                 continue
             if p in sidecars_before and mode == "replace":
                 known.append({"file": source_rel, "lost": f"{Path(p).name} stays replaced",
-                              "why": "README, Reverting a processed file: Extracted "
-                                     "subtitle files"})
+                              "why": "docs/reverting.md, Extracted subtitle files"})
                 continue
             if mode == "embedded_first" and p not in before and \
                     now.get(p) in sidecars_before.values():
                 known.append({"file": source_rel, "lost": f"{Path(p).name} stays moved",
-                              "why": "README, Reverting a processed file: Extracted "
-                                     "subtitle files"})
+                              "why": "docs/reverting.md, Extracted subtitle files"})
                 continue
             if mode == "embedded_first" and p in sidecars_before and p not in now and \
                     sidecars_before[p] in now.values():

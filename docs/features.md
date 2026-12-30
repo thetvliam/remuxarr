@@ -91,7 +91,7 @@ These settings are in **Settings → Library & Processing → Library**.
 
 An MKV, AVI, TS, M2TS or FLV file is repackaged as MP4 when the video, the audio and everything else kept already fit, so nothing has to be re-encoded. Otherwise the file stays in its container, and unwanted tracks still go.
 
-[What a conversion to MP4 keeps and loses](../README.md#what-a-conversion-to-mp4-keeps-and-loses) has the details, and the files that are never converted.
+[Converting to MP4](mp4-conversion.md) has the details: what fits, what an MP4 keeps and loses, and the files that are never converted.
 
 Settings: **Prefer MP4 Container**, on by default, and **Convert Dolby Vision Files to MP4**, off by default.
 
@@ -127,7 +127,7 @@ Dolby Vision is kept, as in a job. Video labelled `dvhe` comes out labelled `dvh
 
 ### Sonarr and Radarr
 
-Remuxarr reacts to imports and upgrades by webhook, and can add that webhook in each for you. It translates paths between how Sonarr and Radarr see your files and how it sees them itself, and can have them rescan a film or series after each job. [Connecting Sonarr and Radarr](../README.md#connecting-sonarr-and-radarr) has the steps.
+Remuxarr reacts to imports and upgrades by webhook, and can add that webhook in each for you. It translates paths between how Sonarr and Radarr see your files and how it sees them itself, and can have them rescan a film or series after each job. [Connecting Sonarr and Radarr](sonarr-and-radarr.md) has the steps.
 
 Settings: **Enable Sonarr Integration** and **Enable Radarr Integration**, both off by default, in **Settings → Integrations**.
 
@@ -219,11 +219,11 @@ When a file holds any of these and the job keeps them, MKVToolNix's mkvmerge wri
 
 What a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from. A subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it.
 
-Giving a file to its owner needs root, which the image runs as unless `PUID` and `PGID` are set. Run as another user, through them or `--user`, Remuxarr still keeps the permissions, but a file that belonged to someone else then belongs to that user, and the log says so.
+Giving a file to its owner needs root, which the image runs as unless `PUID` and `PGID` are set. Run as another user, through them or `--user`, Remuxarr still keeps the permissions, but a file that belonged to someone else then belongs to that user, and the log says so. [Running as another user](docker.md#running-as-another-user) says how to switch.
 
 ### Revert to original
 
-The audio and subtitle tracks a job removed are kept, and so is what it changed of the rest. A processed file can then be put back with the tracks it had, their languages, titles and flags, in its original container. It needs a volume mounted: see [Reverting a processed file](../README.md#reverting-a-processed-file), which also has the limits.
+The audio and subtitle tracks a job removed are kept, and so is what it changed of the rest. A processed file can then be put back with the tracks it had, their languages, titles and flags, in its original container. It needs a volume mounted: see [Reverting a processed file](reverting.md), which also has the limits.
 
 Settings: **Keep Removed Tracks**, off by default, **Keep For (Days)**, **Maximum Size (GB)** and **Fail Jobs That Cannot Be Reverted**, off by default, in **Settings → Recycle Bin**.
 
@@ -256,7 +256,7 @@ Settings: **Exclude Patterns** and **Always Include**, in **Settings → Library
 
 ### Files FFmpeg could not write back
 
-Some files are left as they are because a job would harm them, such as an AVI with a text subtitle inside, or a Blu-ray's TS with PGS subtitles that would stay a TS. [What a conversion to MP4 keeps and loses](../README.md#what-a-conversion-to-mp4-keeps-and-loses) lists them, and says how to have one processed. History gives the reason for each file.
+Some files are left as they are because a job would harm them, such as an AVI with a text subtitle inside, or a Blu-ray's TS with PGS subtitles that would stay a TS. [Converting to MP4](mp4-conversion.md#files-left-as-they-are) lists them, and says how to have one processed. History gives the reason for each file.
 
 ## Day to day
 

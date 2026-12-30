@@ -8,9 +8,11 @@ It removes the audio and subtitle tracks you don't want, saves text subtitles as
 
 Every planned change can be previewed, each new file is checked before it replaces yours, and a processed file can be put back if you turn that on.
 
-This page is the short version. The [README on GitHub](https://github.com/thetvliam/remuxarr#readme) covers everything here in full, the [Unraid guide](https://github.com/thetvliam/remuxarr/blob/main/UNRAID_DEPLOYMENT.md) takes you through an Unraid install, and support is through [GitHub issues](https://github.com/thetvliam/remuxarr/issues).
-
 **On this page:** [Features](#features) · [What it doesn't do](#what-it-doesnt-do) · [Screenshots](#screenshots) · [MP4 conversion](#what-a-conversion-to-mp4-keeps-and-loses) · [Installation](#installation) · [First-time configuration](#first-time-configuration) · [Hard links and seeding](#hard-links-and-seeding) · [Sonarr and Radarr](#connecting-sonarr-and-radarr) · [Reverting](#reverting-a-processed-file)
+
+**In detail:** [Features](https://github.com/thetvliam/remuxarr/blob/main/docs/features.md) · [MP4 conversion](https://github.com/thetvliam/remuxarr/blob/main/docs/mp4-conversion.md) · [Sonarr and Radarr](https://github.com/thetvliam/remuxarr/blob/main/docs/sonarr-and-radarr.md) · [Reverting](https://github.com/thetvliam/remuxarr/blob/main/docs/reverting.md) · [Docker settings](https://github.com/thetvliam/remuxarr/blob/main/docs/docker.md) · [Unraid guide](https://github.com/thetvliam/remuxarr/blob/main/UNRAID_DEPLOYMENT.md) · [README on GitHub](https://github.com/thetvliam/remuxarr#readme)
+
+**Help and bug reports:** [GitHub issues](https://github.com/thetvliam/remuxarr/issues)
 
 ## Features
 
@@ -149,15 +151,15 @@ This application was generated entirely using Claude. I acted as the architect, 
 
 ## What a conversion to MP4 keeps and loses
 
-A Matroska file converted to MP4 keeps its tracks in their order, which audio track is the default, and its show, season, episode, title and release date. It loses what an MP4 cannot hold: fonts, chapter editions after the first, nested chapters, a chapter's names in other languages, and a language's region, so an en-GB track becomes plain English. With Revert to Original on, a revert gives these back.
+An MP4 made from a Matroska keeps the tracks in their order, which audio track is the default, and its show, season, episode, title and release date. It loses what an MP4 cannot hold: fonts, chapter editions after the first, nested chapters, a chapter's names in other languages, and a language's region, so an en-GB track becomes plain English. With **Keep Removed Tracks** on, a revert gives these back.
 
 Some files keep their container even when every track would fit:
 
-- One with Dolby Vision video keeps its container unless Convert Dolby Vision Files to MP4 is on, as whether a player shows Dolby Vision from an MP4 depends on the player.
-- One with tags an MP4 cannot hold, such as an IMDB ID, is left as it is by default. **Tags an MP4 Can't Hold** can convert it without them, or keep its container and still remove its unwanted tracks.
-- A Matroska whose chapters set the order it plays in stays Matroska, and an AVI or a WMV whose B-frames FFmpeg cannot time correctly for an MP4 keeps its container.
+- **Dolby Vision video,** unless **Convert Dolby Vision Files to MP4** is on, as whether a player shows Dolby Vision from an MP4 depends on the player.
+- **A Matroska whose chapters set the order it plays in,** and an AVI or a WMV whose B-frames FFmpeg cannot time correctly for an MP4.
+- **A file with tags an MP4 cannot hold,** such as an IMDB ID. It is left as it is by default. **Tags an MP4 Can't Hold** can convert it without them, or keep its container and still remove its unwanted tracks.
 
-[What a conversion keeps and loses, in full](https://github.com/thetvliam/remuxarr#what-a-conversion-to-mp4-keeps-and-loses)
+A few are left as they are altogether, such as an AVI with a text subtitle inside. [Converting to MP4](https://github.com/thetvliam/remuxarr/blob/main/docs/mp4-conversion.md) lists them all, with what fits an MP4 and how to have such a file processed.
 
 ## Installation
 
@@ -226,7 +228,7 @@ Change the volume paths (`/path/to/...`) to match your host, start it with `dock
 | `/downloads` | Optional, and read-only. Your finished downloads, for [Hold Hard-Linked Files](#hard-links-and-seeding) |
 | `/tmp/remuxarr` | Optional. FFmpeg's temp output, which the `tmpfs` lines keep in RAM. A file too large for it is written beside the original instead. Leave the lines out if you'd rather not use RAM |
 
-On SELinux hosts (Fedora, RHEL, some Synology setups), append `:Z` to the `/config` and `/recycle` mounts and `:z` to each media mount. The repository's own [docker-compose.yml](https://github.com/thetvliam/remuxarr/blob/main/docker-compose.yml) has them, with the reasons.
+On SELinux hosts (Fedora, RHEL, some Synology setups), append `:Z` to the `/config` and `/recycle` mounts and `:z` to each media mount. [More on the labels](https://github.com/thetvliam/remuxarr/blob/main/docs/docker.md#selinux)
 
 To build the image yourself, see [Building from source](https://github.com/thetvliam/remuxarr#building-from-source).
 
@@ -234,15 +236,17 @@ To build the image yourself, see [Building from source](https://github.com/thetv
 
 `TZ` decides **when scheduled work runs**: scheduled scans, and the Plex analyze window. It takes an IANA time zone name, an `Area/City` pair such as `Europe/London` or `America/New_York`, spelled exactly; daylight saving is then automatic. Leave it unset and the container runs on UTC.
 
-The times in the web UI are converted by your browser and look right either way, so check with `docker exec remuxarr date`. [More on time zones, with examples by country](https://github.com/thetvliam/remuxarr#setting-your-time-zone)
+The times in the web UI are converted by your browser and look right either way, so check with `docker exec remuxarr date`. [More on time zones, with examples by country](https://github.com/thetvliam/remuxarr/blob/main/docs/docker.md#time-zone)
 
 ### Running as another user (PUID, PGID, UMASK)
 
 Remuxarr runs as root unless `PUID` and `PGID` are set. With them set, it starts as root only long enough to give that user the files it keeps for itself, then runs as that user and group from then on. `UMASK` sets the permissions of the new files Remuxarr creates outside your library.
 
-Set both `PUID` and `PGID` or neither: with only one, the container stops and its log says why. Usually they are the user and group that own your media: `stat -c '%u:%g' /path/to/a/file/in/your/library` shows them by number, and on Unraid they are `99` and `100`. That user has to be able to write to every folder in your library. A job on a file in one it cannot write to fails, with the original left untouched.
+Set both `PUID` and `PGID` or neither: with only one, the container stops and its log says why. Usually they are the user and group that own your media: `stat -c '%u:%g' /path/to/a/file/in/your/library` shows them by number, and on Unraid they are `99` and `100`.
 
-**If your Remuxarr already runs as root**, nothing has to change. To switch, follow [the steps in the README](https://github.com/thetvliam/remuxarr#running-as-another-user-puid-pgid-umask) rather than only adding the variables: there are folders to check first, and a `--user` to remove if you started it with one.
+That user has to be able to write to every folder in your library. A job on a file in one it cannot write to fails, with the original left untouched.
+
+**If your Remuxarr already runs as root**, nothing has to change. To switch, follow [the steps](https://github.com/thetvliam/remuxarr/blob/main/docs/docker.md#switching-from-root) rather than only adding the variables: there are folders to check first, and a `--user` to remove if you started it with one.
 
 ## First-time configuration
 
@@ -274,9 +278,15 @@ Everything Remuxarr writes is a new file, even under the same name. If your down
 
 ## Connecting Sonarr and Radarr
 
-Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Sonarr needs a webhook for that, and Remuxarr can add it for you: under **Settings → Integrations → Sonarr**, turn on **Enable Sonarr Integration**, save Sonarr's URL and API key, then press **Add Webhook**. The address it asks for is where Sonarr finds Remuxarr, and starts as the one you have the page open at, unless that is `localhost`. Sonarr sends a test to it, and nothing is added unless the test arrives. Radarr has a button of its own.
+Remuxarr can process a file as soon as Sonarr or Radarr imports it, rather than at the next scan. Each needs a webhook for that, and Remuxarr can add it for you:
 
-To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Webhook**, and set:
+1. In **Settings → Integrations → Sonarr**, turn on **Enable Sonarr Integration**.
+2. Fill in Sonarr's URL and API key, and save.
+3. Press **Add Webhook**. It asks for the address where Sonarr finds Remuxarr, and starts with the one you have the page open at, unless that is `localhost`.
+
+Sonarr sends a test to that address, and nothing is added unless the test arrives. Radarr has a button of its own.
+
+**To add it by hand instead,** go to **Settings → Connect** in Sonarr, add a **Webhook**, and set:
 
 - **URL** - `http://<address>:9191/api/webhooks/sonarr`. Use the host port you mapped if it is not 9191, and an address Sonarr can reach: your server's IP, or the container name if both containers are on the same custom Docker network. Not `localhost`.
 - **Method** - POST, the default. Username and password stay empty.
@@ -284,22 +294,23 @@ To add it by hand instead, go to **Settings → Connect** in Sonarr, add a **Web
 
 Radarr is the same, with `http://<address>:9191/api/webhooks/radarr` as the URL. The **Test** button should report success. Imports are ignored until **Media Library Paths** are set.
 
-**If Sonarr or Radarr sees your files at different paths** from Remuxarr, set the two Container Paths under **Settings → Integrations → Sonarr** (or Radarr), which show while **Enable Sonarr Integration** is on. Once filled in, webhooks use them whether it is on or not.
+**Good to know**
 
-**Enable Sonarr Integration** also has Remuxarr ask Sonarr to rescan the series after each job, so Sonarr picks up a file whose name or extension changed. Webhooks are accepted whether it is on or not. Radarr's works the same way.
-
-**Subtitle files when a conversion changes a file's name.** Remuxarr renames the ones beside the video as well (`Movie.en.srt` becomes `Movie.eng.srt`), as Sonarr and Radarr would otherwise remove them at their next scan. [Why, and how to have the old names put back](https://github.com/thetvliam/remuxarr#connecting-sonarr-and-radarr)
+- **If Sonarr or Radarr sees your files at different paths** from Remuxarr, set the two Container Paths in **Settings → Integrations → Sonarr** (or Radarr). [How they work](https://github.com/thetvliam/remuxarr/blob/main/docs/sonarr-and-radarr.md#different-paths)
+- **Enable Sonarr Integration** also has Remuxarr ask Sonarr to rescan the series after each job, so that Sonarr picks up a file whose name or extension changed. Webhooks are accepted whether it is on or not. Radarr's works the same way.
+- **When a conversion changes a video's name,** Remuxarr renames the subtitle files beside it as well, such as `Movie.en.srt` to `Movie.eng.srt`. Sonarr and Radarr would otherwise remove them at their next scan. [Why, and how to have the old names put back](https://github.com/thetvliam/remuxarr/blob/main/docs/sonarr-and-radarr.md#subtitle-files-and-new-names)
 
 ## Reverting a processed file
 
-Remuxarr can keep whatever a job removed, so a file can be put back the way it was. It is off by default. To use it, map `/recycle`, then turn on **Keep Removed Tracks** in **Settings → Recycle Bin**: the volume alone does not turn it on.
+Remuxarr can keep whatever a job removed, so a file can be put back the way it was. It is off by default. To use it, map `/recycle`, as in the [compose example](#docker-compose), then turn on **Keep Removed Tracks** in **Settings → Recycle Bin**: the volume alone does not turn it on.
 
-- **What is kept.** Only the tracks a job actually removed - never the video.
+- **What is kept.** Only the tracks a job removed, never the video.
 - **What it costs.** Removed tracks are kept for 7 days, and up to 20GB in all, by default. Both limits are in **Settings → Recycle Bin**.
 - **Reverting.** Each entry in **Settings → Recycle Bin** puts its file back: every track, in the original order and container, with the original language tags, titles, flags and attachments. The next scan processes it again if the rule that changed it still applies, so change the rule first, or turn on dry run.
-- **When it will refuse.** If something else has written to the file since the job, such as Sonarr upgrading the episode, a revert is refused. A file converted from FLV cannot be reverted at all, nor can one that was a TS or M2TS with PGS subtitles or LPCM sound from a Blu-ray.
+- **When it refuses.** If something else has written to the file since the job, such as Sonarr upgrading the episode, a revert is refused.
+- **What can't be reverted.** A file converted from FLV, and a job that takes closed captions out of an MP4, or a Blu-ray's PGS subtitles or LPCM sound out of a TS.
 
-It exists for the period while you are still working out what your rules should be. Treat it as a convenience rather than a backup, and do not rely on it as your only route back. [How it works, and its limitations](https://github.com/thetvliam/remuxarr#reverting-a-processed-file)
+It is for the time when you are still working out what your rules should be. Treat it as a convenience rather than a backup, and do not rely on it as your only route back. [How it works, and what comes back differently](https://github.com/thetvliam/remuxarr/blob/main/docs/reverting.md)
 
 ## License
 

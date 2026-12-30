@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4698 tests across 185 test files, plus 1249 frontend tests under
+4720 tests across 185 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -663,7 +663,8 @@ example, links that work from there, and no more than the 25,000 bytes Docker Hu
 takes. The README leaves its detail to the pages in `docs/`. Each has to be linked
 from it, every link between the guides has to lead somewhere, and the pages have
 to give settings the names and defaults the app does. A setting that decides what
-happens to a file has to be in one of the guides.
+happens to a file has to be in one of the guides, and so do the codecs that fit an
+MP4. No paragraph of theirs is over 80 words.
 
 **Sample library** — `test_sample_library.py` runs the real pipeline against a
 fixed set of probed media files (`tests/sample_library/`) and compares against
