@@ -242,7 +242,7 @@ Remuxarr can keep whatever a job removed, so a file can be put back the way it w
 - **What is kept.** Only the tracks a job actually removed - never the video.
 - **What it costs.** Removed tracks are kept for 7 days, and up to 20GB in all, by default. Both limits are in **Settings → Recycle Bin**.
 - **Reverting.** Each entry in **Settings → Recycle Bin** puts its file back: every track, in the original order and container, with the original language tags, titles, flags and attachments. The next scan processes it again if the rule that changed it still applies, so change the rule first, or turn on dry run.
-- **When it will refuse.** If something else has written to the file since the job, such as Sonarr upgrading the episode, a revert is refused. A file converted from FLV cannot be reverted at all.
+- **When it will refuse.** If something else has written to the file since the job, such as Sonarr upgrading the episode, a revert is refused. A file converted from FLV cannot be reverted at all, nor can one that was a TS or M2TS with PGS subtitles or LPCM sound from a Blu-ray.
 
 It exists for the period while you are still working out what your rules should be. Treat it as a convenience rather than a backup, and do not rely on it as your only route back. [How it works, and its limitations](https://github.com/thetvliam/remuxarr#reverting-a-processed-file)
 

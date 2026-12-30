@@ -931,7 +931,14 @@ f67() {  # Matroska with plain English (en, as mkvmerge writes it) and German au
     --language 1:en --language 2:de --default-track-flag 1:1 --default-track-flag 2:1 "$A/f67.mkv"
 }
 
-for n in $(seq -w 1 67); do
+f68() {  # Blu-ray .m2ts with a PGS subtitle and German LPCM beside the English AC3 -> left as it is while either is kept, as FFmpeg writes both into a TS as data nothing reads, and says so in a warning only.
+  local a=(); add a video_in "68 bluray pgs and lpcm"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -i "$A/pgs.sup" -map 0 -map 1 -map 2 -map 3 "${H264[@]}" \
+    -c:a:0 ac3 -c:a:1 pcm_bluray -ac 2 -c:s copy -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
+    -f mpegts -mpegts_m2ts_mode 1 "$OUT/68 - bluray pgs and lpcm.m2ts"
+}
+
+for n in $(seq -w 1 68); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

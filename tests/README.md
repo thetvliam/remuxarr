@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4593 tests across 183 test files, plus 1249 frontend tests under
+4652 tests across 184 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -93,6 +93,10 @@ makes such an AVI itself, as FFmpeg cannot, and pins FFmpeg in the same way.
 cannot write into one, such as the closed captions of a film from iTunes. Every
 job on one failed; none starts now while the track is kept, and AC3 Forge
 offers no such file.
+`test_ts_unwritable_tracks.py` covers the same for a TS, where a Blu-ray's PGS
+subtitles and LPCM sound are the usual case. There FFmpeg did not fail, and each
+job lost them as a success. It holds the table of what FFmpeg can write against
+FFmpeg itself, codec by codec.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the

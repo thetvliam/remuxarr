@@ -304,32 +304,67 @@ MP4_CODECS = frozenset({
 })
 
 
-def unwritable_in_mp4(container: str | None, tracks: Iterable[tuple[str, str | None]],
-                      quicktime: bool = False) -> list[str]:
+# And those its TS muxer writes so that they can be read again
+# (get_dvb_stream_type and mpegts_write_pmt, libavformat/mpegtsenc.c, the same
+# release). Copying any other into a TS does not fail. FFmpeg writes it as data
+# of no known kind, warns that it "is muxed as a private data stream and may not
+# be recognized upon reading", and exits 0. Of what it reads from a TS
+# (libavformat/mpegts.c), that is a Blu-ray's PGS and text subtitles and its
+# LPCM sound, AC-4, JPEG 2000, JPEG XS and LCEVC.
+#
+# Its muxer has a mode for the Blu-ray kind of TS (mpegts_m2ts_mode), which
+# writes the first three. It is not used: a film with TrueHD sound then shows an
+# AC3 track with nothing in it, and the next copy of that film fails.
+TS_CODECS = frozenset({
+    "mpeg1video", "mpeg2video", "mpeg4", "h264", "hevc", "vvc", "cavs", "avs2", "avs3",
+    "dirac", "vc1",
+    "mp2", "mp3", "aac", "aac_latm", "ac3", "eac3", "dts", "truehd", "opus", "s302m",
+    "dvb_subtitle", "dvb_teletext", "arib_caption",
+})
+
+# The two by the names the rest of the app gives the containers.
+WRITABLE_CODECS = {"mp4": MP4_CODECS, "ts": TS_CODECS}
+
+_TRACK_NAMES = {
+    "eia_608":            "closed captions (CEA-608)",
+    "hdmv_pgs_subtitle":  "PGS subtitles",
+    "hdmv_text_subtitle": "Blu-ray text subtitles",
+    "pcm_bluray":         "Blu-ray LPCM audio",
+}
+
+
+def unwritable_tracks(container: str | None, tracks: Iterable[tuple[str, str | None]],
+                      quicktime: bool = False) -> str:
     """
-    What in `tracks` FFmpeg cannot write into a file of this container, in
-    words for the user and each named once; empty for any but an MP4.
-    `tracks` holds the type and codec of each, and quicktime is as in
+    What in `tracks` FFmpeg cannot write into a file of this container, and
+    into what, in words for the user and each named once: "PGS subtitles into
+    a TS". Empty when it can write them all, and for any container but an MP4
+    or a TS. `tracks` holds the type and codec of each, and quicktime is as in
     output_muxer: the QuickTime muxer takes more.
 
-    An MP4 can hold what FFmpeg reads from one and does not write into one.
-    The closed captions of a film from iTunes are the usual case, a track of
-    their own (CEA-608, which ffprobe calls eia_608). Every job on such a
+    Both can hold what FFmpeg reads from one and does not write into one. In an
+    MP4 the closed captions of a film from iTunes are the usual case, a track
+    of their own (CEA-608, which ffprobe calls eia_608). Every job on such a
     file failed, whatever it was for. A film with iTunes' copy protection is
-    another: ffprobe knows no codec for its video.
+    another: ffprobe knows no codec for its video. In a TS it is a Blu-ray's
+    subtitles and LPCM sound, and there nothing failed: the job lost them and
+    counted as a success.
     """
-    if output_muxer(container, quicktime) != "mp4":
-        return []
+    codecs = WRITABLE_CODECS.get(container)
+    if codecs is None or quicktime:
+        return ""
     names = []
     for kind, codec in tracks:
         codec = (codec or "unknown").lower()
-        if codec in MP4_CODECS:
+        if codec in codecs:
             continue
-        names.append("closed captions (CEA-608)" if codec == "eia_608"
-                     else f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
-                     if codec == "unknown"
-                     else f"{codec} {kind}")
-    return list(dict.fromkeys(names))
+        names.append(_TRACK_NAMES.get(codec)
+                     or (f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
+                         if codec == "unknown" else f"{codec} {kind}"))
+    if not names:
+        return ""
+    return (f"{' or '.join(dict.fromkeys(names))} into "
+            f"{'an MP4' if container == 'mp4' else 'a TS'}")
 
 
 # Every stream keeps the flags it came with: default, forced, commentary
