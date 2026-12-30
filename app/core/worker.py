@@ -33,7 +33,7 @@ from app.core.mkvtoolnix import bcp47_languages, with_bcp47
 from app.core.probe import lost_dolby_vision, lost_file_tags, mp4_lost_tags
 from app.core import itunes_tags, mkvtoolnix, revert_lock
 from app.core.recycle import delete_sidecar
-from app.core import revert_capture
+from app.core import revert_capture, stream_check
 from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
 from app.core.sidecar_names import next_free_name, rename_after_path_change, sidecars_beside
@@ -887,6 +887,15 @@ UNCOPYABLE_AUDIO = (
 
 
 # What a job or an AC3 Forge run is recorded as failing with when its
+# output lacks a track it was made to keep (stream_check.lost_tracks). A full
+# scan queues the file again, as after any failure whose cause is not known:
+# the cases that are known are left alone before a job starts.
+LOST_TRACKS = (
+    "The new file lacks a track it should hold, so it was not put in place. "
+    "The file has been left as it was."
+)
+
+# What a job or an AC3 Forge run is recorded as failing with when its
 # output would lose some of the file's own tags (_lost_tags_error). The
 # testlib explorer reads the first sentence, as for UNCOPYABLE_AUDIO, and so
 # does a scan, which does not queue such a file again unchanged
@@ -945,22 +954,27 @@ async def _put_back_mp4_tags(input_path: str, produced_path: str,
     return None if problem is None else f"{LOST_TAGS} They could not be put back: {problem}."
 
 
-async def _lost_tags_error(input_path: str, produced_path: str,
-                           dropped=()) -> str | None:
+async def _lost_tags_error(input_path: str, produced_path: str, dropped=(),
+                           removed=frozenset(), added_audio: int = 0,
+                           timeout_seconds: float | None = None) -> str | None:
     """
-    None when the finished output keeps every one of the source's own tags,
-    every video stream's Dolby Vision record, and the order a Matroska's
-    chapters play it in, or else the error that stops the run before the
-    source is touched (probe.lost_file_tags, probe.lost_dolby_vision,
+    None when the finished output holds every track it should, and keeps every
+    one of the source's own tags, every video stream's Dolby Vision record, and
+    the order a Matroska's chapters play it in, or else the error that stops the
+    run before the source is touched (stream_check.lost_tracks,
+    probe.lost_file_tags, probe.lost_dolby_vision,
     mkvtoolnix.has_ordered_chapters). Run in the staging hook, where both
     files exist and nothing has been written over.
+
+    removed is the source's streams the job drops or extracts. added_audio is
+    for AC3 Forge's own track, as in lost_tracks.
 
     dropped are tags the job may lose, a conversion to MP4 under
     mp4_lost_tag_handling "drop_tags" (ProcessingDecision.dropped_tags):
     exactly those, by the names lost_file_tags gives, and no other.
 
-    Dolby Vision first: a refusal over tags is an accepted loss to the
-    testlib explorer, and one naming both would hide this one there.
+    The tracks and Dolby Vision first: a refusal over tags is an accepted loss
+    to the testlib explorer, and one naming both would hide these there.
 
     A file that cannot be probed stops the run too, with that said: a tag
     cannot be shown kept on a file nothing could read.
@@ -971,6 +985,13 @@ async def _lost_tags_error(input_path: str, produced_path: str,
         output = await loop.run_in_executor(None, probe_file, produced_path)
     except ProbeError as exc:
         return f"Could not check that the file keeps its own tags, so it has been left as it was: {exc}"
+    lacking = await stream_check.lost_tracks(
+        [stream_check.Wanted(t["track_type"], input_path, t["stream_index"])
+         for t in extract_tracks(source) if t["stream_index"] not in removed],
+        [t["track_type"] for t in extract_tracks(output)],
+        added_audio=added_audio, timeout_seconds=timeout_seconds)
+    if lacking:
+        return f"{LOST_TRACKS} It lacks {lacking}."
     lost = lost_dolby_vision(source, output)
     if lost:
         return f"{LOST_DOLBY_VISION} It would lose: {', '.join(lost)}."
@@ -1555,7 +1576,9 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         # revert point it would only discard.
         lost = (await _put_back_mp4_tags(input_path, produced_path, decision.target_container)
                 or await _lost_tags_error(input_path, produced_path,
-                                          dropped=decision.dropped_tags))
+                                          dropped=decision.dropped_tags,
+                                          removed=removed_by_this_run,
+                                          timeout_seconds=timeout_seconds))
         if lost:
             return lost
         if decision.dropped_tags:
@@ -4039,10 +4062,12 @@ async def _run_forge_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoo
             source=None if job_data["is_undo"] else job_data["aac_stream_index"]))
         if problem:
             logger.warning("Forge job %d: %s: %s", job_id, input_path, problem)
-        # An add or an undo that would lose the file's own tags is refused
-        # as a job is (_lost_tags_error), before the capture.
+        # An add or an undo that would lose another track or the file's own
+        # tags is refused as a job is (_lost_tags_error), before the capture.
         lost = (await _put_back_mp4_tags(input_path, produced_path, job_data["container"])
-                or await _lost_tags_error(input_path, produced_path))
+                or await _lost_tags_error(input_path, produced_path,
+                                          added_audio=-1 if job_data["is_undo"] else 1,
+                                          timeout_seconds=timeout_seconds))
         if lost:
             return lost
         result, error = await revert_capture.capture(

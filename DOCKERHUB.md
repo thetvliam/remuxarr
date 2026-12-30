@@ -15,7 +15,7 @@ On this page: [Features](#features) - [Installation](#installation) - [First-tim
 - **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default.
 - **Cover art** - the cover image embedded in a video is removed, as some players transcode a file that has one. Turn Remove Cover Art off (it is on by default) if you use embedded covers.
 - **Matroska kept whole** - a job that keeps a file Matroska keeps a language's region, chapter editions and tags that FFmpeg would drop.
-- **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept. The same goes when part of the original could not be read, as on a failing disk.
+- **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept. The same goes when part of the original could not be read, as on a failing disk, or when the output lacks a track it should hold.
 - **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.
 - **Waits for a copy to finish** - a file still being copied into the library is left until the copy is over. With Hold Hard-Linked Files on, one hard-linked to a download that is still seeding waits as well.
 - **Metadata correction** - fixes missing (`und`) language tags, by itself or by asking you, and Audio Language Review corrects mistagged tracks across the library.

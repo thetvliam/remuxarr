@@ -221,7 +221,7 @@ def forge(monkeypatch, tmp_path):
     # The outputs here are not media files, so the tag check, which probes
     # both files, would refuse every run; it has its own tests
     # (test_kept_file_tags.py).
-    async def keeps_its_tags(input_path, produced_path):
+    async def keeps_its_tags(input_path, produced_path, **_kwargs):
         return None
     monkeypatch.setattr(worker, "_lost_tags_error", keeps_its_tags)
     monkeypatch.setattr(

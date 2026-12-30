@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4652 tests across 184 test files, plus 1249 frontend tests under
+4667 tests across 185 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -97,6 +97,9 @@ offers no such file.
 subtitles and LPCM sound are the usual case. There FFmpeg did not fail, and each
 job lost them as a success. It holds the table of what FFmpeg can write against
 FFmpeg itself, codec by codec.
+`test_lost_tracks.py` covers the count behind both: a finished file that lacks a
+track it was made to keep replaces nothing, whatever lost it. A script in
+FFmpeg's place takes the track out.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the

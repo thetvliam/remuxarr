@@ -80,6 +80,7 @@ from app.core.probe import (QUICKTIME_BRAND, ProbeError, dolby_vision, extract_f
 from app.core.recycle import delete_sidecar
 from app.core.revert_fingerprint import same_content
 from app.core.sidecar_names import rename_after_path_change, sidecars_beside
+from app.core.stream_check import Wanted, lost_tracks
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 
 logger = logging.getLogger(__name__)
@@ -712,6 +713,28 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     finish = (put_back_matroska if anything
               else put_back_mp4_tags if own_items and layout.out_fmt == "mp4" else None)
 
+    # Its tracks counted as a job's are (worker._lost_tags_error). A revert
+    # that came out without one reported success, and deleted the stored copy
+    # of it. A cover is left out on both sides, as it would stand in for a
+    # picture that is not there.
+    async def finish_and_count() -> str | None:
+        problem = await finish() if finish else None
+        if problem:
+            return problem
+        try:
+            restored = await asyncio.get_running_loop().run_in_executor(
+                None, probe_file, temp_output, app_settings.FFPROBE_PATH)
+        except ProbeError as exc:
+            return f"The restored file could not be read: {exc}. Nothing was changed."
+        lacking = await lost_tracks(
+            [Wanted(stream.get("type"), inputs[number], index)
+             for stream, (number, index) in layout.mapped
+             if "attached_pic" not in (stream.get("disposition") or ())],
+            [t["track_type"] for t in extract_tracks(restored)],
+            timeout_seconds=timeout_seconds)
+        return (f"The restored file lacks {lacking} of the original. Nothing was changed."
+                if lacking else None)
+
     logger.info(
         "Reverting %s → %s", plan.current_path, plan.destination,
     )
@@ -723,7 +746,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             stderr_tail_lines=30,
             timeout_seconds=timeout_seconds,
             timeout_label="Revert",
-            before_staging=finish,
+            before_staging=finish_and_count,
             before_swap=unchanged,
             # The processed file's, which is the original's for any file a
             # job has written since jobs kept it. Capture records no owner,
