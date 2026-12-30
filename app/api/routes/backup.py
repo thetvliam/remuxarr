@@ -77,7 +77,23 @@ def _redact_secrets(db_path: str) -> None:
     value) so a later import's merge semantics — see
     /api/settings/import — correctly treat them as simply absent, not as
     an explicit empty value to apply.
+
+    Then the copy is written anew from what its tables still hold. A deleted
+    row's bytes stay in the file until something takes their place, and so
+    do those of a key that was changed earlier. Debian's SQLite, the one in
+    the image, wipes them, but that is a choice of its build and not
+    SQLite's default: on a Python that brings its own, such as uv's, all four
+    could be read in every backup. Wiping does not reach all of them either.
+    When a setting outgrows its page, SQLite can leave a copy of the rows
+    beside it in the page's unused part. With SQLite built as in the image,
+    that kept a current key in 27 of 3,000 random histories with very long
+    settings, and in none of 5,000 with ordinary ones. PRAGMA secure_delete
+    is the same wiping, and only for what is deleted after it.
+
+    VACUUM INTO, not VACUUM: 0.4 s against 0.9 for a database of 170 MB, and
+    half the extra disk.
     """
+    clean_path = db_path + ".clean"
     conn = sqlite3.connect(db_path)
     try:
         placeholders = ",".join("?" * len(SECRET_KEYS))
@@ -86,8 +102,10 @@ def _redact_secrets(db_path: str) -> None:
             tuple(SECRET_KEYS),
         )
         conn.commit()
+        conn.execute("VACUUM INTO ?", (clean_path,))
     finally:
         conn.close()
+    os.replace(clean_path, db_path)
 
 
 def _looks_like_sqlite(path: str) -> bool:

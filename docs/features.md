@@ -296,8 +296,10 @@ The log is shown live in **Settings → Maintenance & Logs**, where it can be se
 
 Both are in **Settings → Backup & Danger Zone**.
 
-- **Your settings** can be saved to a file and loaded again. The file can leave out API keys and passwords.
+- **Your settings** can be saved to a file and loaded again.
 - **The whole database** can be saved and loaded as well: settings, scanned files, queue and history. Loading one replaces the database you have once you restart the container. The one it replaces is kept beside it.
+
+Either file holds your API keys, your Plex token and your email password, unless you turn **Include connection secrets** off before you save it.
 
 ### Themes
 
