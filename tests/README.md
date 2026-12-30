@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4681 tests across 185 test files, plus 1249 frontend tests under
+4686 tests across 185 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -283,7 +283,8 @@ FFmpeg, and `test_mkvmerge_jobs.py` runs them, with every way back to FFmpeg.
 `test_source_changed_mid_job.py` replaces, renames or deletes a file while its
 job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
 was overwritten, deleted, or processed by the old file's plan, and the job was
-recorded as a success.
+recorded as a success. Where that ends the read, as on an NFS share, the job was
+a failure that blamed the disk.
 `test_unfinished_copy.py` covers a film found while it is still being copied
 into the library: a pause in the copy was enough for its job to replace it
 with the part that was there, as a success. It waits in the queue now, and AC3

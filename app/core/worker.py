@@ -25,7 +25,7 @@ from app.core.arr_lookup import arr_connection, find_arr_id
 from app.core.decision import ProcessingDecision, analyze_file
 from app.core.email_notify import send_breaker_tripped_email, send_failure_email
 from app.core.exclude import ExcludeRules
-from app.core.hard_links import deleted_by_itself, must_hold, refresh_holds
+from app.core.hard_links import deleted_by_itself, must_hold, out_of_reach, refresh_holds
 from app.core.setting_refs import plain
 from app.core.ffmpeg import FFmpegProgress, determine_output_path, execute_ffmpeg, execute_ffmpeg_combined, execute_subtitle_extraction, _pick_temp_dir
 from app.core.probe import count_font_attachments, probe_file, extract_format_info, extract_tracks, ProbeError
@@ -1320,6 +1320,18 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         logger.warning("Job %d: %s", job_id, message)
         return message
 
+    def failed_over_a_change() -> bool:
+        """
+        Asked about a run that failed. On an NFS share the old file cannot be
+        read on once another takes its place ("Stale file handle"), so the run
+        ends before either of the looks above.
+
+        A film gone with its folder is what a lost share looks like, and that
+        is a failure, as it is for one gone before its turn (_load_job_data).
+        """
+        return (not out_of_reach(input_path, app_cfg.get("scan_paths"))
+                and stop_if_changed() is not None)
+
     async def on_before_swap() -> str | None:
         # The subtitle names that hold a file before any output of this job
         # goes in, which are the names Sonarr or Radarr can have linked to
@@ -1707,8 +1719,9 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
                 )
                 if ext_result.success:
                     written_here.add(action.external_path)
-                elif changed:
-                    # Refused by the check above: cancelled, not failed.
+                elif changed or failed_over_a_change():
+                    # Refused by the check above, or failed because of what it
+                    # looks for: cancelled, not failed.
                     await stop_for_change()
                     return
                 if not ext_result.success:
@@ -1783,7 +1796,7 @@ async def _run_job(job_id: int, ws_manager, loop: asyncio.AbstractEventLoop) -> 
         )
         return
 
-    if changed:
+    if changed or not result.success and failed_over_a_change():
         await stop_for_change()
         return
 
