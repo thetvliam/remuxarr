@@ -795,8 +795,8 @@ def moved_finding(ref: dict, moved: list[tuple[dict, dict, float]],
 # check does not take its answer from the code it is checking.
 _FILE_TAGS_NOT_COMPARED = frozenset({"major_brand", "minor_version", "compatible_brands",
                                      "encoder", "software"})
-_TAGS_DROPPED = ("Tags an MP4 Can't Hold set to convert without them: README.md, "
-                 "\"Never drops a file's own tags or its Dolby Vision unless told to\"")
+_TAGS_DROPPED = ("Tags an MP4 Can't Hold set to convert without them: docs/features.md, "
+                 "The file's own tags")
 
 
 def own_tags(info: dict) -> dict:
@@ -882,7 +882,7 @@ _FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file's chapters with no language "
                     "nothing back: tools/testlib/README.md, checks 31 to 33")
 _MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
                    "levels, and FFmpeg writes no regional language into one: "
-                   "README.md, Features, Container remuxing")
+                   "README.md, What a conversion to MP4 keeps and loses")
 # A revert writes back each track's region and UID, the attachments' UIDs,
 # the segment's title and UIDs, the chapters and the tags, from its point,
 # but nothing at all when mkvmerge numbers the tracks differently from

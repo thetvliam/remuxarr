@@ -148,12 +148,54 @@ file:
     filter                                → killed by test_a_change_to_nothing_
                                             in_the_image_does_not_publish
 
+The README and its detail in docs/, verified by mutation, 19 applied, 19
+killed, all 19 surviving the suite as it stood first, with the Docker Hub
+page's names looked for in docs/ as well:
+
+  • the README's link to a page or to a
+    heading that is not there, a heading
+    of the page renamed, the page's link
+    back wrong or written as from the top
+    folder, and one within the README or
+    the Unraid guide wrong                → killed by test_every_link_in_a_
+                                            guide_leads_somewhere
+  • every link to the page taken out of
+    the README                            → killed by test_the_readme_leads_to_
+                                            every_page_of_its_detail
+  • hard links left out of the links at
+    the README's top, or a section out of
+    those at the page's                   → killed by test_a_guide_starts_with_
+                                            a_link_to_each_of_its_sections
+  • a Settings page, or a section of one,
+    by a name it does not have            → killed by test_every_settings_page_
+                                            a_guide_names_exists
+  • a setting by another name, and a wrong
+    default for one or for two at once    → killed by test_the_pages_give_
+                                            settings_the_names_and_defaults_
+                                            they_have
+  • a setting or an integration's switch
+    taken out of the page, and a setting
+    renamed in the app alone              → killed by test_every_setting_that_
+                                            decides_what_happens_to_a_file_is_
+                                            in_a_guide
+  • docs/ added to publish.yml's filter   → killed by test_a_change_to_nothing_
+                                            in_the_image_does_not_publish
+
+Not claimed: most settings renamed in the app are caught by test_setting_refs.py
+or test_change_log.py as well. Not seen: a section named wrongly but beginning
+with another's name, "Plex Backlog" for "Plex Analyze Backlog", as what follows
+a name can be prose. The 47 older mutants of this file that aim at the README,
+at the Docker Hub page or at a test changed since were run again then, 47
+killed. The README's Metadata section and the list pasted into the Docker Hub
+page were aimed at docs/features.md, where their text now is.
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
 import ast
 import importlib
 import json
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -169,6 +211,10 @@ def _read(name):
     if not path.exists():
         pytest.skip(f"{name} not present in this checkout")
     return path.read_text()
+
+
+# The README's detail, on pages of its own.
+_DOCS_PAGES = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").glob("*.md"))
 
 
 # ── The trap ─────────────────────────────────────────────────────────────────
@@ -694,7 +740,8 @@ def _starts_with_one_of(text, names):
 
 
 @pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md",
-                                  ".github/ISSUE_TEMPLATE/bug_report.md"])
+                                  ".github/ISSUE_TEMPLATE/bug_report.md",
+                                  *_DOCS_PAGES])
 def test_every_settings_page_a_guide_names_exists(name):
     """
     The README sent readers to a Danger Zone page and the bug report template
@@ -1560,6 +1607,7 @@ def test_every_file_the_image_is_built_from_publishes_it(empty_globstar_dir):
     "README.md",
     "DOCKERHUB.md",
     "UNRAID_DEPLOYMENT.md",
+    "docs/features.md",
     "tests/README.md",
     "tests/test_deployment_config.py",
     "docker-compose.yml",
@@ -1668,9 +1716,14 @@ def test_docker_hub_can_show_its_whole_page():
         f"the first 25,000. Shorten it, and link to the README for the rest")
 
 
-def _leads_somewhere(link):
-    """Whether a link on the page can be followed from Docker Hub, as far as
-    this checkout can tell."""
+def _links(name):
+    return [a or b for a, b in
+            re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', _prose(name))]
+
+
+def _leads_somewhere(link, page=_DOCKERHUB_PAGE):
+    """Whether a link on a page can be followed, as far as this checkout can
+    tell: from Docker Hub on the page it shows, from GitHub on any other."""
     address, _, anchor = link.partition("#")
     ours = re.fullmatch(
         rf"(?:{re.escape(_REPOSITORY)}/blob/main"
@@ -1681,9 +1734,12 @@ def _leads_somewhere(link):
     elif address == _REPOSITORY:
         name = "README.md"          # which GitHub shows on the front page
     elif not address:
-        name = _DOCKERHUB_PAGE
+        name = page
+    elif page != _DOCKERHUB_PAGE and "://" not in address:
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(page), address))
     else:
-        return address.startswith("https://") and "/user-attachments/" not in address
+        return address.startswith("https://") and (
+            page != _DOCKERHUB_PAGE or "/user-attachments/" not in address)
     return (ROOT / name).is_file() and (
         anchor in ("", "readme") or anchor in map(_anchor, _headings(name)))
 
@@ -1699,9 +1755,7 @@ def test_every_link_on_the_docker_hub_page_leads_somewhere():
     address by itself is "not found" to anyone not signed in to GitHub. The
     page links to the README's screenshots, which the video is below.
     """
-    text = _prose(_DOCKERHUB_PAGE)
-    links = [a or b for a, b in
-             re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', text)]
+    links = _links(_DOCKERHUB_PAGE)
     assert links, "found no links, so this checks nothing"
 
     dead = sorted({link for link in links if not _leads_somewhere(link)})
@@ -1777,13 +1831,13 @@ def test_the_docker_hub_page_gives_names_as_the_readme_does():
     """
     What the page puts in bold or in code is what someone looks for in the
     app or types: a setting, a button, a path, a variable, a command. Each
-    has to be in the README, letter for letter, and so do the recycle bin's
-    limits.
+    has to be in the README or a page of its detail, letter for letter, and so
+    do the recycle bin's limits.
     """
     def plain(text):
         return " ".join(re.sub(r"[*`]", "", text).split())
 
-    readme = plain(_read("README.md"))
+    readme = plain("\n".join(map(_read, ["README.md", *_DOCS_PAGES])))
     found = re.findall(r"`([^`]+)`|\*\*(.+?)\*\*|\b(\d+ ?(?:days|GB))\b",
                        _prose(_DOCKERHUB_PAGE))
     code, bold, limits = ({plain(name) for name in kind if name} for kind in zip(*found))
@@ -1793,3 +1847,103 @@ def test_the_docker_hub_page_gives_names_as_the_readme_does():
     unknown = sorted(name for name in code | bold | limits if not re.search(
         rf"(?<![\w/-]){re.escape(name)}(?![\w/-])", readme))
     assert not unknown, f"on the Docker Hub page and not in the README: {unknown}"
+
+
+# ── The README and its detail ──────────────────────────────────────────────
+#
+# The README says what a feature does in a line or two and leaves the rest to
+# a page in docs/. These keep the two together, and the pages to the app: what
+# is moved out of the README is only of use while it can be found.
+
+@pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md", *_DOCS_PAGES])
+def test_every_link_in_a_guide_leads_somewhere(name):
+    """
+    A heading renamed at one end leaves the link at the other opening the
+    page at its top, which looks right to whoever renamed it.
+    """
+    links = _links(name)
+    assert links, f"found no links in {name}, so this checks nothing"
+
+    dead = sorted({link for link in links if not _leads_somewhere(link, name)})
+    assert not dead, f"dead in {name}: {dead}"
+
+
+def test_the_readme_leads_to_every_page_of_its_detail():
+    """A page nothing links to is one that nobody reading on GitHub finds."""
+    assert _DOCS_PAGES, "docs/ holds no pages, so this checks nothing"
+    linked = {link.partition("#")[0] for link in _links("README.md")}
+    unlinked = sorted(set(_DOCS_PAGES) - linked)
+    assert not unlinked, f"not linked from the README: {unlinked}"
+
+
+@pytest.mark.parametrize("name", ["README.md", *_DOCS_PAGES])
+def test_a_guide_starts_with_a_link_to_each_of_its_sections(name):
+    """
+    The README explained hard links under First-time configuration, 29 screens
+    down on a phone, and it took the browser's search to see that it said
+    anything of them.
+    """
+    text = _prose(name)
+    top = text[:text.index("\n## ")]
+    linked = set(re.findall(r"\]\(#([^)\s]+)\)", top))
+    sections = [s for s in re.findall(r"^## (.+)$", text, re.M) if s != "License"]
+    missing = [s for s in sections if _anchor(s) not in linked]
+    assert not missing, f"not linked from the top of {name}: {missing}"
+
+
+def _settings_lines():
+    """The lines of the pages in docs/ that name the settings behind a
+    feature: "Setting: **Remove Cover Art**, on by default."."""
+    lines = [line for name in _DOCS_PAGES
+             for line in re.findall(r"^Settings?: .+$", _read(name), re.M)]
+    assert lines, "no page in docs/ names a setting, so this checks nothing"
+    return lines
+
+
+def test_the_pages_give_settings_the_names_and_defaults_they_have():
+    """
+    The README had one as Keep Forced Subtitles, which the Settings page
+    calls Always Keep Forced Subtitles. A default is what a reader goes by
+    before installing, and nothing held one to the app.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+    from app.database.session import DEFAULT_APP_SETTINGS
+
+    default = {f["label"]: DEFAULT_APP_SETTINGS[f["key"]] for f in SETTINGS_SCHEMA}
+    lines = "\n".join(_settings_lines())
+    named = {name for name in re.findall(r"\*\*([^*\n]+)\*\*", lines)
+             if not name.startswith("Settings →")}
+    unknown = sorted(named - set(default))
+    assert not unknown, f"not settings the app has: {unknown}"
+
+    # "**A**, on by default" and "**A** and **B**, both off by default".
+    said = []
+    for one, two, both, state in re.findall(
+            r"(?:\*\*([^*\n]+)\*\* and )?\*\*([^*\n]+)\*\*, (both )?(on|off) by default", lines):
+        said += [(name, state) for name in ((one, two) if both else (two,))]
+    assert said, "no page gives a default, so this checks nothing"
+    values = {"on": (True,), "off": (False, "off", "never")}
+    wrong = [f"{name} is not {state}, it is {default[name]!r}"
+             for name, state in said if default[name] not in values[state]]
+    assert not wrong, wrong
+
+
+def test_every_setting_that_decides_what_happens_to_a_file_is_in_a_guide():
+    """
+    The Settings page explains each one, to someone who has Remuxarr running.
+    20 of these 38 were named in no guide, among them the ones for several
+    jobs at once, the default audio track and an MP4's fast start. What an
+    integration needs once it is on (an address, a key) is left out.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+
+    pages = _settings_pages()
+    groups = {group for page in ("Library & Processing", "Worker", "Recycle Bin")
+              for group in pages[page]}
+    needed = [f["label"] for f in SETTINGS_SCHEMA
+              if f["group"] in groups or f["key"].endswith("_enabled")]
+    assert len(groups) > 3 and needed, "found no settings, so this checks nothing"
+
+    guides = "\n".join(map(_read, ["README.md", "UNRAID_DEPLOYMENT.md", *_DOCS_PAGES]))
+    missing = [label for label in needed if f"**{label}**" not in guides]
+    assert not missing, f"in no guide: {missing}"

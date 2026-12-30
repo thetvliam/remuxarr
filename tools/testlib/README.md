@@ -171,7 +171,7 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     leaving out the AC3 the add makes, reported under this number too:
     there every lost tag is a finding, as Forge copies each track into the
     same container. Only this tool checks track tags; the worker checks the
-    file's own (see the main README), and check 30 shows that it did.
+    file's own (see docs/features.md), and check 30 shows that it did.
 27. Every kept video stream keeps its Dolby Vision configuration record,
     field for field, and so does the file after an AC3 Forge add, its undo
     and a revert, each reported under this number. The record (an MP4's

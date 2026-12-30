@@ -6,22 +6,71 @@
 [![GHCR](https://img.shields.io/badge/ghcr.io-thetvliam%2Fremuxarr-blue?logo=github)](https://github.com/thetvliam/remuxarr/pkgs/container/remuxarr)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr library for better playback - **without ever re-encoding video.** It removes the audio and subtitle tracks you don't want, extracts text subtitles to SRT files beside the video, fixes missing or wrong language tags, and repackages MKV, AVI, TS and FLV files as MP4 for direct play when everything kept already fits, all by lossless stream copy with FFmpeg and MKVToolNix. Every planned change can be previewed, each output is checked before it replaces your file, and with Revert to Original on a processed file can be put back.
+A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr library for better playback - **without ever re-encoding video.**
 
-**At a glance**
+It removes the audio and subtitle tracks you don't want, saves text subtitles as SRT files beside the video, fixes missing or wrong language tags, and repackages MKV, AVI, TS and FLV files as MP4 for direct play when everything kept already fits. All of it is lossless stream copy, with FFmpeg and MKVToolNix.
 
-- **Language rules** - keep the languages you choose, regional entries such as es-419 or en-GB included, and optionally the original-language audio Sonarr or Radarr records.
-- **Direct play** - MKV, AVI, TS/M2TS and FLV files become MP4 when the video, audio and everything else kept already fit (Prefer MP4 Container, on by default). Otherwise the container stays, and unwanted tracks still go.
-- **Subtitles to SRT** - kept text subtitles are extracted beside the video, on by default. An SRT already there, from Bazarr say, is not overwritten by default. Latin American Spanish and Simplified or Traditional Chinese are named as such (`Movie.es-419.srt`, `Movie.zh-Hans.srt`, `Movie.zh-Hant.srt`) when the file says so, unless the video's own name contains that region's letters (`Enchanted` holds `hant`), which makes Sonarr and Radarr misread it. Other regions are left out, as Jellyfin, Sonarr or Radarr would lose the language.
-- **Matroska kept whole** - a job that keeps a file Matroska keeps a language's region, chapter editions and tags that FFmpeg would drop.
-- **Checked before replacing** - an output that would lose the file's own tags, beyond any you chose to drop, or its Dolby Vision is refused, and the original kept. The same goes when part of the original could not be read, as on a failing disk, or when the output lacks a track it should hold.
-- **Leaves things alone** - phone and camera recordings, extras and Plex's optimised versions are skipped, and a processed file keeps its owner and permissions.
-- **Review, not guesswork** - ambiguous files wait for your decision, resolvable in bulk or by a standing policy, and Audio Language Review corrects mistagged tracks across the library.
-- **Preview and undo** - dry run is on by default, and Revert to Original (off by default, needs a volume) puts a processed file back.
-- **AC3 Forge** - adds an AC3 5.1 track for older receivers, made from the AAC 5.1 one, which stays. On files you pick, with an undo. It is the one thing that encodes.
-- **Sonarr, Radarr and Plex** - reacts to imports and upgrades by webhook, translates paths between them, and refreshes Plex after each job.
+Every planned change can be previewed, each new file is checked before it replaces yours, and a processed file can be put back if you turn that on.
 
----
+**On this page:** [Features](#features) · [What it doesn't do](#what-it-doesnt-do) · [Screenshots](#screenshots) · [Why this exists](#why-this-exists) · [MP4 conversion](#what-a-conversion-to-mp4-keeps-and-loses) · [Installation](#installation) · [First-time configuration](#first-time-configuration) · [Hard links and seeding](#hard-links-and-seeding) · [Sonarr and Radarr](#connecting-sonarr-and-radarr) · [Reverting](#reverting-a-processed-file) · [Development](#development)
+
+**More:** [Features in detail](docs/features.md) · [Unraid guide](UNRAID_DEPLOYMENT.md) · [Help and bug reports](https://github.com/thetvliam/remuxarr/issues)
+
+## Features
+
+This is the short list. [Features in detail](docs/features.md) says how each one works and names its settings.
+
+### Tracks and languages
+
+- **Keep the languages you choose** - audio and subtitle tracks in any other language are removed. A region can be part of it, such as es-419 or en-GB.
+- **Original language audio** - optionally keep the audio a film or series was made in, as Sonarr or Radarr records it.
+- **Fix language tags** - have missing ones filled in or put to you as a question, and correct wrong ones in bulk.
+- **Tracks with no language** stay, unless you have them removed from files that have a language you keep.
+
+### Subtitles
+
+- **Saved as SRT** - text subtitles you keep become SRT files beside the video. One already there, from Bazarr say, is not overwritten.
+- **Forced subtitles** are kept in every language.
+- **Image-based subtitles**, and styled ones that use fonts inside the file, can't become an SRT without losing something. You decide, file by file or with a rule.
+
+### Playback
+
+- **MP4 for direct play** - MKV, AVI, TS and FLV files become MP4 when everything kept already fits. [What that keeps and loses](#what-a-conversion-to-mp4-keeps-and-loses)
+- **Fast start** - an MP4's index goes at the front, so it can start playing before the whole file has arrived.
+- **Cover art** embedded in the video is removed, as some players transcode a file that has it.
+- **AC3 Forge** adds an AC3 5.1 track for older receivers, on files you pick, with an undo. It is the one thing that encodes.
+
+### Downloads, Sonarr, Radarr and Plex
+
+- **Sonarr and Radarr** - files are processed as they are imported. One button adds the webhook for you.
+- **Hard links and seeding** - a file hard-linked to a download can wait until that download is gone, so it doesn't take its space twice. [How it works](#hard-links-and-seeding)
+- **Unfinished copies** wait until the copy is over.
+- **Plex** can be refreshed after each job.
+
+### Safe with your files
+
+- **Dry run** is on by default, so the first scan only shows you what would happen.
+- **Checked before replacing** - a new file that lacks a track, one of the file's own tags or its Dolby Vision is refused, and the original stays.
+- **Never left silent** - a file always keeps at least one audio track, whatever its language.
+- **Revert** can put a processed file back. It is off by default. [How it works](#reverting-a-processed-file)
+- **Left alone** - phone and camera recordings, trailers and other extras, and anything you exclude.
+- **Owner and permissions** are kept, [with one exception](docs/features.md#owner-and-permissions).
+
+### Day to day
+
+- Scheduled scans, several jobs at once, pause and abort, and a live log.
+- Email when a job fails.
+- Backup and restore of your settings, or of the whole database.
+- A choice of light and dark themes.
+
+### What it doesn't do
+
+- **Transcode a file to make it fit.** One with DTS audio, say, stays in its container, and only the tracks you don't want go.
+- **Turn image-based subtitles into text.** PGS and VobSub can be kept or removed.
+- **Replace a backup.** Revert keeps removed tracks for 7 days unless you change that, and some files can't be reverted.
+- **Ask for a login.** Anyone who can open the web page can use it, so keep it on your own network.
+- **Tell Jellyfin or Emby about changes.** Plex is the only media server it refreshes.
+- **Run on ARM.** The image is for x86-64 only.
 
 ## Screenshots
 
@@ -105,48 +154,15 @@ A Dockerized tool for Unraid (and any Docker host) that tidies a Sonarr/Radarr l
   </tr>
 </table>
 
----
-
 [![Watch the demo video]](https://github.com/user-attachments/assets/14579abe-7f3f-4005-8a11-0a6d3c5ba7f5)
-
----
 
 ## Why this exists
 
-Most media coming out of Sonarr/Radarr carries far more than you actually need - five or six audio languages, subtitle tracks for every region, sometimes a container your TV or Plex client doesn't handle as cleanly as it could. Re-encoding to "fix" this wastes CPU, time, and quality for no benefit, since the video itself was already fine.
+Most media coming out of Sonarr/Radarr carries far more than you actually need - five or six audio languages, subtitle tracks for every region, sometimes a container your TV or Plex client doesn't handle as cleanly as it could. Re-encoding to "fix" this wastes CPU, time, and quality for no benefit, since the video itself was already fine. Remuxarr only ever touches what's cheap and lossless to touch.
 
-Remuxarr only ever touches what's cheap and lossless to touch:
-
-- **Container remuxing** - MKV, AVI, TS or FLV → MP4 when every track it keeps is already MP4-compatible, so no video re-encode is ever needed for this. What a conversion keeps and loses is below the Features list.
-- **Track filtering** - drops audio/subtitle tracks outside your kept languages, using stream copy, never transcoding anything to do it.
-- **Undefined tracks** - a track with no language (`und`) is kept, as it may be the only one worth having. **Remove Undefined Audio** and **Remove Undefined Subtitles**, both off by default, remove it from a file that has a language you keep, or only from one that has every language you keep (**Settings → Library & Processing → Audio / Subtitles**). A commentary, or a forced subtitle, does not count as a language being there.
-- **Cover art** - removes the cover image embedded in a video file, as some players transcode a file that has one instead of playing it directly (Plex on Fire TV was reported to), and most media servers fetch their own artwork. That includes a cover another tool turned into a second video track. Turn Remove Cover Art off (it is on by default) if you use embedded covers. Fonts and other attachments stay, and so does the cover of a file with no video.
-- **Original language audio** - optionally keeps the audio a film or series was made in, as Sonarr or Radarr records it, alongside your kept languages or instead of them (**Settings → Library & Processing → Audio**).
-- **Metadata correction** - fixes missing (`und`) language tags, and can correct *wrong* ones too (e.g. a track mistagged in a completely different language than what's actually spoken). Audio and subtitles are controlled separately, so you can tag undefined audio automatically while holding undefined subtitles for a decision, or the reverse (**Settings → Library & Processing → Metadata**).
-
-Nothing is ever re-encoded - not video, not audio, under any setting, for any reason. That's not a preference here - it's the entire point of the project. (If you specifically need AAC 5.1 → AC3 for an older AV receiver's bitstream passthrough, that's a deliberate, reviewable, undoable operation in AC3 Forge - never something the main pipeline does automatically to every matching file.)
+Nothing is ever re-encoded - not video, not audio, under any setting, for any reason. That's not a preference here - it's the entire point of the project. The one thing that encodes is AC3 Forge, which makes an AC3 track for an older receiver: on files you pick, and never automatically.
 
 This application was generated entirely using Claude. I acted as the architect, prompt engineer, and primary tester to solve a specific problem for myself, and wanted to share the functional result with the open-source community!
-
-## Features
-
-- **Automatic library scanning** - full probe on first sight, fast delta (size/mtime) scans afterward.
-- **Leaves your own recordings alone** - a video from a phone or a camera is skipped whatever the settings, with the reason in History: Remuxarr is for downloaded films and series, and processing a recording would cost it what a download does not have, such as an iPhone video's metadata tracks or a phone's device tag. An MP4, M4V or MOV file counts as one when it has a data track of the kind cameras write, a GPS location, a device tag or a camera's file brand, which every QuickTime `.mov` has. A recording with none of these, such as one an editor or a messaging app has rewritten, looks like any download and is processed like one.
-- **Keeps what only Matroska holds** - a job that keeps a file Matroska writes it with FFmpeg, which drops a language's region (es-419 and es-ES both become plain Spanish), chapter editions after the first, nested chapters, a chapter's names in other languages, tags above or below the film's own level, all but the last of a tag given more than once (two genres), and the file's own title where a tag gives another. When a file holds any of these and the job keeps them, it writes the file with MKVToolNix's mkvmerge instead, which keeps them, and puts back the date the file says it was made. A file mkvmerge would change in other ways, such as one with a track tagged `fra`, which it writes as `fre`, or a subtitle that is not UTF-8, stays with FFmpeg, and anything unexpected in mkvmerge's output sends the job back to FFmpeg; MKVToolNix's mkvpropedit then puts all of these back. AC3 Forge always writes with FFmpeg and puts them back the same way, after an add and after an undo, and gives the new AC3 track the region of the track it was made from. Where they cannot be put back, such as without MKVToolNix, the file is written as FFmpeg leaves it, except one whose chapters set the order it plays in, which is left as it was.
-- **Never drops a file's own tags or its Dolby Vision unless told to** - before a processed file replaces the original, its tags are compared with the original's, and so is what marks its video as Dolby Vision: if any would be lost, the original is kept and History names what would have gone. A blank tag is not counted, and neither is a change to a tag's line breaks alone, as putting tags back with MKVToolNix turns Windows ones into plain ones. AC3 Forge is checked the same way. Tags FFmpeg cannot write into an MP4, such as an IMDB ID in a Matroska, or the second of two genres, as it writes one value for a name, are found before any job runs, and **Tags an MP4 Can't Hold** decides what happens to a file Prefer MP4 Container would convert: left as it is (the default), converted without them, or kept in its container with its unwanted tracks still removed. A file already MP4 keeps its own tags byte for byte: those FFmpeg cannot write, such as an iTunes-tagged MP4's content rating and cast, a second genre or an episode number above 255, are put back once it has written the file, after a job, an AC3 Forge run or a revert. One with tags that cannot be put back is always left as it is: tags stored another way (QuickTime metadata keys), iTunes's record of the samples to skip in its audio (`iTunSMPB`), or more than 100,000 bytes of them. So is one that would lose the date it says it was made.
-- **Keeps who owns a file** - what a job, a revert or AC3 Forge writes keeps the owner, group and permissions of the file it came from, and a subtitle extracted beside a file takes the file's, so a program running as that user, such as Plex or Sonarr, can still change it. Giving a file to its owner needs root, which the image runs as unless `PUID` and `PGID` are set. Run as another user, through them or `--user`, Remuxarr still keeps the permissions, but a file that belonged to someone else then belongs to that user and the log says so.
-- **Leaves extras alone** - trailers, featurettes and other extras named the way Plex or Jellyfin expect, and Plex's optimised versions, are skipped by default, and your own exclude patterns keep Remuxarr away from any other folder or file. Always Include brings back any file either of them catches that you do want processed.
-- **Can wait for seeding downloads** - with Hold Hard-Linked Files on, a file that is hard-linked to a download waits in the queue until that link is gone, so it does not take its space twice.
-- **Waits for a copy to finish** - a file found while it is still being copied into the library stays in the queue until the copy is over, and the others go ahead. One that does not say how long it is, such as a TS or an AVI, is processed once it has been left alone for 30 seconds, and one whose copy broke off once it has been for 10 minutes. AC3 Forge does not add to such a file.
-- **Sonarr / Radarr webhook integration** - reacts to imports and upgrades directly, with automatic path translation between how each *arr sees files and how Remuxarr does. It can add its webhook in each for you.
-- **Plex integration** - refreshes affected library sections after every job. A separate, opt-in backlog can additionally verify Plex's own metadata and force an explicit re-analyze on the rare files Plex's own maintenance misses - most installs won't need this turned on, and Settings → Integrations → Plex Analyze Backlog, shown once Plex is on, says why.
-- **AC3 Forge** - adds an AC3 5.1 track for older receivers, made from the AAC 5.1 one, which stays. On files you pick, with an undo. Separate from the main pipeline and never automatic; see Screenshots above. It offers no AVI, as FFmpeg cannot copy AAC sound from one AVI into another at the right times, no FLV, as Remuxarr cannot write one, and no MP4 or TS with a track FFmpeg cannot write into one, such as closed captions (CEA-608) or a Blu-ray's PGS subtitles. Dolby Vision is kept, as in a job; video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
-- **Manual review, with bulk resolution** - ambiguous files are held for a human decision rather than guessed at, resolvable in bulk or by a standing policy (Settings → Library & Processing → Subtitles); see Screenshots above. While they wait they are listed in the queue as well, marked REVIEW.
-- **Audio Language Review** - search-and-bulk-correct tool for tracks that have a *wrong* language tag rather than a missing one (common with some release groups) - confirm it's actually correct, or set the right language on every matching track at once. Your answers wait beside their tracks until you press **Apply**, which carries out the audio and the subtitle ones together, so a whole backlog can be answered first and a file with several untagged tracks is processed once. A track you name in a language Keep Audio Languages doesn't hold is then removed, as a track tagged that way would be, and the next Re-check Scanned Files applies a change to the keep list to tracks you have already named. Subtitle Language Review, for untagged subtitles, does the same with Keep Subtitle Languages, and Keep Forced Subtitles still keeps a forced one. A subtitle already extracted to a file beside the video is deleted when you name it in a language the list doesn't keep. With revert on, a revert brings the track back inside the video, and a file you have changed since its job wrote it is renamed instead.
-- **Dry run mode** - see every planned action across your whole library before anything real is touched. **On by default** for a fresh install - see First-time configuration below.
-- **Revert to original** - keeps the audio and subtitle tracks a job removed, and what it changed of the rest, so a processed file can be put back with the tracks it had, their languages, titles and flags, in its original container. Off by default and needs a volume mounted; see Reverting a processed file below.
-- **Email notifications** - on job failure, with a circuit breaker so a bad setting doesn't flood your inbox.
-- **Scheduled scans**, **manual and orphaned-file cleanup**, **abort/pause controls**, and a live log viewer, all from the web UI.
 
 ## What a conversion to MP4 keeps and loses
 
@@ -200,7 +216,7 @@ services:
 
       # Optional: your finished downloads, watched so that a file held for
       # a download still seeding is released once that is deleted. See
-      # "Hard links" below.
+      # "Hard links and seeding" below.
       # - /path/to/your/downloads:/downloads:ro
 
     environment:
@@ -326,12 +342,6 @@ The bundled `docker-compose.yml` builds the image locally rather than pulling it
 
 ## First-time configuration
 
-**Hard links.** Everything Remuxarr writes - a job, a revert, AC3 Forge - puts a new file in place of the old one, even when the name stays the same. If your downloads are hard-linked into the library so that a torrent keeps seeding, the link is broken: the seeding copy stays exactly as it was, and the two then take their space twice.
-
-To wait for the download instead, turn on **Hold Hard-Linked Files** in **Settings → Library & Processing → Library** (off by default). A file with another hard link then stays in the queue, marked HELD, and is processed once the other link is gone. It stays held for as long as any other name for the file exists, so two linked copies inside your library, or a backup made with hard links, hold it until one of them goes. A link made while a job is already running is not noticed. AC3 Forge refuses to add a track to such a file until then. Reverting a file or undoing an AC3 Forge run, which you start yourself, still goes ahead and breaks the link.
-
-A scan releases a held file whose other link has gone. To have it released within seconds of the download being deleted instead, map your downloads folder into the Remuxarr container (read-only is enough) and add it to **Downloads Folders**, just below that setting, as a container-side path such as `/downloads`. It is watched only while something is held, along with the folders inside it, and none of your files is read on a timer. On an ordinary Linux disk the held files can be watched directly, and you can leave it empty. On an Unraid user share it is needed, and the download client's container has to reach its downloads through `/mnt/user` too: a deletion made through `/mnt/cache` or `/mnt/disk1`, or on another machine, is not reported and waits for a scan. If the folder cannot be watched, the log says why.
-
 Everything from here happens in the web UI, not in any config file:
 
 1. Go to **Settings → Library & Processing → Library** and set your scan paths - this is empty on a fresh install, deliberately, so nothing happens until you point it at your actual library. Use the container-side paths (e.g. `/media/movies`, `/media/tv`), not your host paths. Trailers and other extras are skipped by default; anything else Remuxarr should leave alone goes in **Exclude Patterns** on the same page, and anything those catch that you do want processed goes in **Always Include**.
@@ -340,6 +350,23 @@ Everything from here happens in the web UI, not in any config file:
 4. Review the **Dry Run** tab. Once the planned actions look right, turn dry run off in **Settings → Worker** and scan again. Turning it off starts nothing by itself: the previews stay previews, and the next scan queues those files for real. To try a single file first, turn dry run off, open the file in the Dry Run tab and press **Process Now**.
 5. **Auto-start is on by default**, meaning files are processed as soon as that scan queues them. If you'd rather review the queue before anything runs, turn this off in **Settings → Worker** first, and press **Resume** when you're ready.
 6. Plex, email and the Sonarr/Radarr rescan are all off by default. Each has a switch, under **Settings → Integrations** or, for email, **Settings → Notifications**, and shows the rest of its settings once that is on. To have Sonarr and Radarr send each import straight to Remuxarr, see Connecting Sonarr and Radarr below.
+
+## Hard links and seeding
+
+Everything Remuxarr writes is a new file, even under the same name. If your downloads are hard-linked into the library so that a torrent keeps seeding, processing a file breaks its link: the seeding copy stays exactly as it was, and the two then take their space twice.
+
+**To wait for the download instead,** turn on **Hold Hard-Linked Files** in **Settings → Library & Processing → Library** (off by default). A file with another hard link then stays in the queue, marked HELD, and is processed once the other link is gone.
+
+**When it is released.** On an ordinary Linux disk, within seconds of the download being deleted. Anywhere else, at the next scan.
+
+**On an Unraid user share** it can be released within seconds too. Map your downloads folder into the container (read-only is enough), and add it to **Downloads Folders**, just below that setting, as a container-side path such as `/downloads`. Both containers have to reach the downloads through `/mnt/user`: a deletion made through `/mnt/cache` or `/mnt/disk1`, or on another machine, still waits for a scan.
+
+**Good to know**
+
+- Any other name for the file holds it, such as a second copy linked inside your library, or a backup made with hard links.
+- AC3 Forge refuses such a file until the link is gone. A revert or an AC3 Forge undo, which you start yourself, goes ahead and breaks the link.
+
+[The finer points](docs/features.md#hard-links) are on the features page.
 
 ## Connecting Sonarr and Radarr
 
@@ -483,7 +510,8 @@ are only Nero's `chpl` atom gains a QuickTime chapter track from a job or an
 AC3 Forge run, as FFmpeg writes chapters in both forms and has no option to
 leave the track out, and a revert or an undo keeps that track. A phone's or
 camera's own recording never gets this far: it is left as it is, and AC3
-Forge does not offer it (see Features).
+Forge does not offer it (see
+[Phone and camera recordings](docs/features.md#phone-and-camera-recordings)).
 
 ## Development
 
