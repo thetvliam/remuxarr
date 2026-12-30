@@ -80,7 +80,7 @@ from app.core.probe import (
 from app.core.recycle import SIDECAR_SUFFIX, recycle_dir_status
 from app.core.revert import build_manifest, match_streams, positional_pairs
 from app.core.revert_restore import revert_blocked_reason, unwritable_reason
-from app.core.subprocess_runner import unread_input
+from app.core.subprocess_runner import AT_FAULT, unread_input
 
 logger = logging.getLogger(__name__)
 
@@ -310,7 +310,7 @@ async def _run(cmd: list[str]) -> None:
     # whole one.
     unread = unread_input(cmd, (stderr or b"").decode(errors="replace").splitlines())
     if unread:
-        raise _Unavailable(unread)
+        raise _Unavailable(f"{unread}. {AT_FAULT}")
 
 
 def _located_in_inputs(manifest: dict) -> list[tuple[dict, tuple[int, int]]]:

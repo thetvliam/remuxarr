@@ -188,11 +188,20 @@ def packet_count(stream: dict) -> int | None:
     """
     How many packets a Matroska track holds, as the program that wrote it
     counted them, from ffprobe's view of the track; None where it says
-    nothing. mkvmerge writes the count for every track, FFmpeg for none. The
-    tag's name can have a language after it ("NUMBER_OF_FRAMES-eng").
+    nothing. mkvmerge writes the count for every track, FFmpeg for none.
     """
+    return _statistic(stream, "NUMBER_OF_FRAMES")
+
+
+def byte_count(stream: dict) -> int | None:
+    """The same for the bytes in them."""
+    return _statistic(stream, "NUMBER_OF_BYTES")
+
+
+def _statistic(stream: dict, statistic: str) -> int | None:
+    """The tag's name can have a language after it ("NUMBER_OF_FRAMES-eng")."""
     for name, value in (stream.get("tags") or {}).items():
-        if name.split("-", 1)[0] == "NUMBER_OF_FRAMES" and value.isdecimal():
+        if name.split("-", 1)[0] == statistic and value.isdecimal():
             return int(value)
     return None
 

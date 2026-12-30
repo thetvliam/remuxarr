@@ -41,6 +41,7 @@ which test_timeout_logging.py covers.
 import asyncio
 import hashlib
 import http.server
+import logging
 import os
 import shutil
 import subprocess
@@ -62,8 +63,9 @@ from tests.test_quicktime_files import _WS, _run_job, needs_ffmpeg
 # assignment: pyflakes reads an imported fixture as unused.
 rig = _qt.rig
 
-MESSAGE = ("Film.{} could not be read to its end (Input/output error), so nothing was "
-           "replaced. The disk or the network share it is on may be at fault.")
+UNREAD = "Film.{} could not be read to its end (Input/output error)"
+AT_FAULT = "The disk or the network share it is on may be at fault."
+MESSAGE = f"{UNREAD}, so nothing was replaced. {AT_FAULT}"
 
 
 # ── A read that fails half way ───────────────────────────────────────────────
@@ -210,7 +212,7 @@ def test_ffmpeg_exits_0_with_half_the_film_and_says_so(tmp_path, reads, suffix):
 
     assert run.returncode == 0
     assert 0 < _frames(out) < 90, "the whole film was read, so this shows nothing"
-    assert unread_input(cmd, run.stderr.splitlines()) == MESSAGE.format(suffix[1:])
+    assert unread_input(cmd, run.stderr.splitlines()) == UNREAD.format(suffix[1:])
 
 
 # ── Whole jobs ───────────────────────────────────────────────────────────────
@@ -300,14 +302,17 @@ def test_a_film_with_damage_in_it_is_processed_as_before(rig):
 # ── The track a revert point stores ──────────────────────────────────────────
 
 @needs_ffmpeg
-def test_no_revert_point_is_made_with_half_a_track(rig, reads):
+def test_no_revert_point_is_made_with_half_a_track(rig, reads, caplog):
     """It would be given back as the whole one. The job goes on without a
-    point, as after any other reason none could be made."""
+    point, as after any other reason none could be made, and replaces the
+    film, so the log must not say that nothing was replaced."""
     film = _film(rig.library / "Film.mkv")
     reads(film, writing="recycle")
 
-    _run_job(rig, film)
+    with caplog.at_level(logging.WARNING, logger="app.core.revert_capture"):
+        _run_job(rig, film)
 
+    assert caplog.text.rstrip().endswith(f"— {UNREAD.format('mkv')}. {AT_FAULT}")
     assert _outcome(rig) == ("success", None)
     assert _frames(film) == 96
     assert _points(rig) == [] and _files(app_settings.RECYCLE_DIR) == []
@@ -323,7 +328,9 @@ def test_a_job_that_needs_a_point_stops_there(rig, reads):
     _run_job(rig, film)
 
     status, error = _outcome(rig)
-    assert status == "failed" and MESSAGE.format("mkv") in error
+    assert status == "failed"
+    assert error == (f"No revert point could be recorded: {UNREAD.format('mkv')}. {AT_FAULT} "
+                     f"(Fail Jobs That Cannot Be Reverted is on)")
     assert _files(rig.library) == ["Film.mkv"] and _sha(film) == before
 
 
@@ -384,7 +391,7 @@ def test_half_a_cover_is_not_copied_out(tmp_path, reads):
     data, image = film.read_bytes(), cover.read_bytes()
     reads(film, upto=(data.index(image) + len(image) // 2) / len(data))
 
-    assert asyncio.run(copy_cover_out(str(film), 3, str(half))) == MESSAGE.format("mp4")
+    assert asyncio.run(copy_cover_out(str(film), 3, str(half))) == UNREAD.format("mp4")
 
 
 # ── The message ──────────────────────────────────────────────────────────────

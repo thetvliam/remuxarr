@@ -28,9 +28,9 @@ from app.core.subprocess_runner import (
     STAGING_ACTION,
     StagedOutput,
     cleanup_temp_file,
-    count_packets,
     parse_out_time_seconds,
     probe_duration,
+    read_tracks,
     run_staged_subprocess,
     staging_percent,
     subprocess_percent,
@@ -2252,14 +2252,17 @@ async def _put_back_after_ffmpeg(input_path: str, produced: str, decision: Proce
 async def _packets_missing(plan: MkvmergePlan, produced: str,
                            timeout_seconds: float | None) -> str | None:
     """
-    None when mkvmerge's output holds every packet of the tracks the job
-    keeps; otherwise what is wrong, and the job runs through FFmpeg instead.
+    None when mkvmerge's output holds as much of every track the job keeps as
+    FFmpeg reads of it; otherwise what is wrong, and the job runs through
+    FFmpeg instead.
 
     mkvmerge passes over a block it cannot read, exits 0 and says nothing. Of
     120 runs with 4 or 64 KB that could not be read, at a random place, every
     one left packets out and seven gave a warning. FFmpeg says that it could
     not read on (unread_input), so where the block still cannot be read the
-    job fails there, with the film as it was.
+    job fails there, with the film as it was. That is asked here as well as
+    the count: with a block in the last seconds of a film both stop at the
+    same packet.
 
     mkvmerge writes how many packets each track holds into every file it
     makes, so a source it made needs no more than a look at both files' tags.
@@ -2268,8 +2271,13 @@ async def _packets_missing(plan: MkvmergePlan, produced: str,
     counted. Before _finish_mkvmerge_output, whose mkvpropedit can take the
     output's count away with its other tags.
 
-    A film that is only damaged stays with mkvmerge: both read the same
-    packets of 80 damaged at random, but for those mkvmerge warned about.
+    More than FFmpeg reads is no loss. The two read the same of most films
+    that are only damaged, but one wrong byte can cost FFmpeg the rest of a
+    cluster, up to five seconds, where mkvmerge goes on. Of 480 small films
+    damaged at random mkvmerge kept more of 25, and FFmpeg of 9.
+
+    PCM is compared by its bytes. It has no packets of its own, and mkvmerge
+    cuts it anew.
     """
     try:
         probe = await asyncio.get_running_loop().run_in_executor(
@@ -2277,16 +2285,23 @@ async def _packets_missing(plan: MkvmergePlan, produced: str,
     except ProbeError as exc:
         return f"could not be counted: {exc}"
     source = _tracks_of(plan.probe)
-    wrote = [(index, mkvtoolnix.packet_count(stream))
-             for index, stream in zip(plan.kept, _tracks_of(probe).values())]
-    if all(count is not None and count == mkvtoolnix.packet_count(source[index])
-           for index, count in wrote):
+    wrote = list(zip(plan.kept, _tracks_of(probe).values()))
+    counts = [(mkvtoolnix.packet_count(stream), mkvtoolnix.packet_count(source[index]))
+              for index, stream in wrote]
+    if all(count is not None and count == own for count, own in counts):
         return None
-    read = await count_packets(plan.input_path, timeout_seconds)
-    for index, count in wrote:
-        whole = read.get(index, "none")
-        if count != whole:
-            return f"holds {count} packets of track {index}, where FFmpeg reads {whole}"
+    read, unread = await read_tracks(plan.input_path, plan.kept, timeout_seconds)
+    if unread:
+        return f"could not be counted: {unread}"
+    for index, stream in wrote:
+        pcm = (stream.get("codec_name") or "").startswith("pcm_")
+        count = (mkvtoolnix.byte_count if pcm else mkvtoolnix.packet_count)(stream)
+        if count is None or index not in read:
+            return "could not be counted"
+        whole = read[index].size if pcm else read[index].packets
+        if count < whole:
+            return (f"holds {count} {'bytes' if pcm else 'packets'} of track {index}, "
+                    f"where FFmpeg reads {whole}")
     return None
 
 
