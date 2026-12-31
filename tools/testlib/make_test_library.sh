@@ -968,7 +968,16 @@ f71() {  # H.264 with B-frames, as file 59 has it in an AVI -> left as it is, fo
   as_in_avi f71 "71 - h264 from an avi.mkv" --engage allow_avc_in_vfw_mode
 }
 
-for n in $(seq -w 1 71); do
+f72() {  # The same film as an earlier version left it: its English LPCM and PGS copied into a TS by FFmpeg, whole and without a label, beside English and German AC3 -> left as it is, as a job would take both out. No AAC 5.1: a TS keeps no marker on what AC3 Forge adds, which check 21 looks for.
+  local a=(); add a video_in "72 bluray tracks unlabelled"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -i "$A/pgs.sup" -map 0 -map 1 -map 2 -map 1 -map 3 "${H264[@]}" \
+    -c:a ac3 -c:a:2 pcm_bluray -ac 2 -c:s copy \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=eng \
+    -f mpegts -mpegts_m2ts_mode 1 "$A/f72.m2ts"
+  "${FF[@]}" -i "$A/f72.m2ts" -map 0 -c copy -f mpegts "$OUT/72 - bluray tracks unlabelled.ts" 2>/dev/null
+}
+
+for n in $(seq -w 1 72); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

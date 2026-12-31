@@ -2304,7 +2304,8 @@ def _load_job_data(job_id: int):
 
         # Locked from here to the commit of whichever outcome follows, so the
         # answers it is decided from are the ones there are when it is saved.
-        file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media, lock=True)
+        file_info, tracks, analysis_kwargs = _build_analysis_inputs(
+            db, media, lock=True, to_the_end=True)
         decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
 
         if decision.is_manual_review:

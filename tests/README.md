@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4768 tests across 186 test files, plus 1249 frontend tests under
+4821 tests across 187 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -103,6 +103,10 @@ offers no such file.
 subtitles and LPCM sound are the usual case. There FFmpeg did not fail, and each
 job lost them as a success. It holds the table of what FFmpeg can write against
 FFmpeg itself, codec by codec.
+`test_unlabelled_tracks.py` covers a TS that an earlier version wrote such
+tracks into, where they still are with nothing to say so. It is left as it is,
+as the next job took them out. They are told by what their packets hold, in
+films FFmpeg wrote and in ones put together packet by packet.
 `test_lost_tracks.py` covers the count behind both: a finished file that lacks a
 track it was made to keep replaces nothing, whatever lost it. A script in
 FFmpeg's place takes the track out.

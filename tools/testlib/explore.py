@@ -513,6 +513,30 @@ def stream_hashes(path: str, info: dict | None) -> list[str] | None:
     return hashes
 
 
+def unlabelled_bluray(path: str, info: dict | None) -> Counter:
+    """
+    The Blu-ray tracks in a TS that FFmpeg shows as data of no known kind, as
+    a job of an earlier version left them, by what they are (check 43). Told by
+    the first packet: a PGS segment gives its own length, and LPCM comes in
+    frames of one size that each start with it. Worked out here, not taken from
+    app/core/unlabelled_tracks.py, which the check is of.
+    """
+    found: Counter = Counter()
+    if (info or {}).get("format", {}).get("format_name") != "mpegts":
+        return found
+    for s in info["streams"]:
+        if s.get("codec_name") != "bin_data":
+            continue
+        data = subprocess.run(
+            [FFMPEG, "-v", "error", "-nostdin", "-i", path, "-map", f"0:{s['index']}", "-c", "copy",
+             "-frames:d", "1", "-f", "data", "-"], capture_output=True).stdout
+        if data[:1] == b"\x16" and int.from_bytes(data[1:3], "big") == len(data) - 3:
+            found["PGS"] += 1
+        elif len(data) > 4 and len(data) % (int.from_bytes(data[:2], "big") + 4) == 0:
+            found["LPCM"] += 1
+    return found
+
+
 def decoded_hash(path: str, index: int) -> str | None:
     """A checksum of one video or audio stream's decoded frames."""
     r = subprocess.run(
@@ -2877,6 +2901,12 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
         find(40, source, f"still holds {now['cover']} cover(s) with Remove Cover Art on")
     if not cfg.get("remove_cover_art") and any(a.track_type == "cover" for a in actions):
         find(40, source, "a cover planned for removal with Remove Cover Art off")
+    # 43. No job takes out a Blu-ray's tracks that a TS holds without a label.
+    if kept_copy is not None:
+        gone = unlabelled_bluray(str(kept_copy), info_before) - unlabelled_bluray(output, info_after)
+        if gone:
+            find(43, source, f"{' and '.join(sorted(gone))} without a label went, which no action "
+                             "was planned for")
     if several:
         return
 

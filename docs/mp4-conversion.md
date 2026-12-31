@@ -58,6 +58,7 @@ Nothing at all is done to these, as a job would spoil them or lose part of them.
 - **An AVI that would stay an AVI, with AAC, DTS, FLAC or Vorbis sound.** FFmpeg can't copy these from one AVI into another at the right times.
 - **An MKV made from an AVI, whose B-frames FFmpeg can't time.** MKVToolNix can store a film the way the AVI did, without recording when each frame is shown. FFmpeg works that out for most Xvid and DivX, but not for packed B-frames, nor for H.264 or HEVC.
 - **A TS or M2TS that would stay one, with Dolby Vision video, or with PGS subtitles or LPCM sound from a Blu-ray.** FFmpeg can't write any of them into a TS.
+- **A TS or M2TS that holds a Blu-ray's PGS subtitles or LPCM sound without a label.** Versions up to v2.2.6 could leave them so when a job wrote the file. They are still inside, but nothing says what they are, so a job would remove them for good. Remuxarr finds them by their contents, and can't label them again.
 - **An MP4 with a track FFmpeg can't write into one,** such as the closed captions (CEA-608) some films from iTunes have as a track of their own.
 - **An FLV that can't become an MP4.** Remuxarr can't write an FLV.
 
@@ -77,6 +78,12 @@ mkvmerge -o Film.mkv Film.avi
 ```
 
 **A TS or M2TS with PGS subtitles.** Answer Remove for them in review, or set **Image-Based Subtitle Handling** to remove them. That is not enough for one that keeps LPCM sound as well.
+
+**A TS or M2TS with such tracks and no label on them.** This writes one without them, which is then processed like any other:
+
+```bash
+ffmpeg -i Film.ts -map 0 -map -0:d -c copy Fixed.ts
+```
 
 **An MKV made from an AVI, with H.264 video.** MKVToolNix can work out when each frame is shown:
 
