@@ -453,7 +453,8 @@ GENERATE_TIMES = ("-fflags", "+genpts")
 # FFmpeg's Matroska muxer moves a film that would start before 0 up to 0
 # again; the chapters, which it leaves, are put back
 # (mkvtoolnix.put_back_after_forge). So does a revert, which gives offsets of
-# its own (_input_args).
+# its own (_input_args). Subtitles read out beside a film mkvmerge writes have
+# it always (_sidecar_command).
 KEEP_START = ("-seek_timestamp", "1")
 
 # The video that needs it in a Matroska that stores it as an AVI does. Not
@@ -2636,8 +2637,13 @@ def _sidecar_command(input_path: str, subtitle_extractions: list[tuple[int, str]
     rather than one per subtitle, as a combined run exists to read a file on
     an array once. Each output is written as a combined run writes it
     (execute_ffmpeg_combined).
+
+    But for its times, whatever the film (KEEP_START). mkvmerge leaves a
+    film's where they are, and FFmpeg takes off where it starts: the subtitles
+    of an H.264 film whose every track started at 3 s came 3 s before their
+    lines. In a combined run FFmpeg moves the film with them.
     """
-    cmd = [app_settings.FFMPEG_PATH, "-i", input_path, "-y", "-v", "error", "-nostats",
+    cmd = [app_settings.FFMPEG_PATH, *KEEP_START, "-i", input_path, "-y", "-v", "error", "-nostats",
            "-progress", "pipe:1"]
     for stream_idx, temp in subtitle_extractions:
         cmd += ["-map", f"0:{stream_idx}", "-c:s", "srt", "-f", "srt", temp]

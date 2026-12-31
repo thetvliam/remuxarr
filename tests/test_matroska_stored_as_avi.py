@@ -526,6 +526,23 @@ def test_no_picture_goes_with_the_silence_before_the_sound(
 
 
 @needs_tools
+def test_a_subtitle_is_in_time_where_mkvmerge_writes_the_film(rig, tmp_path):
+    """FFmpeg reads the subtitle out of it by itself, and leaves the times where
+    they are, as mkvmerge does. A film of any kind that starts later than 0 is
+    test_mkvmerge_jobs.py's."""
+    _settings(rig, prefer_mp4_container=True, extract_text_subtitles_to_srt=True,
+              keep_subtitle_languages=["eng"])
+    film = _film(rig, tmp_path, "xvid", BRITISH_DTS, GERMAN, subtitle=True, silence=400)
+    timed, starts = _shown(film)[:-1], _sound_starts(film)
+
+    _run_job(rig, film)
+
+    assert mkv.stored_as_in_avi(str(film)), "another writer than was meant"
+    assert (_shown(film)[:-1], _sound_starts(film)) == (timed, starts)
+    assert "00:00:00,500 --> 00:00:01,000" in (rig.library / "Film.en.srt").read_text()
+
+
+@needs_tools
 def test_forge_and_its_undo_show_each_picture_in_its_turn(rig, tmp_path):
     """The undo as well where MKVToolNix has put the video in again from the
     AVI since: what Forge writes says when each frame is shown."""
