@@ -938,9 +938,9 @@ f68() {  # Blu-ray .m2ts with a PGS subtitle and German LPCM beside the English 
     -f mpegts -mpegts_m2ts_mode 1 "$OUT/68 - bluray pgs and lpcm.m2ts"
 }
 
-# Files 69 to 71 are films mkvmerge took from an AVI and stored as the AVI did,
-# in the order their frames are decoded, with nothing that says when each is
-# shown. H.264 it stores so only when told to. Each has a German track to drop.
+# Files 69 to 71, and 73, are films mkvmerge took from an AVI and stored as the
+# AVI did, in the order their frames are decoded, with nothing that says when
+# each is shown. H.264 it stores so only when told to. Each has a German track to drop.
 as_in_avi() {  # as_in_avi NAME OUTPUT [MKVMERGE_OPTION..]: $A/NAME.avi with the sound in $A/NAME.mka, English then German
   local name="$1" out="$2"; shift 2
   "$MKVMERGE" -q --no-date "$@" -o "$OUT/$out" "$A/$name.avi" --language 0:eng --language 1:ger \
@@ -977,7 +977,16 @@ f72() {  # The same film as an earlier version left it: its English LPCM and PGS
   "${FF[@]}" -i "$A/f72.m2ts" -map 0 -c copy -f mpegts "$OUT/72 - bluray tracks unlabelled.ts" 2>/dev/null
 }
 
-for n in $(seq -w 1 72); do
+f73() {  # File 69's kind of film, with sound that starts 0.7 s after the picture, and a German track to drop -> processed as any film is, with everything where it was. FFmpeg took the sound's start for the film's, so an MP4 hid the picture before it and a revert left it out. The AAC comes from a file of its own, as mkvmerge then notes no encoder delay: with one, the AAC of any film whose sound starts late plays its 23 ms of silence in the MP4, which check 29 counts as an earlier start.
+  local a=(); add a video_in "73 xvid mkv with late sound"
+  "${FF[@]}" "${a[@]}" -c:v mpeg4 -vtag XVID -bf 2 -q:v 5 "$A/f73.avi"
+  a=(); add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -c:a aac -ac 6 "$A/f73.aac" -map 1 -c:a ac3 "$A/f73.ac3"
+  "$MKVMERGE" -q --no-date -o "$OUT/73 - xvid with late sound.mkv" "$A/f73.avi" --language 0:eng --sync 0:700 "$A/f73.aac" \
+    --language 0:ger --default-track-flag 0:0 --sync 0:700 "$A/f73.ac3"
+}
+
+for n in $(seq -w 1 73); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
