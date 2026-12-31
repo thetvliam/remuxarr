@@ -108,6 +108,13 @@ fresh one, and none could be seen before the test here: with nonsense for the
 line, 4834 of the suite's 4836 tests passed, and the two that read it do so
 after a job whose plan had not changed. 43 applied, 43 killed.
 
+The size History works a saving out from, taken again with the plan. Four
+more mutations: not taken, taken from the file's record, taken after the
+commit, and a file gone at that moment not allowed for. The first three could
+not be seen before the test here: with nonsense for the size, all 4838 tests
+of the suite passed. The fourth was already killed by
+test_source_changed_mid_job.py, and is killed here too. 47 applied, 47 killed.
+
 The log test for a job skipped at pickup came with marked setting names
 (setting_refs): the line gives the reason without its brackets. The
 brackets left in survived the whole suite and are killed by it; the record
@@ -501,6 +508,40 @@ def test_the_line_that_sums_the_plan_up_is_the_fresh_ones(rig, preview):
     assert worker._load_job_data(1) is not None
 
     assert (job(rig).reason, job(rig).is_dry_run) == ("remux to mkv", preview)
+
+
+def test_the_size_a_job_starts_from_is_the_files_own(rig):
+    """
+    The one queued was of the file as it was then. History takes the size
+    written from this one, so a film that AC3 Forge or an upgrade had made
+    larger since was shown with an overhead its job never caused. Neither the
+    row nor the file's record, which no scan has brought up to date, has it.
+    """
+    media_row(rig)
+    queue_row(rig, original_size=18)
+    _dry_run_setting(rig, False)
+    with open(rig.path, "ab") as film:
+        film.write(b", and larger than it was")
+
+    assert worker._load_job_data(1) is not None
+
+    assert job(rig).original_size == os.path.getsize(rig.path) == 42
+    assert file_row(rig).size == 18
+
+
+def test_a_job_whose_file_is_gone_at_that_moment_keeps_its_size(rig, monkeypatch):
+    """
+    There, when the job looked for it, and not a moment later. The job is
+    loaded all the same, for the run to find the file changed.
+    """
+    media_row(rig)
+    queue_row(rig, original_size=18)
+    monkeypatch.setattr(worker, "_fingerprint", lambda _path: None)
+
+    loaded = worker._load_job_data(1)
+
+    assert loaded[1]["source_print"] is None
+    assert job(rig).original_size == 18
 
 
 def test_the_fresh_plan_is_stored_in_the_order_it_will_run(rig):

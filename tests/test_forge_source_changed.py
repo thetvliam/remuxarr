@@ -63,6 +63,15 @@ two "once it is probed" cases came with that. Two mutants, both surviving the
 whole suite as it stood (3979 tests, the runs some of them build by hand given
 the new value) and both killed by those cases: recorded after the probe, and
 recorded as the run begins, as before.
+
+A file that changed before the run, while its job waited, is no fault, and
+an add goes on with the file as it is. The size its panel shows as the one
+before was still the queued file's, and is now the one recorded with the
+mtime. Five mutants, all killed by the three tests at the end: not taken,
+taken from the file's record, taken after the commit, a file gone at that
+moment not allowed for, and an undo's taken as well. None could be seen
+before them: with nonsense for the size, an undo's too, all 4838 tests of the
+suite passed, and no test of an add failed without the allowance.
 """
 import asyncio
 import hashlib
@@ -229,3 +238,54 @@ def test_a_revert_point_captured_before_the_change_is_discarded(lib, monkeypatch
     assert job.status == "undo_failed"
     assert _revert_files(lib) == before
     assert _digest(lib.video) == _digest(upgrade)
+
+
+# ── A file that changed before the run ───────────────────────────────────────
+
+def _sizes(lib):
+    from app.database.models import Ac3ForgeJob
+
+    with lib.Session() as db:
+        job = db.get(Ac3ForgeJob, lib.job_id)
+        return job.original_size, job.output_size
+
+
+def test_an_add_starts_from_the_size_the_file_has_now(lib):
+    """The panel shows this size as the one before the AC3 was added. The
+    job was queued on a smaller release, and no scan has seen the new one."""
+    queued = os.path.getsize(lib.video)
+    assert _sizes(lib) == (queued, None)
+    larger = lib.tmp_path / "larger.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(lib.video), "-map", "0",
+                    "-c", "copy", "-metadata", "comment=" + "larger " * 500,
+                    "-f", "matroska", str(larger)], check=True)
+    os.replace(larger, lib.video)
+    before = os.path.getsize(lib.video)
+    assert before > queued
+
+    assert asyncio.run(lib.worker._process_next_forge(_WS())) is True
+
+    assert _job(lib).status == "success"
+    assert _sizes(lib) == (before, os.path.getsize(lib.video))
+
+
+def test_an_undo_keeps_the_size_the_add_started_from(lib):
+    before = os.path.getsize(lib.video)
+    _forged_then_undo(lib)
+    assert os.path.getsize(lib.video) != before
+
+    assert asyncio.run(lib.worker._process_next_forge(_WS())) is True
+
+    assert _job(lib).status == "undone"
+    assert _sizes(lib)[0] == before
+
+
+def test_an_add_whose_file_is_gone_at_that_moment_keeps_its_size(lib, monkeypatch):
+    """Gone when its size is read, there again for the probe. The run is
+    loaded all the same, and stops because the file is not the one it read."""
+    queued = _sizes(lib)
+    monkeypatch.setattr(lib.worker, "_fingerprint", lambda _path: None)
+
+    assert lib.forge.load_forge_job_data(lib.job_id)["source_print"] is None
+
+    assert _sizes(lib) == queued

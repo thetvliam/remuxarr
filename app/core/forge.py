@@ -1088,11 +1088,12 @@ def load_forge_job_data(job_id: int) -> dict | None:
     the file untouched.
 
     An ADD resolves the AAC 5.1 track and the audio count from the probe
-    via resolve_forge_aac_for_add, and stores them on the job in place of
-    the values recorded when it was queued. No AAC 5.1 track left fails
-    the job, file untouched. So does a file in a container no add is made
-    in (_NO_ADD), one that is still being copied, or one with another hard
-    link while Hold Hard-Linked Files is on, before the probe.
+    via resolve_forge_aac_for_add, and stores them on the job, with the
+    file's size, in place of the values recorded when it was queued. No AAC
+    5.1 track left fails the job, file untouched. So does a file in a
+    container no add is made in (_NO_ADD), one that is still being copied,
+    or one with another hard link while Hold Hard-Linked Files is on, before
+    the probe.
 
     For UNDO jobs it resolves the forge AC3's CURRENT position via
     resolve_forge_ac3_for_undo (see its docstring for why the stored
@@ -1197,6 +1198,12 @@ def load_forge_job_data(job_id: int) -> dict | None:
                 )
             # Stored, so the row describes the run that actually happens.
             job.aac_stream_index, job.audio_track_count = found
+            # And the size its panel gives as the one before: this file's,
+            # not the one the film had when the job was queued, which an
+            # upgrade or a job may have changed since. An undo keeps the
+            # add's. Left as stored when the file was gone at the reading.
+            if source_print is not None:
+                job.original_size = source_print[0]
             db.commit()
 
         if job.is_undo:
