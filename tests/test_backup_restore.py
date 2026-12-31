@@ -75,6 +75,16 @@ test_the_import_does_its_file_work_off_the_event_loop; a fresh lock per
 import in place of the shared one, and the lock released before the copy
 to the staging name, are killed by
 test_two_imports_at_once_are_staged_one_after_the_other.
+
+A backup made without secrets had the four rows deleted, and nothing here
+looked at what was left of them in the file: their bytes, and those of keys
+changed before, wherever SQLite is built to leave what it deletes. The copy
+is now written anew. Mutation, 4 applied, 4 killed, on a SQLite that wipes
+and on one that does not; each survived the suite as it stood on both. The
+copy not written anew, written anew before the delete, PRAGMA secure_delete
+in its place, and the new file left beside the copy instead of replacing it
+are all killed by
+test_a_backup_without_secrets_does_not_have_them_in_its_bytes.
 """
 import asyncio
 import io
@@ -268,6 +278,62 @@ def test_exporting_without_secrets_redacts_them(client, tmp_path):
 
     assert "sonarr_api_key" not in _settings_of(str(out))
     assert manifest["includes_secrets"] is False
+
+
+@pytest.fixture
+def unwiped(monkeypatch):
+    """
+    SQLite as it is by default, leaving what it deletes in the file. Debian's
+    and Ubuntu's builds wipe it, and with one of those neither the older keys
+    nor the deleted rows are there to be found, with the fix or without.
+    """
+    connect = sqlite3.connect
+
+    def _connect(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.execute("PRAGMA secure_delete = OFF")
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", _connect)
+
+
+def test_a_backup_without_secrets_does_not_have_them_in_its_bytes(
+        unwiped, live, client):
+    """
+    The rows were gone from the backup, and the keys could still be read in
+    the file: the current ones where the rows had been, and older ones where
+    an earlier save had written a row anew. No query shows either, so this
+    searches the bytes, and first those of a backup made with the secrets,
+    which shows that the search finds them.
+    """
+    older = {key: f"{key} as first saved" for key in sorted(live.module.SECRET_KEYS)}
+    current = {key: f"{key} as it is now, after a change" for key in older}
+    conn = sqlite3.connect(live.path)
+    conn.execute("PRAGMA journal_mode = WAL")           # as the app has it
+
+    def _save(key, value):
+        conn.execute("INSERT INTO app_settings VALUES (?, ?) "
+                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+    for key, value in older.items():
+        _save(key, value)
+        # Other settings lie between them, as in the app. Side by side, the
+        # rows left behind join up, and the next row is written over them.
+        _save(f"beside_{key}", "another setting")
+    for key, value in current.items():
+        _save(key, value)
+    conn.commit()
+    conn.close()
+
+    def _found(include_secrets):
+        r = client.get(f"/api/backup/export?include_secrets={include_secrets}")
+        with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+            backup = b"".join(zf.read(name) for name in zf.namelist())
+        assert b"/media" in backup, "the other settings are not in the backup"
+        return {v for v in (*older.values(), *current.values()) if v.encode() in backup}
+
+    assert _found("true") == {*older.values(), *current.values()}
+    assert _found("false") == set()
 
 
 def test_redaction_never_touches_the_live_database(client, live):

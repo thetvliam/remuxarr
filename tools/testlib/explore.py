@@ -134,7 +134,8 @@ function and the worker runs the Forge jobs:
 
  20. Every add succeeds, and nothing logs an exception. An add refused over
      the file's own tags is an accepted loss, as in check 1, unless one of
-     them is the file's creation date.
+     them is the file's creation date. So is one refused because FFmpeg
+     cannot time the film's frames, where it does get them wrong here.
  21. The file gains exactly one AC3 5.1 carrying Forge's marker, after the
      last audio track, and every other stream is as it was, packet for
      packet.
@@ -279,6 +280,13 @@ _UNCOPYABLE_AUDIO = ("audio that cannot be copied is not re-encoded: README.md, 
 # had dropped, and listed here.
 _LOST_TAGS = ("a file's own tags are not dropped: app/core/worker.py, "
               "_lost_tags_error; app/core/probe.py, lost_file_tags")
+
+
+# AC3 Forge refuses a Matroska that stores its film as an AVI does, where
+# FFmpeg cannot work out when the frames are shown. That is read from the file
+# once it is picked, so the file is offered all the same (file 70).
+_UNTIMED = ("FFmpeg cannot tell when its frames are shown: docs/features.md, AC3 Forge; "
+            "app/core/forge.py, add_refusal")
 
 
 def _loses_its_date(error: str) -> bool:
@@ -436,6 +444,24 @@ def decode_errors(path: str) -> str:
          "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"],
         capture_output=True, text=True)
     return r.stderr.strip() or (f"exit {r.returncode}" if r.returncode else "")
+
+
+def times_go_back(path: str) -> bool:
+    """
+    Whether FFmpeg, asked to work out when the frames of a file's video are
+    shown, gets them in the wrong order. Found by having it do so, not taken
+    from the app, so that a file it can time is not excused as one it cannot.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        copy = os.path.join(folder, "copy.mp4")
+        subprocess.run(
+            [FFMPEG, "-nostdin", "-v", "error", "-fflags", "+genpts", "-i", path,
+             "-map", "0:v:0", "-c", "copy", copy], capture_output=True)
+        shown = subprocess.run(
+            [FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "frame=pts_time", "-of", "csv=p=0", copy], capture_output=True, text=True).stdout
+    times = [float(t) for t in shown.replace(",", "").split() if t != "N/A"]
+    return any(later <= earlier for earlier, later in zip(times, times[1:]))
 
 
 def stream_hashes(path: str, info: dict | None) -> list[str] | None:
@@ -795,8 +821,8 @@ def moved_finding(ref: dict, moved: list[tuple[dict, dict, float]],
 # check does not take its answer from the code it is checking.
 _FILE_TAGS_NOT_COMPARED = frozenset({"major_brand", "minor_version", "compatible_brands",
                                      "encoder", "software"})
-_TAGS_DROPPED = ("Tags an MP4 Can't Hold set to convert without them: README.md, "
-                 "\"Never drops a file's own tags or its Dolby Vision unless told to\"")
+_TAGS_DROPPED = ("Tags an MP4 Can't Hold set to convert without them: docs/features.md, "
+                 "The file's own tags")
 
 
 def own_tags(info: dict) -> dict:
@@ -882,14 +908,14 @@ _FFMPEG_MATROSKA = ("FFmpeg writes a Matroska file's chapters with no language "
                     "nothing back: tools/testlib/README.md, checks 31 to 33")
 _MP4_HOLDS_NONE = ("an MP4 holds one list of chapters with one name each and no tag "
                    "levels, and FFmpeg writes no regional language into one: "
-                   "README.md, Features, Container remuxing")
+                   "docs/mp4-conversion.md, What it loses")
 # A revert writes back each track's region and UID, the attachments' UIDs,
 # the segment's title and UIDs, the chapters and the tags, from its point,
 # but nothing at all when mkvmerge numbers the tracks differently from
 # ffprobe, where a UID or a region could land on the wrong track.
 _REVERT_UNNUMBERED = ("mkvmerge numbers the original's tracks differently from ffprobe, "
-                      "so the revert writes none of these back: README, Reverting a "
-                      "processed file: Limitations worth knowing")
+                      "so the revert writes none of these back: docs/reverting.md, "
+                      "What MKVToolNix puts back")
 
 # Tags a muxer writes for itself, left out of check 33. mkvmerge's statistics
 # say what a track's bitrate and counts were in the Matroska file it wrote, so
@@ -1817,7 +1843,11 @@ def _forge_round_trips(find, known, lib, scratch, files, rel, collect, undo: boo
             try:
                 job = add_to_queue(QueueForgeRequest(file_id=media.id), db)
             except HTTPException as exc:
-                find(20, media.path, f"a Forge candidate was refused: {exc.detail}")
+                if "at the right times" in str(exc.detail) and times_go_back(media.path):
+                    known.append({"file": rel(media.path), "lost": "Forge add refused",
+                                  "why": _UNTIMED})
+                else:
+                    find(20, media.path, f"a Forge candidate was refused: {exc.detail}")
                 continue
             added[media.id] = {"job": job["id"], "path": media.path, "pre": pre,
                                "pre_items": mp4_items(media.path) if is_mp4(pre) else None,
@@ -2334,14 +2364,28 @@ def cover_moved_after_attachments(want: list[tuple], got: list[tuple]) -> bool:
     return [g for g in got if attachment(g)] == moved
 
 
+def frames_timed(original: dict, want: list[tuple], got: list[tuple]) -> bool:
+    """
+    Whether all that differs after a revert is that a Matroska's video, which
+    it stored as an AVI does, now has a time for each frame. ffprobe shows
+    the AVI's fourcc as such a stream's codec tag, and none for any other of a
+    Matroska's. docs/reverting.md has it under What comes back differently.
+    """
+    if "matroska" not in (original.get("format") or {}).get("format_name", ""):
+        return False
+    changed = [(a, b) for a, b in zip(want, got) if a != b]
+    return len(want) == len(got) and bool(changed) and all(
+        a[0] == "video" and a[:-1] == b[:-1] and b[-1] == "[0][0][0][0]" for a, b in changed)
+
+
 def chapter_track_added(original: dict, restored: dict) -> bool:
     """
     Whether a restored MP4 differs from its original by exactly one stream
     added at the end, a QuickTime chapter track, beside chapters the
     original held only as a Nero chpl atom (library file 49). FFmpeg's MP4
     muxer writes both forms for any file with chapters and has no option
-    to leave the track out, so a revert adds it; the root README says so
-    under Limitations worth knowing. Worked out from the two probes: the
+    to leave the track out, so a revert adds it; docs/reverting.md says so
+    under What comes back differently. Worked out from the two probes: the
     original has chapters and no such stream, the restored file has one
     more stream than the original, and that last one is the track as
     ffprobe shows it (data, bin_data, a "text" sample entry). Anything
@@ -2502,8 +2546,7 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             holds = holds[:-1] if holds is not None else None
             known.append({"file": rel(source),
                           "lost": "a QuickTime chapter track added beside Nero chapters",
-                          "why": "README, Reverting a processed file: "
-                                 "Limitations worth knowing"})
+                          "why": "docs/reverting.md, What comes back differently"})
         if held is None or holds is None:
             find(11, source, "could not checksum the streams of "
                              f"{'the original' if held is None else 'the restored file'}")
@@ -2530,8 +2573,11 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
             if cover_moved_after_attachments(want, got):
                 known.append({"file": rel(source),
                               "lost": "cover comes back after the other attachments",
-                              "why": "README, Reverting a processed file: "
-                                     "Limitations worth knowing"})
+                              "why": "docs/reverting.md, What comes back differently"})
+            elif frames_timed(original, want, got):
+                known.append({"file": rel(source),
+                              "lost": "video comes back with a time for each frame",
+                              "why": "docs/reverting.md, What comes back differently"})
             else:
                 find(11, source, _first_difference(want, got))
         # And what kind of file it is, which can change while every stream
@@ -2539,8 +2585,8 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
         if _brand(original) != _brand(info):
             find(11, source, f"brand {_brand(original)} in the original, "
                              f"{_brand(info)} after the revert")
-        # The layout too, where the README's "exact original state" can
-        # differ without a stream changing: an MP4's moov before or after
+        # The layout too, which can differ from the original's without a
+        # stream changing: an MP4's moov before or after
         # its media data.
         was = faststart_before.get(rel(source))
         if was is not None:
@@ -2652,14 +2698,12 @@ def _revert_round_trips(find, known, lib, scratch, cfg, files, before,
                 continue
             if p in sidecars_before and mode == "replace":
                 known.append({"file": source_rel, "lost": f"{Path(p).name} stays replaced",
-                              "why": "README, Reverting a processed file: Extracted "
-                                     "subtitle files"})
+                              "why": "docs/reverting.md, Extracted subtitle files"})
                 continue
             if mode == "embedded_first" and p not in before and \
                     now.get(p) in sidecars_before.values():
                 known.append({"file": source_rel, "lost": f"{Path(p).name} stays moved",
-                              "why": "README, Reverting a processed file: Extracted "
-                                     "subtitle files"})
+                              "why": "docs/reverting.md, Extracted subtitle files"})
                 continue
             if mode == "embedded_first" and p in sidecars_before and p not in now and \
                     sidecars_before[p] in now.values():

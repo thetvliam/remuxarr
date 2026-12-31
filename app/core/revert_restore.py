@@ -71,7 +71,8 @@ from app.core.ffmpeg import (
     output_muxer,
     restore_layout,
     text_subtitle_in_avi,
-    unwritable_in_mp4,
+    times_to_generate,
+    unwritable_tracks,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
 from app.core.probe import (QUICKTIME_BRAND, ProbeError, dolby_vision, extract_format_info,
@@ -80,6 +81,7 @@ from app.core.probe import (QUICKTIME_BRAND, ProbeError, dolby_vision, extract_f
 from app.core.recycle import delete_sidecar
 from app.core.revert_fingerprint import same_content
 from app.core.sidecar_names import rename_after_path_change, sidecars_beside
+from app.core.stream_check import Wanted, lost_tracks
 from app.core.subprocess_runner import StagedOutput, run_staged_subprocess
 
 logger = logging.getLogger(__name__)
@@ -178,12 +180,13 @@ def unwritable_reason(container: str | None, manifest: dict) -> str | None:
     Its container is one FFmpeg is given no muxer for (ffmpeg.output_muxer),
     which of the files Remuxarr takes is only an FLV; or it is an AVI with a
     text subtitle inside, which FFmpeg writes into none
-    (ffmpeg.text_subtitle_in_avi); or an MP4 with a track FFmpeg reads from
-    one and cannot write into one, such as closed captions
-    (ffmpeg.unwritable_in_mp4), which a job can have removed. A restore fails
-    on each, so a revert point for one is no use to anybody: capture makes
-    none, builds on none made before it knew that, and the list offers no
-    revert for those. No job starts on such an AVI any more
+    (ffmpeg.text_subtitle_in_avi); or an MP4 or a TS with a track FFmpeg reads
+    from one and cannot write into one, such as closed captions or a Blu-ray's
+    PGS subtitles (ffmpeg.unwritable_tracks), which a job can have removed. A
+    restore fails on each but the TS, where it reported success without the
+    track and deleted the stored copy. So a revert point for one is no use to
+    anybody: capture makes none, builds on none made before it knew that, and
+    the list offers no revert for those. No job starts on such an AVI any more
     (decision.analyze_file), so of those there are only the points made
     before. A cover is no track here: the MP4 muxer writes it as an image,
     a BMP too, which it takes as no video.
@@ -197,15 +200,14 @@ def unwritable_reason(container: str | None, manifest: dict) -> str | None:
         return ("FFmpeg cannot write a text subtitle into an AVI, so the original "
                 "cannot be put back.")
     quicktime = (manifest.get("format_tags") or {}).get("major_brand") == QUICKTIME_BRAND
-    unwritable = unwritable_in_mp4(
+    unwritable = unwritable_tracks(
         container,
         [(s["type"], s.get("codec")) for s in streams
          if s.get("type") in ("video", "audio", "subtitle")
          and "attached_pic" not in (s.get("disposition") or ())],
         quicktime)
     if unwritable:
-        return (f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so the "
-                "original cannot be put back.")
+        return f"FFmpeg cannot write {unwritable}, so the original cannot be put back."
     if container is None or output_muxer(container) is not None:
         return None
     return (f"Remuxarr cannot write {container.upper()} files, so the original "
@@ -560,16 +562,19 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
 
     # The processed file's chapter and timecode tracks, which the restore
     # leaves out, its Dolby Vision streams, which need telling FFmpeg how
-    # to write back, and its start time, which keeps the sidecar's streams
-    # in time with its own (build_restore_command). Read from the file, not
-    # the manifest, so a point recorded before chapters were probed, or
-    # before timecode tracks were left out, is covered too. A file that
-    # cannot be probed here is left to FFmpeg to refuse.
+    # to write back, its start time, which keeps the sidecar's streams in
+    # time with its own, and whether FFmpeg has to be asked when its frames
+    # are shown (build_restore_command). Read from the file, not the
+    # manifest, so a point recorded before chapters were probed, or before
+    # timecode tracks were left out, is covered too. A file that cannot be
+    # probed here is left to FFmpeg to refuse.
     try:
         processed = await asyncio.get_running_loop().run_in_executor(
             None, probe_file, plan.current_path, app_settings.FFPROBE_PATH)
     except ProbeError:
         processed = None
+    generate_times = await asyncio.get_running_loop().run_in_executor(
+        None, times_to_generate, plan.current_path, processed)
 
     # When each stream of the two files starts now, for a point that
     # recorded when each started in the original (ffmpeg.alignment_offsets).
@@ -634,6 +639,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             stream_times=stream_times,
             cover_paths=cover_paths,
             encoder_delays=encoder_delays,
+            generate_times=generate_times,
         )
     except RestoreUnsupported as exc:
         _discard(cover_paths)
@@ -712,6 +718,28 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
     finish = (put_back_matroska if anything
               else put_back_mp4_tags if own_items and layout.out_fmt == "mp4" else None)
 
+    # Its tracks counted as a job's are (worker._lost_tags_error). A revert
+    # that came out without one reported success, and deleted the stored copy
+    # of it. A cover is left out on both sides, as it would stand in for a
+    # picture that is not there.
+    async def finish_and_count() -> str | None:
+        problem = await finish() if finish else None
+        if problem:
+            return problem
+        try:
+            restored = await asyncio.get_running_loop().run_in_executor(
+                None, probe_file, temp_output, app_settings.FFPROBE_PATH)
+        except ProbeError as exc:
+            return f"The restored file could not be read: {exc}. Nothing was changed."
+        lacking = await lost_tracks(
+            [Wanted(stream.get("type"), inputs[number], index)
+             for stream, (number, index) in layout.mapped
+             if "attached_pic" not in (stream.get("disposition") or ())],
+            [t["track_type"] for t in extract_tracks(restored)],
+            timeout_seconds=timeout_seconds)
+        return (f"The restored file lacks {lacking} of the original. Nothing was changed."
+                if lacking else None)
+
     logger.info(
         "Reverting %s → %s", plan.current_path, plan.destination,
     )
@@ -723,7 +751,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             stderr_tail_lines=30,
             timeout_seconds=timeout_seconds,
             timeout_label="Revert",
-            before_staging=finish,
+            before_staging=finish_and_count,
             before_swap=unchanged,
             # The processed file's, which is the original's for any file a
             # job has written since jobs kept it. Capture records no owner,

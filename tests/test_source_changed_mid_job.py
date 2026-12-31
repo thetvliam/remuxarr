@@ -55,6 +55,17 @@ stood (3979 tests, the jobs some of them build by hand given the new value)
 and killed by those tests: recorded once the pickup has read the file;
 recorded as the run starts, as before; and a file that was gone at that moment
 taken as it is when the run starts.
+
+Both checks come after the run, and a run that fails never reached them. That
+mattered once a film that cannot be read to its end failed its job: on an NFS
+share the old file cannot be read on after another took its place, so an upgrade
+ended as a failure that blamed the disk, and was not looked at. "Changed while
+FFmpeg reads it" covers that. Six mutants, 6 killed. One, asking it of a job that
+succeeded too, was killed by the old tests here. The other five survived the
+suite of its day, which never had a run fail over a film that had changed: the
+job, or an extraction, not asking; a lost share taken for a deleted film, or for
+one when the film is straight in a scan path; and only a replaced film counted,
+not a deleted one.
 """
 import asyncio
 import glob
@@ -403,6 +414,93 @@ def test_a_file_appearing_at_the_output_name_is_not_overwritten(lib, monkeypatch
     assert_cancelled_cleanly(lib, job_id, "appeared or changed at the name")
     assert _sha(target) == newcomer_sha, "the file at the output name was overwritten"
     assert _sha(source) == source_sha
+
+
+# ── Changed while FFmpeg reads it ────────────────────────────────────────────
+
+def while_it_is_read(rig, monkeypatch, change):
+    """
+    What an NFS share does: the film changes (a shell command) while FFmpeg
+    reads it, and the old one gives an error from there on. FFmpeg finishes
+    what it had, says so and exits 0 (test_unreadable_source.py). Only the
+    job's first run does this: what is asked of FFmpeg at pickup goes through,
+    as does all that comes after.
+    """
+    script, done = rig.root / "ffmpeg", rig.root / "done"
+    script.write_text(f"""#!/bin/sh
+for out; do :; done
+case "$out" in "{rig.root}"/tmp/*) ;; *) out= ;; esac
+if [ -z "$out" ] || [ -e "{done}" ]; then exec {shutil.which("ffmpeg")} "$@"; fi
+touch "{done}"
+{change}
+echo half > "$out"
+echo '[in#0/matroska,webm @ 0x1] Error during demuxing: Stale file handle' >&2
+""")
+    script.chmod(0o755)
+    monkeypatch.setattr(app_settings, "FFMPEG_PATH", str(script))
+
+
+def test_an_upgrade_that_ends_the_read_is_decided_again(lib, monkeypatch):
+    """It failed the job, with a message that blamed the disk, and the webhook
+    that announced the upgrade had queued nothing."""
+    source = _make(lib.library / "Show - S01E09.mp4")
+    upgrade = _make(lib.downloads / "upgrade.mp4", title="NEW", seconds=2)
+    upgrade_sha = _sha(upgrade)
+    job_id = _queue(lib, source, sonarr_series_id=77)
+    while_it_is_read(lib, monkeypatch, f'mv "{upgrade}" "{source}"')
+
+    _run_next(lib)
+
+    assert_cancelled_cleanly(lib, job_id, "was replaced or modified")
+    assert _sha(source) == upgrade_sha
+    assert [j[1:] for j in _jobs_for(lib, _job(lib, job_id).file_id)] == [
+        ("cancelled", 77), ("pending", 77)]
+    assert _job(lib, _run_next(lib)).status == "success"
+
+
+def test_so_is_one_a_subtitle_is_extracted_from(lib, monkeypatch):
+    """By a run of its own, as the film has nothing else to do."""
+    _settings(lib, prefer_mp4_container=False)
+    source = _make(lib.library / "Show - S01E10.mkv", audio=(), subtitle=True)
+    upgrade = _make(lib.downloads / "upgrade.mkv", title="NEW", audio=(), subtitle=True,
+                    seconds=2)
+    upgrade_sha = _sha(upgrade)
+    job_id = _queue(lib, source)
+    assert _planned(lib, job_id) == {"extract_subtitle"}
+    while_it_is_read(lib, monkeypatch, f'mv "{upgrade}" "{source}"')
+
+    _run_next(lib)
+
+    assert_cancelled_cleanly(lib, job_id, "was replaced or modified")
+    assert _sha(source) == upgrade_sha
+    assert glob.glob(str(lib.library / "*.srt")) == []
+
+
+def test_a_film_deleted_as_it_is_read_is_cancelled_too(lib, monkeypatch):
+    source = _make(lib.library / "Show" / "Show - S01E11.mp4")
+    job_id = _queue(lib, source)
+    while_it_is_read(lib, monkeypatch, f'rm "{source}"')
+
+    _run_next(lib)
+
+    assert_cancelled_cleanly(lib, job_id, "is no longer there (deleted or renamed)")
+
+
+@pytest.mark.parametrize("folder, gone", [("Show", "Show"), ("", "Show - S01E12.mp4")],
+                         ids=["with its folder", "from the scan path itself"])
+def test_a_share_lost_as_it_is_read_is_a_failure(lib, monkeypatch, folder, gone):
+    """An unmounted one leaves its mount point behind, as an empty folder."""
+    _settings(lib, scan_paths=[str(lib.library)])
+    source = _make(lib.library / folder / "Show - S01E12.mp4")
+    job_id = _queue(lib, source)
+    while_it_is_read(lib, monkeypatch, f'rm -r "{lib.library / gone}"')
+
+    _run_next(lib)
+
+    job = _job(lib, job_id)
+    assert job.status == "failed", (job.status, job.error)
+    assert "could not be read to its end (Stale file handle)" in job.error
+    assert _failures_counted(lib) == 1
 
 
 # ── Gone before its turn ─────────────────────────────────────────────────────

@@ -22,7 +22,7 @@ from app.config import settings as app_settings
 from app.core import itunes_tags, mkvtoolnix
 from app.core.decision import ProcessingDecision, dropped_covers
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, UNTIMED_IN_AVI, DolbyVision,
-                            ProbeError, dolby_vision, probe_file)
+                            ProbeError, dolby_vision, is_packed_divx, probe_file)
 from app.core.probe import creation_time as source_creation_time
 from app.core.subprocess_runner import (
     STAGING_ACTION,
@@ -30,9 +30,11 @@ from app.core.subprocess_runner import (
     cleanup_temp_file,
     parse_out_time_seconds,
     probe_duration,
+    read_tracks,
     run_staged_subprocess,
     staging_percent,
     subprocess_percent,
+    unread_input,
 )
 
 logger = logging.getLogger(__name__)
@@ -302,32 +304,67 @@ MP4_CODECS = frozenset({
 })
 
 
-def unwritable_in_mp4(container: str | None, tracks: Iterable[tuple[str, str | None]],
-                      quicktime: bool = False) -> list[str]:
+# And those its TS muxer writes so that they can be read again
+# (get_dvb_stream_type and mpegts_write_pmt, libavformat/mpegtsenc.c, the same
+# release). Copying any other into a TS does not fail. FFmpeg writes it as data
+# of no known kind, warns that it "is muxed as a private data stream and may not
+# be recognized upon reading", and exits 0. Of what it reads from a TS
+# (libavformat/mpegts.c), that is a Blu-ray's PGS and text subtitles and its
+# LPCM sound, AC-4, JPEG 2000, JPEG XS and LCEVC.
+#
+# Its muxer has a mode for the Blu-ray kind of TS (mpegts_m2ts_mode), which
+# writes the first three. It is not used: a film with TrueHD sound then shows an
+# AC3 track with nothing in it, and the next copy of that film fails.
+TS_CODECS = frozenset({
+    "mpeg1video", "mpeg2video", "mpeg4", "h264", "hevc", "vvc", "cavs", "avs2", "avs3",
+    "dirac", "vc1",
+    "mp2", "mp3", "aac", "aac_latm", "ac3", "eac3", "dts", "truehd", "opus", "s302m",
+    "dvb_subtitle", "dvb_teletext", "arib_caption",
+})
+
+# The two by the names the rest of the app gives the containers.
+WRITABLE_CODECS = {"mp4": MP4_CODECS, "ts": TS_CODECS}
+
+_TRACK_NAMES = {
+    "eia_608":            "closed captions (CEA-608)",
+    "hdmv_pgs_subtitle":  "PGS subtitles",
+    "hdmv_text_subtitle": "Blu-ray text subtitles",
+    "pcm_bluray":         "Blu-ray LPCM audio",
+}
+
+
+def unwritable_tracks(container: str | None, tracks: Iterable[tuple[str, str | None]],
+                      quicktime: bool = False) -> str:
     """
-    What in `tracks` FFmpeg cannot write into a file of this container, in
-    words for the user and each named once; empty for any but an MP4.
-    `tracks` holds the type and codec of each, and quicktime is as in
+    What in `tracks` FFmpeg cannot write into a file of this container, and
+    into what, in words for the user and each named once: "PGS subtitles into
+    a TS". Empty when it can write them all, and for any container but an MP4
+    or a TS. `tracks` holds the type and codec of each, and quicktime is as in
     output_muxer: the QuickTime muxer takes more.
 
-    An MP4 can hold what FFmpeg reads from one and does not write into one.
-    The closed captions of a film from iTunes are the usual case, a track of
-    their own (CEA-608, which ffprobe calls eia_608). Every job on such a
+    Both can hold what FFmpeg reads from one and does not write into one. In an
+    MP4 the closed captions of a film from iTunes are the usual case, a track
+    of their own (CEA-608, which ffprobe calls eia_608). Every job on such a
     file failed, whatever it was for. A film with iTunes' copy protection is
-    another: ffprobe knows no codec for its video.
+    another: ffprobe knows no codec for its video. In a TS it is a Blu-ray's
+    subtitles and LPCM sound, and there nothing failed: the job lost them and
+    counted as a success.
     """
-    if output_muxer(container, quicktime) != "mp4":
-        return []
+    codecs = WRITABLE_CODECS.get(container)
+    if codecs is None or quicktime:
+        return ""
     names = []
     for kind, codec in tracks:
         codec = (codec or "unknown").lower()
-        if codec in MP4_CODECS:
+        if codec in codecs:
             continue
-        names.append("closed captions (CEA-608)" if codec == "eia_608"
-                     else f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
-                     if codec == "unknown"
-                     else f"{codec} {kind}")
-    return list(dict.fromkeys(names))
+        names.append(_TRACK_NAMES.get(codec)
+                     or (f"{'an' if kind == 'audio' else 'a'} {kind} track it does not know"
+                         if codec == "unknown" else f"{codec} {kind}"))
+    if not names:
+        return ""
+    return (f"{' or '.join(dict.fromkeys(names))} into "
+            f"{'an MP4' if container == 'mp4' else 'a TS'}")
 
 
 # Every stream keeps the flags it came with: default, forced, commentary
@@ -398,6 +435,45 @@ def dolby_vision_args(out_fmt: str | None,
     return args
 
 
+# FFmpeg's option for an input that says only when a frame is decoded, to work
+# out when it is shown. It goes before that input's -i.
+GENERATE_TIMES = ("-fflags", "+genpts")
+
+# The video that needs it in a Matroska that stores it as an AVI does. Not
+# H.264 or HEVC, which FFmpeg cannot time (probe.UNTIMED_IN_AVI). Other video
+# has no B-frames, or FFmpeg writes it back as it was stored, by the time each
+# frame is decoded, as it does VC-1 (write_dts, libavformat/matroskaenc.c,
+# FFmpeg 8.1.3).
+_TIMED_FROM_AVI = frozenset({"mpeg1video", "mpeg2video", "mpeg4"})
+
+
+def times_to_generate(path: str, probe_data: dict | None) -> bool:
+    """
+    Whether a command that reads this file has to give GENERATE_TIMES: for a
+    Matroska whose film is stored as an AVI stores it, as mkvmerge stores
+    Xvid and DivX (mkvtoolnix.stored_as_in_avi). An AVI has a rule of its own,
+    in build_ffmpeg_command, as nothing but a job makes another kind of file
+    of one.
+
+    A conversion to MP4 without it reported success with the frames timed in
+    the order they are decoded: on four seconds of Xvid with B-frames, 33 of
+    100 went back in time. FFmpeg writes no Matroska without the times, so
+    whatever wrote one failed: a job, AC3 Forge, a revert.
+
+    Not for packed B-frames, which FFmpeg would then time wrong. No job and no
+    add takes such a file (decision.analyze_file, forge.add_refusal). A revert
+    can meet one, which an earlier version processed through mkvmerge, and
+    fails with the file as it was.
+    """
+    probe_data = probe_data or {}
+    if "matroska" not in ((probe_data.get("format") or {}).get("format_name") or ""):
+        return False
+    codec = next((s.get("codec_name") for s in probe_data.get("streams", [])
+                  if s.get("codec_type") == "video"), None)
+    return (codec in _TIMED_FROM_AVI and bool(mkvtoolnix.stored_as_in_avi(path))
+            and not (codec == "mpeg4" and is_packed_divx(path, app_settings.FFMPEG_PATH)))
+
+
 def build_ffmpeg_command(
     input_path: str,
     output_path: str,
@@ -410,6 +486,7 @@ def build_ffmpeg_command(
     dolby_vision: Mapping[int, DolbyVision] | None = None,
     mp4_tags: Mapping[str, str] | None = None,
     chapter_titles: Mapping[int, str] | None = None,
+    generate_times: bool = False,
 ) -> list[str]:
     """
     Return the full FFmpeg argv for this decision.
@@ -431,6 +508,8 @@ def build_ffmpeg_command(
     (probe.creation_time), which it also hands over.
     dolby_vision is the source's Dolby Vision streams (probe.dolby_vision),
     which it hands over only for an MP4 output.
+    generate_times is times_to_generate's answer for the source, which it
+    hands over too.
 
     Strategy
     --------
@@ -476,10 +555,9 @@ def build_ffmpeg_command(
     # late against its sound. Only one without B-frames is converted
     # (decision.analyze_file), and its frames are stored in the order they
     # are shown, so the time each is stored with is the right one.
-    genpts = (["-fflags", "+genpts"]
-              if decision.source_container == "avi"
-              and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)
-              else [])
+    genpts = GENERATE_TIMES if generate_times or (
+        decision.source_container == "avi"
+        and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)) else ()
 
     cmd = [
         app_settings.FFMPEG_PATH,
@@ -916,7 +994,8 @@ def alignment_offsets(
 
 def _input_args(paths: list[str], openings: dict[int, int],
                 first_start: float | None,
-                offsets: dict[int, float] | None = None) -> list[str]:
+                offsets: dict[int, float] | None = None,
+                generate_times: bool = False) -> list[str]:
     """
     The input arguments for a command that mixes streams from several
     files of one timeline (a restore, or a sidecar a later job adds to):
@@ -963,9 +1042,14 @@ def _input_args(paths: list[str], openings: dict[int, int],
     first_start is the first file's start time (probe.start_time). None,
     when the caller could not probe it, with no offsets either, gives the
     arguments used before -copyts, every input moved by its own start time.
+
+    generate_times is times_to_generate's answer for the first file, a
+    restore's processed file. No other holds the film, and a second opening
+    reads no video.
     """
+    asked = GENERATE_TIMES if generate_times else ()
     if first_start is None and offsets is None:
-        args: list[str] = []
+        args: list[str] = [*asked]
         for path in paths:
             args += ["-i", path]
         return args + _opening_args(paths, openings)
@@ -977,7 +1061,7 @@ def _input_args(paths: list[str], openings: dict[int, int],
         # A zero offset changes nothing, so it is left out of the command.
         return ["-itsoffset", f"{offset:.6f}"] if offset else []
 
-    args = ["-copyts"]
+    args = ["-copyts", *asked]
     for number, path in enumerate(paths):
         args += moved(number) + ["-i", path]
     for source, _number in sorted(openings.items(), key=lambda item: item[1]):
@@ -1251,6 +1335,7 @@ def build_restore_command(
     stream_times: Mapping[tuple[int, int], float] | None = None,
     cover_paths: Sequence[str] = (),
     encoder_delays: Mapping[int, int] | None = None,
+    generate_times: bool = False,
 ) -> list[str]:
     """
     Return the FFmpeg argv to rebuild the original file from the processed
@@ -1273,7 +1358,8 @@ def build_restore_command(
     index) (probe.first_packet_times), which with the times the manifest
     recorded puts every stream back where it was (alignment_offsets).
     encoder_delays are the streams to move later by a delay that is marked
-    on them afterwards (lost_encoder_delays).
+    on them afterwards (lost_encoder_delays). generate_times is
+    times_to_generate's answer for the processed file.
 
     Input 0 is the processed file, input 1 the sidecar, which a point that
     stores no tracks does not have (sidecar_path None): every stream then
@@ -1314,7 +1400,8 @@ def build_restore_command(
         app_settings.FFMPEG_PATH,
         *_input_args(paths, openings, processed_start,
                      alignment_offsets(manifest, list(zip(streams, located)),
-                                       dict(stream_times or {}))),
+                                       dict(stream_times or {})),
+                     generate_times),
         "-y",
         "-v", "error",
         "-nostats",
@@ -1586,7 +1673,8 @@ async def execute_ffmpeg(
                                creation_time=extra.creation_time,
                                dolby_vision=extra.dolby_vision,
                                mp4_tags=extra.mp4_tags,
-                               chapter_titles=extra.chapter_titles)
+                               chapter_titles=extra.chapter_titles,
+                               generate_times=extra.generate_times)
 
     logger.info("FFmpeg command:\n  %s", itunes_tags.for_log(cmd))
 
@@ -1627,13 +1715,13 @@ async def execute_ffmpeg(
     if not result.success:
         # Original only logged the genuine-FFmpeg-failure case (non-zero
         # exit), not the "temp file missing after a clean exit" edge case
-        # — preserve that distinction. A clean exit (rc=0) combined with
-        # success=False uniquely identifies the missing-temp-file case.
+        # — preserve that distinction. A file that could not be read to its
+        # end also exits 0, and is logged like the time limit (unread).
         # No exit code means the run was stopped at its time limit: that is
         # the only result run_staged_subprocess returns without one. Logged
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
-        if result.returncode is None:
+        if result.returncode is None or result.unread:
             logger.error("Job %d: FFmpeg failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error("Job %d: FFmpeg failed (rc=%d):\n%s",
@@ -1723,12 +1811,13 @@ async def execute_subtitle_extraction(
         if not result.success:
             # Only log for genuine FFmpeg failures (rc != 0), not for the
             # "temp file missing after a clean exit" edge case — matches the
-            # original asymmetric logging behaviour.
+            # original asymmetric logging behaviour. unread is a file FFmpeg
+            # could not read to its end, for which it exits 0 as well.
             # No exit code means the run was stopped at its time limit: that is
             # the only result run_staged_subprocess returns without one. Logged
             # with its reason; it used to be either skipped or formatted with
             # %d, which raised inside logging and left a traceback instead.
-            if result.returncode is None:
+            if result.returncode is None or result.unread:
                 logger.error("Job %d: subtitle extraction failed (stream %d): %s",
                              job_id, stream_index, result.error)
             elif result.returncode != 0:
@@ -1978,7 +2067,8 @@ async def execute_ffmpeg_combined(
                                     creation_time=extra.creation_time,
                                     dolby_vision=extra.dolby_vision,
                                     mp4_tags=extra.mp4_tags,
-                                    chapter_titles=extra.chapter_titles)
+                                    chapter_titles=extra.chapter_titles,
+                                    generate_times=extra.generate_times)
 
     # Append subtitle output specs after the main output.
     # Each gets its own temp path in the same tmp_dir. stream_idx is
@@ -2052,11 +2142,13 @@ async def execute_ffmpeg_combined(
     if not result.success:
         # Log only for genuine FFmpeg failures (rc != 0), not for the
         # missing-temp edge case — matches original asymmetric logging.
+        # unread is a file FFmpeg could not read to its end, for which it
+        # exits 0 as well.
         # No exit code means the run was stopped at its time limit: that is
         # the only result run_staged_subprocess returns without one. Logged
         # with its reason; it used to be either skipped or formatted with
         # %d, which raised inside logging and left a traceback instead.
-        if result.returncode is None:
+        if result.returncode is None or result.unread:
             logger.error("Job %d: FFmpeg (combined) failed: %s", job_id, result.error)
         elif result.returncode != 0:
             logger.error(
@@ -2096,7 +2188,8 @@ async def execute_ffmpeg_combined(
 # only when its output would hold something FFmpeg drops and nothing
 # measured to change under mkvmerge can reach it (plan_mkvmerge). Then:
 #
-#   1. mkvmerge writes the temp file;
+#   1. mkvmerge writes the temp file, and what it wrote is counted against
+#      what the source holds (_packets_missing);
 #   2. the source's date goes back onto it as stored (mkvmerge writes the
 #      time it ran), and the output is checked against the source for what
 #      mkvmerge could have done differently from FFmpeg (_finish_mkvmerge_output);
@@ -2104,7 +2197,7 @@ async def execute_ffmpeg_combined(
 #      revert point's capture (the worker's before_staging), and staging.
 #
 # A non-zero exit (1 is warnings: a text subtitle that is not UTF-8, whose
-# bytes it replaced), a temp file missing, or a failed check in step 2
+# bytes it replaced), a temp file missing, or a failed check in step 1 or 2
 # throws the output away and runs the job through FFmpeg as before, so a
 # job is never worse than it was. A refusal by the job's own checks is not
 # retried: it can mean the source changed, and FFmpeg would be refused too.
@@ -2206,6 +2299,62 @@ async def _put_back_after_ffmpeg(input_path: str, produced: str, decision: Proce
                        job_id, "; ".join(reasons), problem)
     elif reasons:
         logger.info("Job %d: put back what FFmpeg drops: %s", job_id, "; ".join(reasons))
+
+
+async def _packets_missing(plan: MkvmergePlan, produced: str,
+                           timeout_seconds: float | None) -> str | None:
+    """
+    None when mkvmerge's output holds as much of every track the job keeps as
+    FFmpeg reads of it; otherwise what is wrong, and the job runs through
+    FFmpeg instead.
+
+    mkvmerge passes over a block it cannot read, exits 0 and says nothing. Of
+    120 runs with 4 or 64 KB that could not be read, at a random place, every
+    one left packets out and seven gave a warning. FFmpeg says that it could
+    not read on (unread_input), so where the block still cannot be read the
+    job fails there, with the film as it was. That is asked here as well as
+    the count: with a block in the last seconds of a film both stop at the
+    same packet.
+
+    mkvmerge writes how many packets each track holds into every file it
+    makes, so a source it made needs no more than a look at both files' tags.
+    A source without the count, one FFmpeg wrote, or whose count does not
+    agree, as it can have been copied from a longer film, is read again and
+    counted. Before _finish_mkvmerge_output, whose mkvpropedit can take the
+    output's count away with its other tags.
+
+    More than FFmpeg reads is no loss. The two read the same of most films
+    that are only damaged, but one wrong byte can cost FFmpeg the rest of a
+    cluster, up to five seconds, where mkvmerge goes on. Of 480 small films
+    damaged at random mkvmerge kept more of 25, and FFmpeg of 9.
+
+    PCM is compared by its bytes. It has no packets of its own, and mkvmerge
+    cuts it anew.
+    """
+    try:
+        probe = await asyncio.get_running_loop().run_in_executor(
+            None, probe_file, produced, app_settings.FFPROBE_PATH)
+    except ProbeError as exc:
+        return f"could not be counted: {exc}"
+    source = _tracks_of(plan.probe)
+    wrote = list(zip(plan.kept, _tracks_of(probe).values()))
+    counts = [(mkvtoolnix.packet_count(stream), mkvtoolnix.packet_count(source[index]))
+              for index, stream in wrote]
+    if all(count is not None and count == own for count, own in counts):
+        return None
+    read, unread = await read_tracks(plan.input_path, plan.kept, timeout_seconds)
+    if unread:
+        return f"could not be counted: {unread}"
+    for index, stream in wrote:
+        pcm = (stream.get("codec_name") or "").startswith("pcm_")
+        count = (mkvtoolnix.byte_count if pcm else mkvtoolnix.packet_count)(stream)
+        if count is None or index not in read:
+            return "could not be counted"
+        whole = read[index].size if pcm else read[index].packets
+        if count < whole:
+            return (f"holds {count} {'bytes' if pcm else 'packets'} of track {index}, "
+                    f"where FFmpeg reads {whole}")
+    return None
 
 
 def _finish_mkvmerge_output(plan: MkvmergePlan, produced: str) -> str | None:
@@ -2320,7 +2469,8 @@ async def _run_mkvmerge(
                                                    current_action=current_action))
 
     async def finish_then_check() -> str | None:
-        problem = await loop.run_in_executor(None, _finish_mkvmerge_output, plan, temp_output)
+        problem = (await _packets_missing(plan, temp_output, timeout_seconds)
+                   or await loop.run_in_executor(None, _finish_mkvmerge_output, plan, temp_output))
         if problem:
             rejected.append(problem)
             return f"mkvmerge's output {problem}"
@@ -2591,7 +2741,8 @@ class ExtraStreams(NamedTuple):
     Matroska covers copied out to attach again, cover streams to map into
     an MP4, data streams to map into an MP4, an error, which stops the
     job, the date the source says it was made, and its Dolby Vision
-    streams for an MP4 (build_ffmpeg_command).
+    streams for an MP4 (build_ffmpeg_command). And whether FFmpeg has to be
+    asked when its frames are shown (times_to_generate).
     """
     covers: list[CoverArt]
     mp4_covers: list[int]
@@ -2601,6 +2752,7 @@ class ExtraStreams(NamedTuple):
     dolby_vision: dict[int, DolbyVision] | None = None
     mp4_tags: dict[str, str] | None = None
     chapter_titles: dict[int, str] | None = None
+    generate_times: bool = False
 
 
 async def copy_out_cover_art(
@@ -2704,6 +2856,7 @@ async def _prepare_extra_streams(
         info = await loop.run_in_executor(None, mkvtoolnix.read_matroska, input_path)
     titles = mkvtoolnix.chapter_titles(info, probe.get("chapters") or [],
                                        decision.preferred_languages)
+    generate_times = await loop.run_in_executor(None, times_to_generate, input_path, probe)
     if fmt == "mp4":
         mp4_covers = [index for index in find_mp4_covers(probe) if index not in dropped]
         # An MP4's own tags are put back once the file is written
@@ -2712,12 +2865,13 @@ async def _prepare_extra_streams(
             await loop.run_in_executor(None, itunes_tags.to_put_back, input_path))
         return ExtraStreams([], mp4_covers, find_data_streams(probe), None, made,
                             dolby_vision(probe), {**mkvtoolnix.mp4_tags(info).metadata, **room},
-                            titles)
+                            titles, generate_times)
     found, attachments = find_matroska_covers(probe)
     covers, error = await copy_out_cover_art(
         input_path, [cover for cover in found if cover.index not in dropped],
         attachments, tmp_dir, f"job_{job_id}", ".remuxarr_tmp", f"Job {job_id}")
-    return ExtraStreams(covers, [], [], error, made, chapter_titles=titles)
+    return ExtraStreams(covers, [], [], error, made, chapter_titles=titles,
+                        generate_times=generate_times)
 
 
 async def copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:
@@ -2728,8 +2882,9 @@ async def copy_cover_out(input_path: str, stream_index: int, dest: str) -> str |
 
 async def _copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:
     """Run the extraction; None on success, otherwise what went wrong."""
+    cmd = _cover_extraction_command(input_path, stream_index, dest)
     proc = await asyncio.create_subprocess_exec(
-        *_cover_extraction_command(input_path, stream_index, dest),
+        *cmd,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), _COVER_EXTRACTION_TIMEOUT)
@@ -2741,7 +2896,8 @@ async def _copy_cover_out(input_path: str, stream_index: int, dest: str) -> str 
         return stderr.decode(errors="replace").strip()[-500:] or f"exit {proc.returncode}"
     if not os.path.exists(dest) or not os.path.getsize(dest):
         return "FFmpeg wrote nothing"
-    return None
+    # Half a cover, from an MP4 whose cover could not be read whole.
+    return unread_input(cmd, stderr.decode(errors="replace").splitlines())
 
 
 def _describe_action(decision: ProcessingDecision) -> str:

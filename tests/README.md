@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4552 tests across 182 test files, plus 1249 frontend tests under
+4768 tests across 186 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -80,6 +80,12 @@ either, and without them it is converted with the times it was stored with. A
 job used to put the first kind's frames out of order and start the second's
 picture a frame late. It covers a WMV the same way, where FFmpeg cannot tell
 when a frame is shown whatever the codec.
+`test_matroska_stored_as_avi.py` covers a film that mkvmerge put from an AVI
+into a Matroska, which stores it as the AVI did. An MP4 made of one had its
+frames in the wrong order, and whatever wrote a Matroska of one failed. Films
+made with mkvmerge go through a job, its revert, AC3 Forge and its undo, and
+each picture comes out at the time a player gives it in the original. One that
+FFmpeg cannot time, with packed B-frames or H.264, is left as it is.
 `test_avi_spoiled_audio.py` covers an AVI with AAC, DTS, FLAC or Vorbis sound,
 which FFmpeg cannot copy into another AVI at the right times: a job leaves one
 that would stay AVI alone, and AC3 Forge offers none. Both used to report
@@ -93,6 +99,13 @@ makes such an AVI itself, as FFmpeg cannot, and pins FFmpeg in the same way.
 cannot write into one, such as the closed captions of a film from iTunes. Every
 job on one failed; none starts now while the track is kept, and AC3 Forge
 offers no such file.
+`test_ts_unwritable_tracks.py` covers the same for a TS, where a Blu-ray's PGS
+subtitles and LPCM sound are the usual case. There FFmpeg did not fail, and each
+job lost them as a success. It holds the table of what FFmpeg can write against
+FFmpeg itself, codec by codec.
+`test_lost_tracks.py` covers the count behind both: a finished file that lacks a
+track it was made to keep replaces nothing, whatever lost it. A script in
+FFmpeg's place takes the track out.
 `test_ordered_chapters.py` covers a Matroska whose chapters set the order it
 plays in, which an MP4 cannot: it is not converted either. It checks that the
 flag is read from the header as mkvextract reads it, wherever a muxer put the
@@ -228,7 +241,8 @@ that is out of date: it is decided again from the file.
 actions only, where a new item could show ones left by an earlier item.
 `test_hard_linked_files.py` covers Hold Hard-Linked Files: a job waits while its
 file has another link, and what releases it. `test_link_watch.py` covers the
-release within seconds of a download being deleted, with real files and links.
+release within seconds of a download being deleted, with real files and links,
+and that stopping the app does not wait for the watch.
 `test_retry_unreadable_file.py`
 retries failed items whose file
 ffprobe cannot read, through Retry All and the item's own Retry: both deleted
@@ -256,6 +270,7 @@ acts on it.
 `test_subtitle_extraction_routing.py`,
 `test_subtitle_cascade_review.py`, `test_staging_progress.py`,
 `test_source_changed_mid_job.py`, `test_unfinished_copy.py`,
+`test_unreadable_source.py`,
 `test_output_name_taken.py`,
 `test_existing_subtitle_files.py`, `test_sidecar_renames.py`,
 `test_sidecar_restore.py`, `test_timeout_logging.py`,
@@ -274,11 +289,15 @@ FFmpeg, and `test_mkvmerge_jobs.py` runs them, with every way back to FFmpeg.
 `test_source_changed_mid_job.py` replaces, renames or deletes a file while its
 job runs, or as it is picked up: an upgrade Sonarr or Radarr had just imported
 was overwritten, deleted, or processed by the old file's plan, and the job was
-recorded as a success.
+recorded as a success. Where that ends the read, as on an NFS share, the job was
+a failure that blamed the disk.
 `test_unfinished_copy.py` covers a film found while it is still being copied
 into the library: a pause in the copy was enough for its job to replace it
 with the part that was there, as a success. It waits in the queue now, and AC3
 Forge refuses it.
+`test_unreadable_source.py` covers a film that cannot be read to its end, from a
+bad sector or a share that went away: FFmpeg stops there and exits 0, and a job
+put the part it had read in the film's place.
 `test_attachment_preservation.py` pins the `-map` arguments against the bug
 that let every remux, including a pure language re-tag, silently destroy a
 file's fonts while reporting success. It also covers Matroska cover art, which
@@ -647,7 +666,11 @@ the lock, and it fell so far behind that `npm ci` refused it.
 It holds the guides to the code too, and `DOCKERHUB.md`, the short version of the
 README that Docker Hub shows, to the README: the same sections, names and compose
 example, links that work from there, and no more than the 25,000 bytes Docker Hub
-takes.
+takes. The README leaves its detail to the pages in `docs/`. Each has to be linked
+from it, every link between the guides has to lead somewhere, and the pages have
+to give settings the names and defaults the app does. A setting that decides what
+happens to a file has to be in one of the guides, and so do the codecs that fit an
+MP4. No paragraph of theirs is over 80 words.
 
 **Sample library** — `test_sample_library.py` runs the real pipeline against a
 fixed set of probed media files (`tests/sample_library/`) and compares against

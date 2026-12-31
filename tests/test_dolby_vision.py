@@ -566,7 +566,7 @@ def test_a_revert_gives_back_the_converted_matroska(rig, cover):
 @pytest.mark.parametrize("tag", ["dvh1", "dvhe"])
 def test_a_revert_gives_back_the_dolby_vision_mp4(rig, tag):
     """With its record. A dvhe original comes back dvh1, as FFmpeg cannot
-    write dvhe: the README's limitation, pinned here."""
+    write dvhe: docs/reverting.md says so, and this pins it."""
     source = _dv_file(rig.library / "Film.mp4", muxer="mp4", tag=tag)
     _, record = _video(source)
     _run_job(rig, source)

@@ -184,6 +184,28 @@ def is_statistics_tag(name: str) -> bool:
     return name in _STATISTICS or name.startswith("_STATISTICS")
 
 
+def packet_count(stream: dict) -> int | None:
+    """
+    How many packets a Matroska track holds, as the program that wrote it
+    counted them, from ffprobe's view of the track; None where it says
+    nothing. mkvmerge writes the count for every track, FFmpeg for none.
+    """
+    return _statistic(stream, "NUMBER_OF_FRAMES")
+
+
+def byte_count(stream: dict) -> int | None:
+    """The same for the bytes in them."""
+    return _statistic(stream, "NUMBER_OF_BYTES")
+
+
+def _statistic(stream: dict, statistic: str) -> int | None:
+    """The tag's name can have a language after it ("NUMBER_OF_FRAMES-eng")."""
+    for name, value in (stream.get("tags") or {}).items():
+        if name.split("-", 1)[0] == statistic and value.isdecimal():
+            return int(value)
+    return None
+
+
 def read_matroska(path: str) -> MatroskaInfo | None:
     """
     What mkvmerge and mkvextract read of a Matroska file. None for a file
@@ -1201,11 +1223,12 @@ def write_date_utc(path: str, value: int) -> None:
 
 _SEEK_HEAD, _SEEK, _SEEK_ID, _SEEK_POSITION = 0x114D9B74, 0x4DBB, 0x53AB, 0x53AC
 _CLUSTER, _CHAPTERS, _EDITION, _ORDERED = 0x1F43B675, 0x1043A770, 0x45B9, 0x45DD
+_TRACKS, _TRACK, _TRACK_TYPE, _CODEC_ID = 0x1654AE6B, 0xAE, 0x83, 0x86
 # An element's id and size take at most 4 and 8 bytes.
 _ELEMENT_HEAD = 12
-# Far beyond any real file's chapters, and no more than this is read for a
-# size that is not one.
-_CHAPTERS_READ = 1 << 24
+# Far beyond any real file's chapters or tracks, and no more than this is read
+# for a size that is not one.
+_MOST_READ = 1 << 24
 
 
 def _children(data: bytes, start: int, end: int):
@@ -1216,12 +1239,13 @@ def _children(data: bytes, start: int, end: int):
         yield eid, at, start
 
 
-def _chapters(f) -> bytes | None:
+def _in_segment(f, wanted: int) -> bytes | None:
     """
-    The data of an open Matroska file's Chapters, or None when it has none.
-    Muxers put them before the first cluster. mkvpropedit puts them at the
-    end of a file with no room for them there, and the SeekHead then says
-    where, or names another SeekHead at the end that does.
+    The data of an open Matroska file's Chapters or Tracks, whichever id is
+    wanted, or None when it has none. Muxers put them before the first
+    cluster. mkvpropedit puts them at the end of a file with no room for them
+    there, and the SeekHead then says where, or names another SeekHead at the
+    end that does.
     """
     def element_at(position: int) -> tuple[int, int, int]:
         """(id, start of its data, size) of the element at position."""
@@ -1231,7 +1255,7 @@ def _chapters(f) -> bytes | None:
 
     def data_at(start: int, size: int) -> bytes:
         f.seek(start)
-        data = f.read(min(size, _CHAPTERS_READ))
+        data = f.read(min(size, _MOST_READ))
         if len(data) != size:
             raise DateUnreadable("an element is not as long as it says")
         return data
@@ -1243,7 +1267,7 @@ def _chapters(f) -> bytes | None:
                 continue
             entry = {child: seek_head[a:b]
                      for child, a, b in _children(seek_head, start, end)}
-            if int.from_bytes(entry.get(_SEEK_ID, b"")) in (_CHAPTERS, _SEEK_HEAD):
+            if int.from_bytes(entry.get(_SEEK_ID, b"")) in (wanted, _SEEK_HEAD):
                 found.append(segment + int.from_bytes(entry.get(_SEEK_POSITION, b"")))
         return found
 
@@ -1258,7 +1282,7 @@ def _chapters(f) -> bytes | None:
         eid, start, size = element_at(position)
         if eid == _CLUSTER:
             break
-        if eid == _CHAPTERS:
+        if eid == wanted:
             return data_at(start, size)
         if eid == _SEEK_HEAD:
             named += places_named_by(data_at(start, size))
@@ -1269,7 +1293,7 @@ def _chapters(f) -> bytes | None:
         if position in named[:n]:
             continue
         eid, start, size = element_at(position)
-        if eid == _CHAPTERS:
+        if eid == wanted:
             return data_at(start, size)
         if eid == _SEEK_HEAD:
             named += places_named_by(data_at(start, size))
@@ -1285,7 +1309,7 @@ def has_ordered_chapters(path: str) -> bool | None:
     """
     try:
         with open(path, "rb") as f:
-            chapters = _chapters(f)
+            chapters = _in_segment(f, _CHAPTERS)
         return chapters is not None and any(
             child == _ORDERED and int.from_bytes(chapters[a:b]) == 1
             for eid, start, end in _children(chapters, 0, len(chapters)) if eid == _EDITION
@@ -1296,4 +1320,33 @@ def has_ordered_chapters(path: str) -> bool | None:
         # and its rows, which SQLAlchemy then warned about.
         logger.warning("Could not read whether the chapters of %s set the order it "
                        "plays in: %s", path, str(exc))
+        return None
+
+
+def stored_as_in_avi(path: str) -> bool | None:
+    """
+    Whether a Matroska's film, its first video track, is stored the way an AVI
+    stores it (V_MS/VFW/FOURCC): in the order its frames are decoded, with
+    nothing that says when each is shown.
+
+    mkvmerge stores most of what it takes from an AVI that way, Xvid and DivX
+    with it, and H.264 when told to (--engage allow_avc_in_vfw_mode). FFmpeg
+    takes the time such a file does give a frame for when it is decoded
+    (matroska_parse_frame, libavformat/matroskadec.c, FFmpeg 8.1.3), so with
+    B-frames it is an AVI's trouble over again: see probe.UNTIMED_IN_AVI and
+    ffmpeg.times_to_generate. None when it could not be read, with the reason
+    in the log.
+    """
+    try:
+        with open(path, "rb") as f:
+            tracks = _in_segment(f, _TRACKS) or b""
+        for eid, start, end in _children(tracks, 0, len(tracks)):
+            if eid != _TRACK:
+                continue
+            track = {child: tracks[a:b] for child, a, b in _children(tracks, start, end)}
+            if int.from_bytes(track.get(_TRACK_TYPE, b"")) == 1:        # video
+                return track.get(_CODEC_ID, b"").rstrip(b"\0") == b"V_MS/VFW/FOURCC"
+        return False
+    except (OSError, DateUnreadable) as exc:
+        logger.warning("Could not read how the video of %s is stored: %s", path, str(exc))
         return None

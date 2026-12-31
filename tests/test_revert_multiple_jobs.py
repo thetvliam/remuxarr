@@ -558,8 +558,8 @@ def test_restored_attachments_keep_their_own_filenames(with_cover_art):
 # pairs it with the original's by codec and size, as for any video stream,
 # so the restore takes it from there. These pin that this gives the
 # original back as before: exactly for an MP4, and for a Matroska as the
-# README's limitation says, a still-image track with its filename and
-# mimetype, the bytes unchanged.
+# attachment it was (test_revert_cover_art.py), its filename, mimetype and
+# bytes unchanged.
 
 def _cover_library(tmp_path, monkeypatch, *, container):
     """_library's eng and fre file with a JPEG cover, as MP4 or Matroska."""

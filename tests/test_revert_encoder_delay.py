@@ -163,7 +163,7 @@ def test_a_file_that_stayed_matroska_is_not_moved(rig):
 @pytest.mark.parametrize("codec, padding", [("libmp3lame", 1105), ("libopus", 312)])
 def test_an_mp3_or_opus_track_still_plays_its_last_padding(rig, codec, padding):
     """
-    Pins FFmpeg, for the README. Both also mark padding to drop from their
+    Pins FFmpeg, for docs/reverting.md. Both also mark padding to drop from their
     last packet (DiscardPadding), which the MP4 loses, so there is nothing
     to give back: the same samples, and then less than a packet more.
     """

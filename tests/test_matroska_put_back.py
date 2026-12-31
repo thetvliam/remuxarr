@@ -282,7 +282,7 @@ def test_nor_do_windows_line_breaks_or_a_blank_tag(rig, how):
     """
     Refused as losing the comment and the summary, by a job either tool wrote
     and by every Forge run. What comes back is what MKVToolNix makes of them,
-    which the README says: the comment's lines, broken by a line feed.
+    which docs/features.md says: the comment's lines, broken by a line feed.
     """
     _kt._set(rig, keep_audio_languages=["eng", "fre"])
     film = _film(rig.library, language="fra" if how == "FFmpeg" else "eng",

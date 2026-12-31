@@ -54,11 +54,11 @@ original name back once Sonarr or Radarr has scanned since: before that
 scan, the original name is still the path on record for the old video, and
 putting it back is exactly the loss this module prevents.
 
-Not covered, and said in the README: a sidecar with no language code, "und",
-or a language with no two-letter code has no other form and keeps its name;
-a subtitle named after something other than the video's stem; and other
-extras the services link the same way (an .nfo, a thumbnail), whose names a
-player reads exactly.
+Not covered, and said in docs/sonarr-and-radarr.md: a sidecar with no
+language code, "und", or a language with no two-letter code has no other
+form and keeps its name; a subtitle named after something other than the
+video's stem; and other extras the services link the same way (an .nfo, a
+thumbnail), whose names a player reads exactly.
 """
 import logging
 import os

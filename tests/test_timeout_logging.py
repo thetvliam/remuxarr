@@ -1,6 +1,7 @@
 """
 What the container log says when an FFmpeg run ends: failed at the job time
-limit, failed with an exit code of its own, and finished.
+limit, failed with an exit code of its own, stopped by a file that could not
+be read to its end, and finished.
 
 run_staged_subprocess returns no exit code for a run the time limit stopped,
 and only for that one. Each of the four places here that log a failed run
@@ -44,6 +45,10 @@ survived the suite as it stood first: the job left out of each of 12 lines,
 "Job" for "Forge job" where forge's run finished, and forge's worker picking
 up "job 7" rather than "forge job 7". Six of them are in the lines here, and
 killed by the last four tests.
+
+A file that could not be read to its end came later (unread_input): FFmpeg
+exits 0 for it, which none of the four places here would log. Their mutants
+are counted in test_unreadable_source.py.
 """
 import asyncio
 import logging
@@ -67,6 +72,10 @@ ENDINGS = {
     # A limit it cannot reach, however slow the machine.
     "exit code":  (["sh", "-c", "echo 'Invalid data found' >&2; exit 3"], 60.0,
                    "rc=3", "Invalid data found"),
+    # Exit 0, with a file FFmpeg had to stop reading (unread_input).
+    "unread":     (["sh", "-c", "echo '[in#0/mpegts @ 0x1] Error during demuxing: "
+                                "Input/output error' >&2"], 60.0,
+                   "", "could not be read to its end"),
 }
 
 

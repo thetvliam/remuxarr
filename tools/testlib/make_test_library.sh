@@ -931,7 +931,44 @@ f67() {  # Matroska with plain English (en, as mkvmerge writes it) and German au
     --language 1:en --language 2:de --default-track-flag 1:1 --default-track-flag 2:1 "$A/f67.mkv"
 }
 
-for n in $(seq -w 1 67); do
+f68() {  # Blu-ray .m2ts with a PGS subtitle and German LPCM beside the English AC3 -> left as it is while either is kept, as FFmpeg writes both into a TS as data nothing reads, and says so in a warning only.
+  local a=(); add a video_in "68 bluray pgs and lpcm"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -i "$A/pgs.sup" -map 0 -map 1 -map 2 -map 3 "${H264[@]}" \
+    -c:a:0 ac3 -c:a:1 pcm_bluray -ac 2 -c:s copy -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
+    -f mpegts -mpegts_m2ts_mode 1 "$OUT/68 - bluray pgs and lpcm.m2ts"
+}
+
+# Files 69 to 71 are films mkvmerge took from an AVI and stored as the AVI did,
+# in the order their frames are decoded, with nothing that says when each is
+# shown. H.264 it stores so only when told to. Each has a German track to drop.
+as_in_avi() {  # as_in_avi NAME OUTPUT [MKVMERGE_OPTION..]: $A/NAME.avi with the sound in $A/NAME.mka, English then German
+  local name="$1" out="$2"; shift 2
+  "$MKVMERGE" -q --no-date "$@" -o "$OUT/$out" "$A/$name.avi" --language 0:eng --language 1:ger \
+    --default-track-flag 1:0 "$A/$name.mka"
+}
+f69() {  # Xvid with B-frames, and AAC 5.1 AC3 Forge could work from -> processed as any film is, FFmpeg working out when each frame is shown. Without that an MP4 had them in the wrong order, and anything that wrote a Matroska failed.
+  local a=(); add a video_in "69 xvid mkv from an avi"
+  "${FF[@]}" "${a[@]}" -c:v mpeg4 -vtag XVID -bf 2 -q:v 5 "$A/f69.avi"
+  a=(); add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -c:a:0 aac -ac:a:0 6 -c:a:1 ac3 "$A/f69.mka"
+  as_in_avi f69 "69 - xvid from an avi.mkv"
+}
+f70() {  # Xvid whose B-frames are packed, as file 29 has them -> left as it is, as FFmpeg cannot work the times out.
+  local a=(); add a video_in "70 packed xvid mkv from an avi"
+  "${FF[@]}" "${a[@]}" -c:v libxvid -bf 2 -q:v 5 "$A/f70.avi"
+  a=(); add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -c:a:0 aac -ac:a:0 6 -c:a:1 ac3 "$A/f70.mka"
+  as_in_avi f70 "70 - packed xvid from an avi.mkv"
+}
+f71() {  # H.264 with B-frames, as file 59 has it in an AVI -> left as it is, for the same reason.
+  local a=(); add a video_in "71 h264 mkv from an avi"
+  "${FF[@]}" "${a[@]}" "${H264[@]}" -bf 2 "$A/f71.avi"
+  a=(); add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -c:a ac3 "$A/f71.mka"
+  as_in_avi f71 "71 - h264 from an avi.mkv" --engage allow_avc_in_vfw_mode
+}
+
+for n in $(seq -w 1 71); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

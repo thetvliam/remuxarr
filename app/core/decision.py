@@ -641,8 +641,10 @@ def analyze_file(
         Whether an AVI's or a WMV's video has B-frames an MP4 would show at
         the wrong times (scanner.untimed_bframes_for, read from the file like
         has_faststart): any in H.264 or HEVC, or in a WMV, and packed ones in
-        an AVI's MPEG-4 Part 2. True keeps the file out of MP4; None means
-        not read, as for any file but one of these with such video.
+        an AVI's MPEG-4 Part 2. Or a Matroska's, where its film is stored as
+        in an AVI. True keeps the file out of MP4, and leaves such a Matroska
+        as it is; None means not read, as for any file but one of these with
+        such video.
     has_ordered_chapters : bool | None
         Whether a Matroska file's chapters set the order it plays in
         (scanner.ordered_chapters_for, read from the file likewise). True
@@ -724,6 +726,10 @@ def analyze_file(
         "(path=%s)",
         file_info.get("container"), current_container, file_info.get("path"),
     )
+
+    # A Matroska whose video FFmpeg can write into no file at the right times.
+    # It is left as it is, below, so nothing about it is asked either.
+    untimed_matroska = bool(has_untimed_bframes) and current_container == "mkv"
 
     # The tracks' tags too, as copies: analyze_file never changes its
     # caller's inputs. A two-letter tag is remembered, so a file processed
@@ -1112,7 +1118,7 @@ def analyze_file(
                 review_tracks.extend((t, "styled") for t in styled)
 
     # ── The subtitle review, if either gate found anything ───────────────────
-    if review_tracks:
+    if review_tracks and not untimed_matroska:
         # File order, so a review lists tracks the way a player does rather
         # than grouped by the gate that found them.
         review_tracks.sort(key=lambda pair: pair[0]["stream_index"])
@@ -1685,7 +1691,10 @@ def analyze_file(
     # (probe.UNTIMED_IN_AVI). MKVToolNix does for H.264, but not for HEVC,
     # and it would need a second full copy of the file on the way, for the
     # few files there are. So is any video with B-frames in a WMV
-    # (probe.UNTIMED_IN_WMV), which MKVToolNix does not read.
+    # (probe.UNTIMED_IN_WMV), which MKVToolNix does not read. And so is what
+    # an AVI is held for in a Matroska that stores it as the AVI did
+    # (mkvtoolnix.stored_as_in_avi). FFmpeg can write that into no Matroska
+    # either: see where such a file is left alone, below.
     #
     # untimed_holds_container says this alone held a conversion that would
     # otherwise have happened, for the reason given when nothing else is to
@@ -1810,7 +1819,7 @@ def analyze_file(
     # Review question is raised, as its answer could not be used. Imported
     # here, as ffmpeg imports this module.
     from app.core.ffmpeg import (keeps_dolby_vision, output_muxer, spoiled_audio,
-                                 stores_language, text_subtitle_in_avi, unwritable_in_mp4)
+                                 stores_language, text_subtitle_in_avi, unwritable_tracks)
     writes_language = stores_language(target_container)
     # Whether a tag was left unwritten for that reason, for the reason
     # given when nothing else is to be done.
@@ -2097,10 +2106,11 @@ def analyze_file(
         has_language_fix = True
 
     # A container Remuxarr has no muxer for, one that would lose the file's
-    # Dolby Vision, or a phone's or camera's own recording: see where each
-    # is left alone, below. Their Language Review questions are not
-    # raised, here or there: an answer could only come back to that same
-    # decision. Nor are they for a container that keeps no tag (above).
+    # Dolby Vision, a phone's or camera's own recording, or a Matroska whose
+    # video FFmpeg cannot time: see where each is left alone, below. Their
+    # Language Review questions are not raised, here or there: an answer
+    # could only come back to that same decision. Nor are they for a
+    # container that keeps no tag (above).
     cannot_write = output_muxer(target_container) is None
     loses_dv = bool(dolby_vision) and not cannot_write and not keeps_dolby_vision(target_container)
     recording = file_info.get("recording_signs")
@@ -2114,18 +2124,18 @@ def analyze_file(
     tags_left = (bool(lost_in_mp4) and target_container == "mp4"
                  and (lost_tag_handling == "leave_file" or current_container == "mp4"
                       or not keeps_its_date))
-    # What it keeps that FFmpeg cannot write into an MP4, for the file left
-    # alone below. A question about one of those tracks is still asked, and
-    # any other with it: named in a language that is not kept, the track goes
-    # and the rest can be written.
+    # What it keeps that FFmpeg cannot write into an MP4 or a TS, for the file
+    # left alone below. A question about one of those tracks is still asked,
+    # and any other with it: named in a language that is not kept, the track
+    # goes and the rest can be written.
     kept = {t["stream_index"]: (t["track_type"], t.get("codec"))
             for t in (*video_tracks, *kept_audio, *kept_subs)}
-    unwritable = unwritable_in_mp4(target_container, kept.values())
+    unwritable = unwritable_tracks(target_container, kept.values())
     asked = und_flagged_audio | und_flagged_subtitle
-    stays_unwritable = unwritable_in_mp4(
+    stays_unwritable = unwritable_tracks(
         target_container, [track for si, track in kept.items() if si not in asked])
     if (cannot_write or loses_dv or recording or tags_left or stays_unwritable
-            or not writes_language):
+            or untimed_matroska or not writes_language):
         audio_language_mismatch = None
         undefined_audio_flags = []
         subtitle_language_mismatches = []
@@ -2219,28 +2229,51 @@ def analyze_file(
             faststart_enabled=add_faststart,
         )
 
-    # ── A track FFmpeg cannot write into an MP4 ───────────────────────────
-    # Only a file that is an MP4 already can have one here: nothing is
+    # ── A track FFmpeg cannot write into an MP4 or a TS ───────────────────
+    # Only a file that is one already can have such a track here: nothing is
     # converted with one (_video_audio_mp4_compatible, subs_block_mp4). A job
-    # on it could only fail, whatever it was for (ffmpeg.unwritable_in_mp4).
+    # on such an MP4 could only fail, whatever it was for, and one on such a TS
+    # lost the track and counted as a success (ffmpeg.unwritable_tracks).
     # Left as it is instead. Dropping the track would let the job run, and lose
-    # it for good: a Matroska sidecar takes no closed captions, and an MP4 could
-    # not be given them back. One whose language is not kept is dropped above,
-    # as any track is, and does not count here. One whose language is not known
+    # it for good: a Matroska sidecar takes no closed captions and no LPCM, and
+    # neither container could be given the track back. One whose language is not
+    # kept, or a PGS subtitle the user chose to remove, is dropped above, as any
+    # track is, and does not count here. One whose language is not known
     # is asked about, as the answer can be what drops it. Nothing is extracted
     # while the file waits for that, so no question names a subtitle file: one
     # with that name would be the user's own, and an answer would rename it.
     if unwritable:
         return ProcessingDecision(
             should_process=False,
-            reason=(f"FFmpeg cannot write {' or '.join(unwritable)} into an MP4, so this "
-                    "one is left as it is."),
+            reason=f"FFmpeg cannot write {unwritable}, so this one is left as it is.",
             actions=[],
             audio_language_mismatch=audio_language_mismatch,
             undefined_audio_flags=undefined_audio_flags,
             subtitle_language_mismatches=[
                 {**asked_about, "extracted_path": None}
                 for asked_about in subtitle_language_mismatches],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── A Matroska whose video FFmpeg cannot time ─────────────────────────
+    # Made from an AVI by mkvmerge, it does not say when each frame is shown
+    # (mkvtoolnix.stored_as_in_avi). FFmpeg works that out for most
+    # (ffmpeg.times_to_generate), but not where B-frames are packed, nor for
+    # H.264 or HEVC with any. An MP4 of one had them timed in the wrong order
+    # (above), and a job that kept it a Matroska failed, as FFmpeg writes none
+    # without the times. Left as it is instead.
+    #
+    # mkvmerge can write one, and did where the file held something FFmpeg
+    # drops (ffmpeg.plan_mkvmerge). With packed B-frames the revert then
+    # failed, as that goes through FFmpeg. H.264 came out right and could be
+    # reverted, and is left as well now: such files are few, and whether
+    # mkvmerge can write a job is not known until the job runs.
+    if untimed_matroska:
+        return ProcessingDecision(
+            should_process=False,
+            reason=f"{untimed_video(video_tracks[0]['codec'])}, so this one is left as it is.",
+            actions=[],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,
         )
@@ -2482,11 +2515,11 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
         parts.append(f"FFmpeg cannot write its own tags {', '.join(held_tags)} into "
                      f"an MP4, so it stays {name}, as "
                      + mark("Tags an MP4 Can't Hold") + " says.")
-    in_wmv = target_container == "wmv"
-    named = UNTIMED_IN_WMV if in_wmv else UNTIMED_IN_AVI
+    named = UNTIMED_IN_WMV if target_container == "wmv" else UNTIMED_IN_AVI
     if untimed in named:
-        why = ("FFmpeg cannot tell from a WMV when each frame is shown" if in_wmv
-               else "an AVI does not record when each frame is shown")
+        why = {"wmv": "FFmpeg cannot tell from a WMV when each frame is shown",
+               "avi": "an AVI does not record when each frame is shown",
+               "mkv": "this MKV does not record when each frame is shown"}[target_container]
         parts.append(f"Its {named[untimed]} video has B-frames, and {why}, so it cannot "
                      f"be converted to MP4 correctly and stays {name}.")
     elif untimed:
@@ -2505,6 +2538,19 @@ def _unchanged_reason(target_container: str, prefer_mp4: bool,
                      " Its tracks cannot go into MP4.")
         parts.append(tags)
     return " ".join(parts)
+
+
+def untimed_video(codec: str) -> str:
+    """
+    Why a Matroska whose film is stored as in an AVI, with B-frames FFmpeg
+    cannot time, is left as it is: the start of a sentence, for the reason
+    analyze_file gives and for AC3 Forge's refusal (forge.add_refusal).
+    """
+    if codec in UNTIMED_IN_AVI:
+        return (f"FFmpeg cannot copy this file's {UNTIMED_IN_AVI[codec]} video at the right "
+                "times, as it has B-frames and the file does not record when each frame is shown")
+    return ("FFmpeg cannot copy this file's video at the right times, as its B-frames are "
+            "packed, the way some DivX and Xvid encoders stored them")
 
 
 def _dolby_vision_name(profiles: str) -> str:

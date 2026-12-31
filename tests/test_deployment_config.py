@@ -148,12 +148,96 @@ file:
     filter                                → killed by test_a_change_to_nothing_
                                             in_the_image_does_not_publish
 
+The README and its detail in docs/, verified by mutation, 19 applied, 19
+killed, all 19 surviving the suite as it stood first, with the Docker Hub
+page's names looked for in docs/ as well:
+
+  • the README's link to a page or to a
+    heading that is not there, a heading
+    of the page renamed, the page's link
+    back wrong or written as from the top
+    folder, and one within the README or
+    the Unraid guide wrong                → killed by test_every_link_in_a_
+                                            guide_leads_somewhere
+  • every link to the page taken out of
+    the README                            → killed by test_the_readme_leads_to_
+                                            every_page_of_its_detail
+  • hard links left out of the links at
+    the README's top, or a section out of
+    those at the page's                   → killed by test_a_guide_starts_with_
+                                            a_link_to_each_of_its_sections
+  • a Settings page, or a section of one,
+    by a name it does not have            → killed by test_every_settings_page_
+                                            a_guide_names_exists
+  • a setting by another name, and a wrong
+    default for one or for two at once    → killed by test_the_pages_give_
+                                            settings_the_names_and_defaults_
+                                            they_have
+  • a setting or an integration's switch
+    taken out of the page, and a setting
+    renamed in the app alone              → killed by test_every_setting_that_
+                                            decides_what_happens_to_a_file_is_
+                                            in_a_guide
+  • docs/ added to publish.yml's filter   → killed by test_a_change_to_nothing_
+                                            in_the_image_does_not_publish
+
+Not claimed: most settings renamed in the app are caught by test_setting_refs.py
+or test_change_log.py as well. Not seen: a section named wrongly but beginning
+with another's name, "Plex Backlog" for "Plex Analyze Backlog", as what follows
+a name can be prose. The 47 older mutants of this file that aim at the README,
+at the Docker Hub page or at a test changed since were run again then, 47
+killed. The README's Metadata section and the list pasted into the Docker Hub
+page were aimed at docs/features.md, where their text now is.
+
+The README's four long sections on pages of their own, 19 applied, 19 killed,
+all 19 surviving the suite as it stood first:
+
+  • two paragraphs run together in the
+    README, on a page in docs/ and on the
+    Docker Hub page, and an item of a list
+    grown too long                        → killed by test_no_paragraph_of_a_
+                                            guide_is_too_long_to_read_on_a_
+                                            phone
+  • a codec left out of what fits an MP4,
+    one named that does not, and one put
+    in or taken out in the app            → killed by test_the_page_on_mp4_
+                                            conversion_names_what_fits_one
+  • the recycle bin's limits changed in
+    the README, once each, in the Unraid
+    guide, and the days in the app        → killed by test_every_guide_gives_
+                                            the_recycle_bins_limits_as_they_
+                                            are
+  • docker exec and docker logs with
+    Unraid's name on docs/docker.md       → killed by test_docker_commands_
+                                            name_the_container_each_guide_
+                                            creates
+  • /recycle or the downloads mount left
+    out of its SELinux note, and :ro,z
+    written :ro:z                         → killed by test_the_selinux_labels_
+                                            are_the_ones_the_compose_file_uses
+  • the cover art's new place not told on
+    docs/reverting.md                     → killed by test_the_known_
+                                            limitations_of_a_revert_are_
+                                            recorded
+  • Keep Removed Tracks not named there
+    where it says how to turn it on       → killed by test_every_guide_names_
+                                            the_setting_that_turns_reverting_
+                                            on
+
+The 70 older ones that aim at the guides (the 47, and the 19 and 4 of the
+README's first change) were run again then, 70 killed. Nine were aimed anew,
+as their text had moved. The README's :ro,z is one of them, and now the same
+edit as the one above. Keep Removed Tracks dropped from the Docker Hub page
+survived at first: the page had come to name it in another section too, and the
+test looks under the heading since.
+
 test_the_image_starts_through_the_entrypoint's mutant, the ENTRYPOINT line
 removed, is recorded in tests/test_entrypoint.py with the entrypoint's own.
 """
 import ast
 import importlib
 import json
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -169,6 +253,10 @@ def _read(name):
     if not path.exists():
         pytest.skip(f"{name} not present in this checkout")
     return path.read_text()
+
+
+# The README's detail, on pages of its own.
+_DOCS_PAGES = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").glob("*.md"))
 
 
 # ── The trap ─────────────────────────────────────────────────────────────────
@@ -619,16 +707,18 @@ def test_readme_images_use_absolute_urls():
     )
 
 
-def test_the_readme_records_the_known_limitations():
+def test_the_known_limitations_of_a_revert_are_recorded():
     """
     Both are cases where a revert produces a valid file that differs from
     the original. Left undocumented, each looks like a bug to whoever
-    hits it first.
+    hits it first. Looked for where they are told, as the README names cover
+    art and attachments for other reasons.
     """
-    readme = _read("README.md")
+    page = _read("docs/reverting.md")
+    told = page[page.index("## What comes back differently"):].lower()
 
-    assert "cover art" in readme.lower()
-    assert "attachment" in readme.lower()
+    assert "cover art" in told
+    assert "attachment" in told
 
 
 def test_the_webhook_urls_are_given_where_a_user_sets_them_up():
@@ -694,7 +784,8 @@ def _starts_with_one_of(text, names):
 
 
 @pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md",
-                                  ".github/ISSUE_TEMPLATE/bug_report.md"])
+                                  ".github/ISSUE_TEMPLATE/bug_report.md",
+                                  *_DOCS_PAGES])
 def test_every_settings_page_a_guide_names_exists(name):
     """
     The README sent readers to a Danger Zone page and the bug report template
@@ -737,12 +828,31 @@ def test_every_guide_names_the_setting_that_turns_reverting_on():
 
     label = next(f["label"] for f in SETTINGS_SCHEMA
                  if f["key"] == "revert_enabled")
-    readme = _read("README.md")
-    reverting = readme[readme.index("## Reverting a processed file"):
-                       readme.index("## Development")]
-    assert f"**{label}**" in reverting
-    for name in ("UNRAID_DEPLOYMENT.md", "DOCKERHUB.md"):
-        assert f"**{label}**" in _read(name), name
+    # Under the heading where someone looks for it, as a guide can name the
+    # setting elsewhere for another reason.
+    for name, heading in (("README.md", "## Reverting a processed file"),
+                          ("DOCKERHUB.md", "## Reverting a processed file"),
+                          ("docs/reverting.md", "## Turn it on"),
+                          ("UNRAID_DEPLOYMENT.md", "### By hand")):
+        told = re.split(r"^##", _read(name).partition(f"\n{heading}\n")[2],
+                        maxsplit=1, flags=re.M)[0]
+        assert f"**{label}**" in told, f"{name}, {heading}"
+
+
+def test_every_guide_gives_the_recycle_bins_limits_as_they_are():
+    """
+    How long a removed track is kept is what someone plans by, and four
+    guides say it. The Docker Hub page's figures were held to the README's,
+    and nothing held either to the app.
+    """
+    from app.database.session import DEFAULT_APP_SETTINGS
+
+    limits = {("day", str(DEFAULT_APP_SETTINGS["revert_retention_days"])),
+              ("GB", str(DEFAULT_APP_SETTINGS["revert_retention_max_gb"]))}
+    for name in ("README.md", "DOCKERHUB.md", "UNRAID_DEPLOYMENT.md", "docs/reverting.md"):
+        told = {(unit, number) for number, unit in
+                re.findall(r"\b(\d+) ?(day|GB)s?\b", _read(name))}
+        assert told == limits, f"{name} gives other limits than the app has"
 
 
 def test_docker_commands_name_the_container_each_guide_creates():
@@ -760,7 +870,7 @@ def test_docker_commands_name_the_container_each_guide_creates():
     compose = re.search(r"container_name: (\S+)", readme).group(1)
 
     assert commanded(guide) == {unraid}
-    assert commanded(readme) == {compose}
+    assert commanded(readme) == commanded(_read("docs/docker.md")) == {compose}
     # Where the guide gives the name: its table and its quick reference.
     assert f"| Name | `{unraid}` |" in guide
     assert re.search(rf"^Name: +{re.escape(unraid)}$", guide, re.M)
@@ -803,8 +913,8 @@ def test_building_from_source_says_which_paths_to_change():
     mapped = re.findall(r"^\s*- (/path/to/[^:]+):", _read("docker-compose.yml"), re.M)
     assert mapped, "docker-compose.yml maps no placeholder paths"
     readme = _read("README.md")
-    steps = readme[readme.index("### Building from source"):
-                   readme.index("## First-time configuration")]
+    steps = re.split(r"^##+ ", readme[readme.index("### Building from source") + 4:],
+                     maxsplit=1, flags=re.M)[0]
     missing = [path for path in mapped if f"`{path}`" not in steps]
     assert not missing, f"not said to change: {missing}"
 
@@ -1560,6 +1670,7 @@ def test_every_file_the_image_is_built_from_publishes_it(empty_globstar_dir):
     "README.md",
     "DOCKERHUB.md",
     "UNRAID_DEPLOYMENT.md",
+    "docs/features.md",
     "tests/README.md",
     "tests/test_deployment_config.py",
     "docker-compose.yml",
@@ -1668,9 +1779,14 @@ def test_docker_hub_can_show_its_whole_page():
         f"the first 25,000. Shorten it, and link to the README for the rest")
 
 
-def _leads_somewhere(link):
-    """Whether a link on the page can be followed from Docker Hub, as far as
-    this checkout can tell."""
+def _links(name):
+    return [a or b for a, b in
+            re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', _prose(name))]
+
+
+def _leads_somewhere(link, page=_DOCKERHUB_PAGE):
+    """Whether a link on a page can be followed, as far as this checkout can
+    tell: from Docker Hub on the page it shows, from GitHub on any other."""
     address, _, anchor = link.partition("#")
     ours = re.fullmatch(
         rf"(?:{re.escape(_REPOSITORY)}/blob/main"
@@ -1681,9 +1797,12 @@ def _leads_somewhere(link):
     elif address == _REPOSITORY:
         name = "README.md"          # which GitHub shows on the front page
     elif not address:
-        name = _DOCKERHUB_PAGE
+        name = page
+    elif page != _DOCKERHUB_PAGE and "://" not in address:
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(page), address))
     else:
-        return address.startswith("https://") and "/user-attachments/" not in address
+        return address.startswith("https://") and (
+            page != _DOCKERHUB_PAGE or "/user-attachments/" not in address)
     return (ROOT / name).is_file() and (
         anchor in ("", "readme") or anchor in map(_anchor, _headings(name)))
 
@@ -1699,9 +1818,7 @@ def test_every_link_on_the_docker_hub_page_leads_somewhere():
     address by itself is "not found" to anyone not signed in to GitHub. The
     page links to the README's screenshots, which the video is below.
     """
-    text = _prose(_DOCKERHUB_PAGE)
-    links = [a or b for a, b in
-             re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', text)]
+    links = _links(_DOCKERHUB_PAGE)
     assert links, "found no links, so this checks nothing"
 
     dead = sorted({link for link in links if not _leads_somewhere(link)})
@@ -1748,7 +1865,7 @@ def test_the_docker_hub_page_gives_the_readmes_compose_example():
     assert _compose_example(_DOCKERHUB_PAGE) == _compose_example("README.md")
 
 
-@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md"])
+@pytest.mark.parametrize("name", ["README.md", "DOCKERHUB.md", "docs/docker.md"])
 def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
     """
     The README's note labelled /config and the library and left out /recycle,
@@ -1758,7 +1875,8 @@ def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
     Verified by mutation, 4 applied, 4 killed, each surviving the tests that
     read these files first: /recycle dropped from the README's note, or from
     the page's; the compose file sharing /recycle; and the README's :ro,z
-    written :ro:z, which Compose refuses ("too many colons").
+    written :ro:z, which Compose refuses ("too many colons"). The downloads
+    mount is only in docs/docker.md since the note became short.
     """
     labels = dict(re.findall(r"^\s*(?:# )?- \S+?:(/[\w/]+):(\S+)$",
                              _read("docker-compose.yml"), re.M))
@@ -1769,21 +1887,22 @@ def test_the_selinux_labels_are_the_ones_the_compose_file_uses(name):
                      _read(name))
     assert note, f"{name} does not say how to label the mounts"
     assert set(re.findall(r"`([^`]+)`", note[1])) == private
-    if "downloads" in note[0]:
-        assert f"`:{labels['/downloads']}`" in note[0]
+    if name == "docs/docker.md":
+        downloads = re.search(r"^- The downloads mount .+$", _read(name), re.M)
+        assert downloads and f"`:{labels['/downloads']}`" in downloads[0]
 
 
 def test_the_docker_hub_page_gives_names_as_the_readme_does():
     """
     What the page puts in bold or in code is what someone looks for in the
     app or types: a setting, a button, a path, a variable, a command. Each
-    has to be in the README, letter for letter, and so do the recycle bin's
-    limits.
+    has to be in the README or a page of its detail, letter for letter, and so
+    do the recycle bin's limits.
     """
     def plain(text):
         return " ".join(re.sub(r"[*`]", "", text).split())
 
-    readme = plain(_read("README.md"))
+    readme = plain("\n".join(map(_read, ["README.md", *_DOCS_PAGES])))
     found = re.findall(r"`([^`]+)`|\*\*(.+?)\*\*|\b(\d+ ?(?:days|GB))\b",
                        _prose(_DOCKERHUB_PAGE))
     code, bold, limits = ({plain(name) for name in kind if name} for kind in zip(*found))
@@ -1793,3 +1912,147 @@ def test_the_docker_hub_page_gives_names_as_the_readme_does():
     unknown = sorted(name for name in code | bold | limits if not re.search(
         rf"(?<![\w/-]){re.escape(name)}(?![\w/-])", readme))
     assert not unknown, f"on the Docker Hub page and not in the README: {unknown}"
+
+
+# ── The README and its detail ──────────────────────────────────────────────
+#
+# The README says what a feature does in a line or two and leaves the rest to
+# a page in docs/. These keep the two together, and the pages to the app: what
+# is moved out of the README is only of use while it can be found.
+
+@pytest.mark.parametrize("name", ["README.md", "UNRAID_DEPLOYMENT.md", *_DOCS_PAGES])
+def test_every_link_in_a_guide_leads_somewhere(name):
+    """
+    A heading renamed at one end leaves the link at the other opening the
+    page at its top, which looks right to whoever renamed it.
+    """
+    links = _links(name)
+    assert links, f"found no links in {name}, so this checks nothing"
+
+    dead = sorted({link for link in links if not _leads_somewhere(link, name)})
+    assert not dead, f"dead in {name}: {dead}"
+
+
+def test_the_readme_leads_to_every_page_of_its_detail():
+    """A page nothing links to is one that nobody reading on GitHub finds."""
+    assert _DOCS_PAGES, "docs/ holds no pages, so this checks nothing"
+    linked = {link.partition("#")[0] for link in _links("README.md")}
+    unlinked = sorted(set(_DOCS_PAGES) - linked)
+    assert not unlinked, f"not linked from the README: {unlinked}"
+
+
+@pytest.mark.parametrize("name", ["README.md", *_DOCS_PAGES])
+def test_a_guide_starts_with_a_link_to_each_of_its_sections(name):
+    """
+    The README explained hard links under First-time configuration, 29 screens
+    down on a phone, and it took the browser's search to see that it said
+    anything of them.
+    """
+    text = _prose(name)
+    top = text[:text.index("\n## ")]
+    linked = set(re.findall(r"\]\(#([^)\s]+)\)", top))
+    sections = [s for s in re.findall(r"^## (.+)$", text, re.M) if s != "License"]
+    missing = [s for s in sections if _anchor(s) not in linked]
+    assert not missing, f"not linked from the top of {name}: {missing}"
+
+
+@pytest.mark.parametrize("name", ["README.md", _DOCKERHUB_PAGE, *_DOCS_PAGES])
+def test_no_paragraph_of_a_guide_is_too_long_to_read_on_a_phone(name):
+    """
+    One of the README's was 626 words, two and a half screens of a phone
+    without a break, with the two commands someone needed in the middle. It
+    had grown there a sentence at a time. A sentence too many now asks for a
+    list, a heading or a page in docs/.
+    """
+    text = re.sub(r"<table>.*?</table>", "", _prose(name), flags=re.S)
+    # A paragraph or one item of a list: what follows a blank line or a marker.
+    blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.) )", text)
+    # A link counts for its words, a row of links or of a table not at all.
+    words = {" ".join(re.sub(r"\]\([^)]*\)", "", block).split()) for block in blocks
+             if not block.lstrip().startswith("|") and " · " not in block}
+    assert max(len(w.split()) for w in words) > 30, "found no paragraphs"
+
+    long = {f"{len(w.split())} words: {w[:60]}..." for w in words if len(w.split()) > 80}
+    assert not long, f"over 80 words in {name}: {sorted(long)}"
+
+
+# What docs/mp4-conversion.md calls each codec the app puts into an MP4.
+_CODEC_NAMES = {
+    "h264": "H.264", "avc": "H.264", "hevc": "HEVC", "h265": "HEVC", "mpeg4": "MPEG-4",
+    "mpeg2video": "MPEG-2", "mjpeg": "MJPEG",
+    "aac": "AAC", "ac3": "AC3", "eac3": "E-AC3", "mp3": "MP3", "alac": "ALAC", "opus": "Opus",
+}
+
+
+def test_the_page_on_mp4_conversion_names_what_fits_one():
+    """
+    Which files become an MP4 depends on their video and their sound first,
+    and no guide said which kinds count: someone with AV1 or FLAC could only
+    find out by trying.
+    """
+    from app.core.decision import MP4_COMPATIBLE_AUDIO, MP4_COMPATIBLE_VIDEO
+
+    page = _read("docs/mp4-conversion.md")
+    for kind, codecs in (("Video", MP4_COMPATIBLE_VIDEO), ("Audio", MP4_COMPATIBLE_AUDIO)):
+        line = re.search(rf"^- \*\*{kind}:\*\* (.+)\.$", page, re.M)
+        assert line, f"the page does not list the {kind.lower()} that fits"
+        said = set(re.split(r", | or ", re.sub(r" \([^)]*\)", "", line[1])))
+        assert said == {_CODEC_NAMES.get(codec, codec) for codec in codecs}
+
+
+def _settings_lines():
+    """The lines of the pages in docs/ that name the settings behind a
+    feature: "Setting: **Remove Cover Art**, on by default."."""
+    lines = [line for name in _DOCS_PAGES
+             for line in re.findall(r"^Settings?: .+$", _read(name), re.M)]
+    assert lines, "no page in docs/ names a setting, so this checks nothing"
+    return lines
+
+
+def test_the_pages_give_settings_the_names_and_defaults_they_have():
+    """
+    The README had one as Keep Forced Subtitles, which the Settings page
+    calls Always Keep Forced Subtitles. A default is what a reader goes by
+    before installing, and nothing held one to the app.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+    from app.database.session import DEFAULT_APP_SETTINGS
+
+    default = {f["label"]: DEFAULT_APP_SETTINGS[f["key"]] for f in SETTINGS_SCHEMA}
+    lines = "\n".join(_settings_lines())
+    named = {name for name in re.findall(r"\*\*([^*\n]+)\*\*", lines)
+             if not name.startswith("Settings →")}
+    unknown = sorted(named - set(default))
+    assert not unknown, f"not settings the app has: {unknown}"
+
+    # "**A**, on by default" and "**A** and **B**, both off by default".
+    said = []
+    for one, two, both, state in re.findall(
+            r"(?:\*\*([^*\n]+)\*\* and )?\*\*([^*\n]+)\*\*, (both )?(on|off) by default", lines):
+        said += [(name, state) for name in ((one, two) if both else (two,))]
+    assert said, "no page gives a default, so this checks nothing"
+    values = {"on": (True,), "off": (False, "off", "never")}
+    wrong = [f"{name} is not {state}, it is {default[name]!r}"
+             for name, state in said if default[name] not in values[state]]
+    assert not wrong, wrong
+
+
+def test_every_setting_that_decides_what_happens_to_a_file_is_in_a_guide():
+    """
+    The Settings page explains each one, to someone who has Remuxarr running.
+    20 of these 38 were named in no guide, among them the ones for several
+    jobs at once, the default audio track and an MP4's fast start. What an
+    integration needs once it is on (an address, a key) is left out.
+    """
+    from app.api.routes.settings import SETTINGS_SCHEMA
+
+    pages = _settings_pages()
+    groups = {group for page in ("Library & Processing", "Worker", "Recycle Bin")
+              for group in pages[page]}
+    needed = [f["label"] for f in SETTINGS_SCHEMA
+              if f["group"] in groups or f["key"].endswith("_enabled")]
+    assert len(groups) > 3 and needed, "found no settings, so this checks nothing"
+
+    guides = "\n".join(map(_read, ["README.md", "UNRAID_DEPLOYMENT.md", *_DOCS_PAGES]))
+    missing = [label for label in needed if f"**{label}**" not in guides]
+    assert not missing, f"in no guide: {missing}"

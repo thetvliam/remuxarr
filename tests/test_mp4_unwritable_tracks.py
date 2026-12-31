@@ -12,7 +12,7 @@ film with iTunes' copy protection.
 
 decision.analyze_file now leaves such a film alone when a job would keep the
 track, and History says which it is; AC3 Forge neither offers nor takes one
-(ffmpeg.MP4_CODECS, ffmpeg.unwritable_in_mp4). Captions in a language that is
+(ffmpeg.MP4_CODECS, ffmpeg.unwritable_tracks). Captions in a language that is
 not kept are removed, as any subtitle is, and the job runs. A revert point for
 a film that lost such a track is no use either, as no revert could write it
 back: those tests are in test_revert_no_sidecar.py.
@@ -66,7 +66,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.decision import analyze_file
-from app.core.ffmpeg import MP4_CODECS, unwritable_in_mp4
+from app.core.ffmpeg import MP4_CODECS, unwritable_tracks
 from conftest import make_file_info, make_track
 from tests import test_quicktime_files as _qt
 from tests.finished_file import finished
@@ -137,7 +137,7 @@ def test_ffmpeg_reads_it_from_an_mp4_and_writes_none_into_one(tmp_path, made, ki
 
     assert copy.returncode != 0
     assert f"Could not find tag for codec {codec} in stream" in copy.stderr
-    assert unwritable_in_mp4("mp4", [(kind, codec)])
+    assert unwritable_tracks("mp4", [(kind, codec)])
 
 
 @needs_ffmpeg
@@ -401,7 +401,7 @@ def test_forge_refuses_one_queued_before_in_its_turn(rig, monkeypatch):
     film = finished(_mp4(rig.library / "Film.mp4", captions="eng", channels=6))
     before = film.read_bytes()
     with rig.Session() as db, monkeypatch.context() as earlier:
-        earlier.setattr(rig.forge, "unwritable_in_mp4", lambda *_: [])
+        earlier.setattr(rig.forge, "unwritable_tracks", lambda *_: [])
         scanner.scan_library(db, [str(rig.library)], force_probe=True)
         job_id = rig.forge.queue_forge_job(db, db.query(MediaFile).one().id).id
 

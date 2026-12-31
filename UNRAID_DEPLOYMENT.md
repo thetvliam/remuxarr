@@ -143,8 +143,8 @@ in the web UI, not in Unraid itself.
    `http://<your-unraid-ip>:9191/api/webhooks/sonarr` and
    `http://<your-unraid-ip>:9191/api/webhooks/radarr` (with the port you
    set above), and the triggers to tick are **On File Import**, **On File
-   Upgrade** and **On Rename**. The README's *Connecting Sonarr and Radarr*
-   section covers the Container Paths and the rest.
+   Upgrade** and **On Rename**. [Connecting Sonarr and
+   Radarr](docs/sonarr-and-radarr.md) covers the Container Paths and the rest.
 
 ## Updating
 

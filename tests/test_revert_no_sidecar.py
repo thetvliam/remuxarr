@@ -119,6 +119,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -127,6 +128,7 @@ from tests import test_revert_matroska_record as _rec
 from tests import test_revert_multiple_jobs as _rm
 from tests import test_revert_restore as _rr
 from tests.test_avi_text_subtitle import SRT, put_inside
+from tests.test_revert_timing import _MAKE_PGS
 
 
 needs_tools = pytest.mark.skipif(
@@ -312,13 +314,15 @@ def test_a_flv_conversion_gets_no_point(plain):
     assert plain["db"].query(RevertPoint).count() == 0
 
 
-# The three originals no revert can write, each losing its last track: the
-# subtitle inside an FLV or an AVI, or an MP4's second audio track. An FLV's
+# The four originals no revert can write, each losing its last track: the
+# subtitle inside an FLV, an AVI or a TS, or an MP4's second audio track. An FLV's
 # captions are what an MP4 cannot hold, so a conversion that does not extract
 # them drops them. No job starts on an AVI with a text subtitle inside any more
 # (test_avi_text_subtitle.py), but an earlier version's did, and the points it
-# made are still there. A job still removes a track from an MP4 that FFmpeg
-# cannot write into one (test_mp4_unwritable_tracks.py), here telephone audio.
+# made are still there. A job still removes a track from an MP4 or a TS that
+# FFmpeg cannot write into one (test_mp4_unwritable_tracks.py,
+# test_ts_unwritable_tracks.py), here telephone audio and a Blu-ray's subtitle.
+# FFmpeg does not fail over that one: the revert reported success without it.
 
 def _flv_with_captions(lib):
     _remade_as(lib, "Show.flv", "-map", "-0:a:1", "-c:v", "copy", "-c:a", "copy",
@@ -337,6 +341,16 @@ def _mp4_with_telephone_audio(lib):
                "-f", "mov", "-brand", "mp42")
 
 
+def _m2ts_with_pgs(lib):
+    pgs, made = lib["tmp"] / "subs.sup", lib["path"].with_name("Show.m2ts")
+    subprocess.run([sys.executable, _MAKE_PGS, str(pgs), "160", "120", "1"], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(lib["path"]), "-i", str(pgs),
+                    "-map", "0:v", "-map", "0:a:0", "-map", "1", "-c", "copy", "-c:a", "ac3",
+                    "-f", "mpegts", "-mpegts_m2ts_mode", "1", str(made)], check=True)
+    os.remove(lib["path"])
+    _moved(lib, made)
+
+
 _UNWRITABLE = {
     "flv": (_flv_with_captions,
             "Remuxarr cannot write FLV files, so the original cannot be put back."),
@@ -344,6 +358,8 @@ _UNWRITABLE = {
             "FFmpeg cannot write a text subtitle into an AVI, so the original cannot be put back."),
     "mp4": (_mp4_with_telephone_audio,
             "FFmpeg cannot write pcm_mulaw audio into an MP4, so the original cannot be put back."),
+    "ts": (_m2ts_with_pgs,
+           "FFmpeg cannot write PGS subtitles into a TS, so the original cannot be put back."),
 }
 
 
@@ -485,11 +501,11 @@ def test_a_point_whose_record_cannot_be_read_is_still_judged(plain):
 
 def test_only_what_the_app_cannot_write_is_refused():
     """Every other kind of file Remuxarr takes can be put back, an AVI with a
-    DivX subtitle and a Matroska with an SRT among them. So can an MP4 with a
-    BMP cover, which goes back as an image, or a data track, which goes by a
-    rule of its own (ffmpeg.find_data_streams); and a QuickTime movie, which the
-    QuickTime muxer writes. A point that does not say what its original was, or records
-    no streams, is not called unwritable."""
+    DivX subtitle, a Matroska with an SRT and a TS with a broadcast's subtitles
+    among them. So can an MP4 with a BMP cover, which goes back as an image, or a
+    data track, which goes by a rule of its own (ffmpeg.find_data_streams); and a
+    QuickTime movie, which the QuickTime muxer writes. A point that does not say
+    what its original was, or records no streams, is not called unwritable."""
     from app.core.revert_restore import unwritable_reason
 
     def why(container, *subtitles):
@@ -515,6 +531,9 @@ def test_only_what_the_app_cannot_write_is_refused():
     assert mp4({"type": "video", "codec": "bmp", "disposition": ["attached_pic"]}) is None
     assert mp4({"type": "data", "codec": "bin_data"}) is None
     assert mp4(mulaw, brand="qt  ") is None
+
+    assert why("ts", "dvb_subtitle", "dvb_teletext") is None
+    assert why("ts", "dvb_subtitle", "hdmv_pgs_subtitle") == _UNWRITABLE["ts"][1]
 
 
 @needs_tools

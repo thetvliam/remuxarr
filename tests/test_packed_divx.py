@@ -105,7 +105,8 @@ def test_only_in_user_data():
 def test_only_an_avi_with_mpeg4_video_is_read(monkeypatch):
     """Anything else is not read for packing: it is only read where it stops
     a conversion doing harm. H.264 and HEVC are read for any B-frames
-    (test_avi_reordered_frames.py)."""
+    (test_avi_reordered_frames.py), and a Matroska only where it stores its
+    video as an AVI does (test_matroska_stored_as_avi.py)."""
     import app.core.scanner as scanner
 
     read = []
