@@ -101,6 +101,13 @@ more mutations, each surviving the whole 3659-test suite before the test beside
 the skips': no telling, and telling for a file seen before. 39 applied, 39
 killed.
 
+The line that sums a job's plan up written with the plan. Four more
+mutations: not written, written for a real job alone or for a preview alone,
+and written after the commit. Each leaves the queued line in place of the
+fresh one, and none could be seen before the test here: with nonsense for the
+line, 4834 of the suite's 4836 tests passed, and the two that read it do so
+after a job whose plan had not changed. 43 applied, 43 killed.
+
 The log test for a job skipped at pickup came with marked setting names
 (setting_refs): the line gives the reason without its brackets. The
 brackets left in survived the whole suite and are killed by it; the record
@@ -479,6 +486,21 @@ def test_the_stale_plan_is_replaced_rather_than_added_to(rig):
     worker._load_job_data(1)
 
     assert [a.description for a in actions(rig)] == ["keep english audio"]
+
+
+@pytest.mark.parametrize("preview", [False, True], ids=["a real job", "a preview"])
+def test_the_line_that_sums_the_plan_up_is_the_fresh_ones(rig, preview):
+    """
+    The actions were the new plan's and the line above them the old one's.
+    For a preview History shows that line and nothing else of the plan.
+    """
+    media_row(rig)
+    queue_row(rig, is_dry_run=preview, reason="Remove 2 audio tracks; Convert MKV → MP4")
+    _dry_run_setting(rig, preview)
+
+    assert worker._load_job_data(1) is not None
+
+    assert (job(rig).reason, job(rig).is_dry_run) == ("remux to mkv", preview)
 
 
 def test_the_fresh_plan_is_stored_in_the_order_it_will_run(rig):

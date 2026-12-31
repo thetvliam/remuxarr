@@ -2343,6 +2343,13 @@ def _load_job_data(job_id: int):
         # actions were executed while the stale scan-time rows stayed in
         # the DB, so the UI could show a plan that no longer matched what
         # the job was really doing.
+        #
+        # And the line that sums it up. It stands above those actions in the
+        # details window, and is all History says of a preview: one queued
+        # before Keep Audio Languages and Prefer MP4 were changed said it
+        # would remove two tracks and make an MP4, where the job removed one
+        # and kept the MKV.
+        job.reason = decision.reason
         db.query(PlannedAction).filter(PlannedAction.queue_item_id == job.id).delete()
         db.flush()
         for i, action in enumerate(decision.actions):
