@@ -3916,6 +3916,7 @@ async def _forge_run(job_id, job_data, input_path, temp_path, covers,
             creation_time           = job_data.get("creation_time"),
             tag_room                = job_data.get("tag_room"),
             dolby_vision            = job_data.get("dolby_vision", ()),
+            generate_times          = job_data.get("generate_times", False),
         )
     else:
         action_label = "Adding AC3 5.1 track"
@@ -3933,6 +3934,7 @@ async def _forge_run(job_id, job_data, input_path, temp_path, covers,
             tag_room          = job_data.get("tag_room"),
             dolby_vision      = job_data.get("dolby_vision", ()),
             clear_tags        = job_data.get("inherited_statistics", ()),
+            generate_times    = job_data.get("generate_times", False),
         )
 
     result = await run_forge_command(

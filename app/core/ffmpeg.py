@@ -22,7 +22,7 @@ from app.config import settings as app_settings
 from app.core import itunes_tags, mkvtoolnix
 from app.core.decision import ProcessingDecision, dropped_covers
 from app.core.probe import (MP4_DATA_ENTRIES, QUICKTIME_BRAND, UNTIMED_IN_AVI, DolbyVision,
-                            ProbeError, dolby_vision, probe_file)
+                            ProbeError, dolby_vision, is_packed_divx, probe_file)
 from app.core.probe import creation_time as source_creation_time
 from app.core.subprocess_runner import (
     STAGING_ACTION,
@@ -435,6 +435,45 @@ def dolby_vision_args(out_fmt: str | None,
     return args
 
 
+# FFmpeg's option for an input that says only when a frame is decoded, to work
+# out when it is shown. It goes before that input's -i.
+GENERATE_TIMES = ("-fflags", "+genpts")
+
+# The video that needs it in a Matroska that stores it as an AVI does. Not
+# H.264 or HEVC, which FFmpeg cannot time (probe.UNTIMED_IN_AVI). Other video
+# has no B-frames, or FFmpeg writes it back as it was stored, by the time each
+# frame is decoded, as it does VC-1 (write_dts, libavformat/matroskaenc.c,
+# FFmpeg 8.1.3).
+_TIMED_FROM_AVI = frozenset({"mpeg1video", "mpeg2video", "mpeg4"})
+
+
+def times_to_generate(path: str, probe_data: dict | None) -> bool:
+    """
+    Whether a command that reads this file has to give GENERATE_TIMES: for a
+    Matroska whose film is stored as an AVI stores it, as mkvmerge stores
+    Xvid and DivX (mkvtoolnix.stored_as_in_avi). An AVI has a rule of its own,
+    in build_ffmpeg_command, as nothing but a job makes another kind of file
+    of one.
+
+    A conversion to MP4 without it reported success with the frames timed in
+    the order they are decoded: on four seconds of Xvid with B-frames, 33 of
+    100 went back in time. FFmpeg writes no Matroska without the times, so
+    whatever wrote one failed: a job, AC3 Forge, a revert.
+
+    Not for packed B-frames, which FFmpeg would then time wrong. No job and no
+    add takes such a file (decision.analyze_file, forge.add_refusal). A revert
+    can meet one, which an earlier version processed through mkvmerge, and
+    fails with the file as it was.
+    """
+    probe_data = probe_data or {}
+    if "matroska" not in ((probe_data.get("format") or {}).get("format_name") or ""):
+        return False
+    codec = next((s.get("codec_name") for s in probe_data.get("streams", [])
+                  if s.get("codec_type") == "video"), None)
+    return (codec in _TIMED_FROM_AVI and bool(mkvtoolnix.stored_as_in_avi(path))
+            and not (codec == "mpeg4" and is_packed_divx(path, app_settings.FFMPEG_PATH)))
+
+
 def build_ffmpeg_command(
     input_path: str,
     output_path: str,
@@ -447,6 +486,7 @@ def build_ffmpeg_command(
     dolby_vision: Mapping[int, DolbyVision] | None = None,
     mp4_tags: Mapping[str, str] | None = None,
     chapter_titles: Mapping[int, str] | None = None,
+    generate_times: bool = False,
 ) -> list[str]:
     """
     Return the full FFmpeg argv for this decision.
@@ -468,6 +508,8 @@ def build_ffmpeg_command(
     (probe.creation_time), which it also hands over.
     dolby_vision is the source's Dolby Vision streams (probe.dolby_vision),
     which it hands over only for an MP4 output.
+    generate_times is times_to_generate's answer for the source, which it
+    hands over too.
 
     Strategy
     --------
@@ -513,10 +555,9 @@ def build_ffmpeg_command(
     # late against its sound. Only one without B-frames is converted
     # (decision.analyze_file), and its frames are stored in the order they
     # are shown, so the time each is stored with is the right one.
-    genpts = (["-fflags", "+genpts"]
-              if decision.source_container == "avi"
-              and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)
-              else [])
+    genpts = GENERATE_TIMES if generate_times or (
+        decision.source_container == "avi"
+        and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)) else ()
 
     cmd = [
         app_settings.FFMPEG_PATH,
@@ -953,7 +994,8 @@ def alignment_offsets(
 
 def _input_args(paths: list[str], openings: dict[int, int],
                 first_start: float | None,
-                offsets: dict[int, float] | None = None) -> list[str]:
+                offsets: dict[int, float] | None = None,
+                generate_times: bool = False) -> list[str]:
     """
     The input arguments for a command that mixes streams from several
     files of one timeline (a restore, or a sidecar a later job adds to):
@@ -1000,9 +1042,14 @@ def _input_args(paths: list[str], openings: dict[int, int],
     first_start is the first file's start time (probe.start_time). None,
     when the caller could not probe it, with no offsets either, gives the
     arguments used before -copyts, every input moved by its own start time.
+
+    generate_times is times_to_generate's answer for the first file, a
+    restore's processed file. No other holds the film, and a second opening
+    reads no video.
     """
+    asked = GENERATE_TIMES if generate_times else ()
     if first_start is None and offsets is None:
-        args: list[str] = []
+        args: list[str] = [*asked]
         for path in paths:
             args += ["-i", path]
         return args + _opening_args(paths, openings)
@@ -1014,7 +1061,7 @@ def _input_args(paths: list[str], openings: dict[int, int],
         # A zero offset changes nothing, so it is left out of the command.
         return ["-itsoffset", f"{offset:.6f}"] if offset else []
 
-    args = ["-copyts"]
+    args = ["-copyts", *asked]
     for number, path in enumerate(paths):
         args += moved(number) + ["-i", path]
     for source, _number in sorted(openings.items(), key=lambda item: item[1]):
@@ -1288,6 +1335,7 @@ def build_restore_command(
     stream_times: Mapping[tuple[int, int], float] | None = None,
     cover_paths: Sequence[str] = (),
     encoder_delays: Mapping[int, int] | None = None,
+    generate_times: bool = False,
 ) -> list[str]:
     """
     Return the FFmpeg argv to rebuild the original file from the processed
@@ -1310,7 +1358,8 @@ def build_restore_command(
     index) (probe.first_packet_times), which with the times the manifest
     recorded puts every stream back where it was (alignment_offsets).
     encoder_delays are the streams to move later by a delay that is marked
-    on them afterwards (lost_encoder_delays).
+    on them afterwards (lost_encoder_delays). generate_times is
+    times_to_generate's answer for the processed file.
 
     Input 0 is the processed file, input 1 the sidecar, which a point that
     stores no tracks does not have (sidecar_path None): every stream then
@@ -1351,7 +1400,8 @@ def build_restore_command(
         app_settings.FFMPEG_PATH,
         *_input_args(paths, openings, processed_start,
                      alignment_offsets(manifest, list(zip(streams, located)),
-                                       dict(stream_times or {}))),
+                                       dict(stream_times or {})),
+                     generate_times),
         "-y",
         "-v", "error",
         "-nostats",
@@ -1623,7 +1673,8 @@ async def execute_ffmpeg(
                                creation_time=extra.creation_time,
                                dolby_vision=extra.dolby_vision,
                                mp4_tags=extra.mp4_tags,
-                               chapter_titles=extra.chapter_titles)
+                               chapter_titles=extra.chapter_titles,
+                               generate_times=extra.generate_times)
 
     logger.info("FFmpeg command:\n  %s", itunes_tags.for_log(cmd))
 
@@ -2016,7 +2067,8 @@ async def execute_ffmpeg_combined(
                                     creation_time=extra.creation_time,
                                     dolby_vision=extra.dolby_vision,
                                     mp4_tags=extra.mp4_tags,
-                                    chapter_titles=extra.chapter_titles)
+                                    chapter_titles=extra.chapter_titles,
+                                    generate_times=extra.generate_times)
 
     # Append subtitle output specs after the main output.
     # Each gets its own temp path in the same tmp_dir. stream_idx is
@@ -2689,7 +2741,8 @@ class ExtraStreams(NamedTuple):
     Matroska covers copied out to attach again, cover streams to map into
     an MP4, data streams to map into an MP4, an error, which stops the
     job, the date the source says it was made, and its Dolby Vision
-    streams for an MP4 (build_ffmpeg_command).
+    streams for an MP4 (build_ffmpeg_command). And whether FFmpeg has to be
+    asked when its frames are shown (times_to_generate).
     """
     covers: list[CoverArt]
     mp4_covers: list[int]
@@ -2699,6 +2752,7 @@ class ExtraStreams(NamedTuple):
     dolby_vision: dict[int, DolbyVision] | None = None
     mp4_tags: dict[str, str] | None = None
     chapter_titles: dict[int, str] | None = None
+    generate_times: bool = False
 
 
 async def copy_out_cover_art(
@@ -2802,6 +2856,7 @@ async def _prepare_extra_streams(
         info = await loop.run_in_executor(None, mkvtoolnix.read_matroska, input_path)
     titles = mkvtoolnix.chapter_titles(info, probe.get("chapters") or [],
                                        decision.preferred_languages)
+    generate_times = await loop.run_in_executor(None, times_to_generate, input_path, probe)
     if fmt == "mp4":
         mp4_covers = [index for index in find_mp4_covers(probe) if index not in dropped]
         # An MP4's own tags are put back once the file is written
@@ -2810,12 +2865,13 @@ async def _prepare_extra_streams(
             await loop.run_in_executor(None, itunes_tags.to_put_back, input_path))
         return ExtraStreams([], mp4_covers, find_data_streams(probe), None, made,
                             dolby_vision(probe), {**mkvtoolnix.mp4_tags(info).metadata, **room},
-                            titles)
+                            titles, generate_times)
     found, attachments = find_matroska_covers(probe)
     covers, error = await copy_out_cover_art(
         input_path, [cover for cover in found if cover.index not in dropped],
         attachments, tmp_dir, f"job_{job_id}", ".remuxarr_tmp", f"Job {job_id}")
-    return ExtraStreams(covers, [], [], error, made, chapter_titles=titles)
+    return ExtraStreams(covers, [], [], error, made, chapter_titles=titles,
+                        generate_times=generate_times)
 
 
 async def copy_cover_out(input_path: str, stream_index: int, dest: str) -> str | None:

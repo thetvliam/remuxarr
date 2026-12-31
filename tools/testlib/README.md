@@ -19,8 +19,9 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   comment, one whose title and comment are in English, one whose German AC3
   is like the track AC3 Forge makes of the English one, an MP4 tagged like an
   iTunes series episode, with two genres and episode 300, a Matroska FFmpeg
-  made of an MP4, with that file's brands as tags, an audio-only file and a
-  zero-byte one.
+  made of an MP4, with that file's brands as tags, three films mkvmerge took
+  from an AVI and stored as the AVI did (Xvid with B-frames, with packed ones,
+  and H.264), an audio-only file and a zero-byte one.
   Some files are put together with mkvmerge or edited with mkvpropedit, as
   FFmpeg cannot write what they hold, so building the library needs MKVToolNix
   as well. A
@@ -137,6 +138,8 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
    a finding when the file stays Matroska, which can hold any tag. A job
    refused as losing the order its chapters play it in is a finding too.
 2. Every output probes, and its video and audio decode without an error.
+   Frames timed in the wrong order show here too, as FFmpeg then says that the
+   times it is given go back (files 18 and 69).
 3. Every input stream is in the output, dropped by a planned action or
    extracted to a sidecar, and the chapters survive. Every stream the job
    kept also holds what it held: kept streams are paired with the output's
@@ -347,7 +350,9 @@ route function, and the worker runs the Forge jobs:
 20. Every add succeeds, and nothing logs an exception. An add refused over
     the file's own tags is an accepted loss, as in check 1, unless one of
     them is `creation_time`, which Forge writes back too, or the file is a
-    Matroska.
+    Matroska. So is one refused because FFmpeg cannot tell when the film's
+    frames are shown (file 70), where FFmpeg, asked here, does get them in the
+    wrong order. That is read from the file only once it is picked.
 21. The file gains exactly one AC3 5.1 track carrying Forge's marker, placed
     after the last audio track, and every other stream is as it was (the
     same comparison as check 11, with every packet checksum equal: an add
@@ -402,7 +407,9 @@ restored through the app's own `restore_revert_point`, and:
     frames pass, and the stream is listed as repackaged (below). One added
     stream is accepted: a QuickTime chapter track at the end, where the
     original MP4 held its chapters only as a Nero `chpl` atom (file 49).
-    It is set aside and the rest compared in place.
+    It is set aside and the rest compared in place. So is one changed codec
+    tag: a Matroska's video that was stored as in an AVI (file 69) comes back
+    with a time for each frame, and so without the AVI's fourcc.
 12. The restored file probes and decodes cleanly.
 13. The job's other files are back as they were: extracted subtitle files
     gone, everything else byte for byte, and nothing else touched. A
@@ -461,7 +468,10 @@ revert brings back from the sidecar is asked again, a job whose audio
 cannot be copied fails and leaves the file as it was, since nothing is
 re-encoded to get past it, a revert of an MP4
 whose chapters were only a Nero `chpl` atom gains a QuickTime chapter track
-(check 11 accepts that one track, as FFmpeg writes both forms), and a job or a Forge
+(check 11 accepts that one track, as FFmpeg writes both forms), a revert of
+a film that a Matroska stored as an AVI does gives each frame a time
+(check 11), an AC3 Forge add to such a film is refused where FFmpeg cannot
+time its frames (check 20), and a job or a Forge
 run whose output would lose some of the file's own tags is refused and
 leaves the file as it was, except over its creation date, which both write
 back. A job finds the tags an MP4 would lose before it runs and does what

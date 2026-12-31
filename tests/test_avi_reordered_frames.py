@@ -105,7 +105,9 @@ def test_h264_and_hevc_in_an_avi_are_read_for_b_frames(monkeypatch):
     assert ask("/x/a.avi", "avi", "h264") is True
     assert ask("/x/b.avi", "avi", "hevc") is True
     assert read == ["/x/a.avi", "/x/b.avi"]
-    # Every other container but a WMV stores the times, and MJPEG has no B-frames.
+    # Every other container but a WMV stores the times, as a Matroska does unless
+    # it was made from an AVI (test_matroska_stored_as_avi.py), and MJPEG has no
+    # B-frames.
     assert ask("/x/c.mkv", "mkv", "h264") is None
     assert ask("/x/d.avi", "avi", "mjpeg") is None
     assert len(read) == 2

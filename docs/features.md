@@ -121,6 +121,8 @@ It is not offered for:
 - an MP4 or TS with a track FFmpeg cannot write into one, such as closed captions (CEA-608) or a Blu-ray's PGS subtitles;
 - a phone's or a camera's own recording.
 
+An MKV made from an AVI, whose B-frames FFmpeg cannot time, is refused when you pick it, with the reason.
+
 Dolby Vision is kept, as in a job. Video labelled `dvhe` comes out labelled `dvh1`, and stays so after an undo, as FFmpeg cannot write `dvhe`.
 
 ## Downloads, Sonarr, Radarr and Plex

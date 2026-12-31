@@ -96,6 +96,7 @@ A reverted file is written anew, so it is not the original byte for byte. How it
 
 - Cover art comes back as the attachment it was, but after the file's other attachments. A cover that came before a font now follows it, which makes no difference to playback.
 - If the file was converted to MP4, an MP3 or Opus track that marked padding to leave out at its end now plays it, as the MP4 had already lost the mark. It was 9 and 14 ms in the two measured.
+- An Xvid or DivX film that MKVToolNix had put there from an AVI now records when each frame is shown, which it did not. The video itself is the same.
 
 ### What MKVToolNix puts back
 

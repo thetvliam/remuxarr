@@ -35,7 +35,8 @@ from app.core.hard_links import must_hold, refresh_holds
 from app.core.setting_refs import plain
 from app.core.revert import positional_pairs
 from app.core.revert_capture import repoint_created_file
-from app.core.mkvtoolnix import bcp47_languages, has_ordered_chapters, with_bcp47
+from app.core.mkvtoolnix import (bcp47_languages, has_ordered_chapters, stored_as_in_avi,
+                                 with_bcp47)
 from app.core.probe import (
     UNTIMED_IN_AVI,
     UNTIMED_IN_WMV,
@@ -110,8 +111,8 @@ def probe_ahead(path: str) -> Probed | None:
     47 languages, which runs mkvmerge (mkvtoolnix.bcp47_languages), and what
     _process_file reads itself before its first write when nobody has
     written yet: the names beside the file, fast start, an AVI's or a
-    WMV's B-frames, which runs FFmpeg or ffprobe too, ordered chapters and
-    the hard links.
+    WMV's B-frames, which runs FFmpeg or ffprobe too (a Matroska's as well,
+    when it is stored as in an AVI), ordered chapters and the hard links.
     """
     try:
         st = os.stat(path)
@@ -2375,16 +2376,22 @@ def untimed_bframes_for(path: str, container: str | None, tracks: list[dict]) ->
     show at the wrong times, for analyze_file's has_untimed_bframes: any
     B-frames in H.264 or HEVC, or in a WMV's MPEG-4 or MPEG-2 too
     (probe.has_reordered_frames), and packed ones in an AVI's MPEG-4 Part 2
-    (probe.is_packed_divx). Read from the file, like fast start, wherever a
-    decision is made: one short read of the start of its video. None for any
-    other file, which is all the decision needs: it is read only where it
-    stops a conversion to MP4 doing harm.
+    (probe.is_packed_divx). A Matroska whose film is stored as an AVI stores
+    it (mkvtoolnix.stored_as_in_avi) is read as an AVI. Read from the file,
+    like fast start, wherever a decision is made: one short read of the start
+    of its video, or of a Matroska's header. None for any other file, which
+    is all the decision needs: it is read only where it stops a conversion to
+    MP4 doing harm.
     """
-    untimed = {"avi": UNTIMED_IN_AVI, "wmv": UNTIMED_IN_WMV}.get((container or "").lower())
+    kind = (container or "").lower()
+    codecs = [(t.get("codec") or "").lower() for t in tracks if t.get("track_type") == "video"]
+    if kind == "mkv" and stored_as_in_avi(path):
+        # Its film is its first video track, and both readers below read that.
+        kind, codecs = "avi", codecs[:1]
+    untimed = {"avi": UNTIMED_IN_AVI, "wmv": UNTIMED_IN_WMV}.get(kind)
     if untimed is None:
         return None
-    codecs = {(t.get("codec") or "").lower() for t in tracks if t.get("track_type") == "video"}
-    if not codecs.isdisjoint(untimed):
+    if not untimed.keys().isdisjoint(codecs):
         return has_reordered_frames(path, app_settings.FFPROBE_PATH)
     if "mpeg4" in codecs:
         return is_packed_divx(path, app_settings.FFMPEG_PATH)

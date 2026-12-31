@@ -71,6 +71,7 @@ from app.core.ffmpeg import (
     output_muxer,
     restore_layout,
     text_subtitle_in_avi,
+    times_to_generate,
     unwritable_tracks,
 )
 from app.core.mkvtoolnix import RecordToWrite, bcp47_languages, with_bcp47, write_matroska_record
@@ -561,16 +562,19 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
 
     # The processed file's chapter and timecode tracks, which the restore
     # leaves out, its Dolby Vision streams, which need telling FFmpeg how
-    # to write back, and its start time, which keeps the sidecar's streams
-    # in time with its own (build_restore_command). Read from the file, not
-    # the manifest, so a point recorded before chapters were probed, or
-    # before timecode tracks were left out, is covered too. A file that
-    # cannot be probed here is left to FFmpeg to refuse.
+    # to write back, its start time, which keeps the sidecar's streams in
+    # time with its own, and whether FFmpeg has to be asked when its frames
+    # are shown (build_restore_command). Read from the file, not the
+    # manifest, so a point recorded before chapters were probed, or before
+    # timecode tracks were left out, is covered too. A file that cannot be
+    # probed here is left to FFmpeg to refuse.
     try:
         processed = await asyncio.get_running_loop().run_in_executor(
             None, probe_file, plan.current_path, app_settings.FFPROBE_PATH)
     except ProbeError:
         processed = None
+    generate_times = await asyncio.get_running_loop().run_in_executor(
+        None, times_to_generate, plan.current_path, processed)
 
     # When each stream of the two files starts now, for a point that
     # recorded when each started in the original (ffmpeg.alignment_offsets).
@@ -635,6 +639,7 @@ async def restore_revert_point(point_id: int, *, on_progress=None) -> RestoreOut
             stream_times=stream_times,
             cover_paths=cover_paths,
             encoder_delays=encoder_delays,
+            generate_times=generate_times,
         )
     except RestoreUnsupported as exc:
         _discard(cover_paths)

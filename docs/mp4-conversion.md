@@ -2,7 +2,7 @@
 
 Which files become an MP4, what it keeps and loses, and which files are left as they are. The short version is in the [README](../README.md#what-a-conversion-to-mp4-keeps-and-loses).
 
-**On this page:** [What is converted](#what-is-converted) · [What the MP4 keeps](#what-the-mp4-keeps) · [What it loses](#what-it-loses) · [Files that keep their container](#files-that-keep-their-container) · [Files left as they are](#files-left-as-they-are)
+**On this page:** [What is converted](#what-is-converted) · [What the MP4 keeps](#what-the-mp4-keeps) · [What it loses](#what-it-loses) · [Files that keep their container](#files-that-keep-their-container) · [Files left as they are](#files-left-as-they-are) · [An MP4 that stutters](#an-mp4-that-stutters)
 
 ## What is converted
 
@@ -56,6 +56,7 @@ Nothing at all is done to these, as a job would spoil them or lose part of them.
 
 - **An AVI with a text subtitle (SRT or SSA) inside.** FFmpeg can misread the start of such a film, and can't write the subtitle back.
 - **An AVI that would stay an AVI, with AAC, DTS, FLAC or Vorbis sound.** FFmpeg can't copy these from one AVI into another at the right times.
+- **An MKV made from an AVI, whose B-frames FFmpeg can't time.** MKVToolNix can store a film the way the AVI did, without recording when each frame is shown. FFmpeg works that out for most Xvid and DivX, but not for packed B-frames, nor for H.264 or HEVC.
 - **A TS or M2TS that would stay one, with Dolby Vision video, or with PGS subtitles or LPCM sound from a Blu-ray.** FFmpeg can't write any of them into a TS.
 - **An MP4 with a track FFmpeg can't write into one,** such as the closed captions (CEA-608) some films from iTunes have as a track of their own.
 - **An FLV that can't become an MP4.** Remuxarr can't write an FLV.
@@ -66,13 +67,37 @@ Other files are left alone on purpose, such as a phone's own recordings: see [Wh
 
 ### To have one processed
 
-**An AVI with a text subtitle.** Run these two in the container. The first takes the subtitle out, and the second writes the rest as an MKV:
+The commands here run in the container, in the film's folder. Check that the new file plays before you delete the old one.
+
+**An AVI with a text subtitle.** The first command takes the subtitle out, and the second writes the rest as an MKV:
 
 ```bash
 ffmpeg -i Film.avi Film.srt
 mkvmerge -o Film.mkv Film.avi
 ```
 
-Check that the MKV plays before you delete the AVI.
-
 **A TS or M2TS with PGS subtitles.** Answer Remove for them in review, or set **Image-Based Subtitle Handling** to remove them. That is not enough for one that keeps LPCM sound as well.
+
+**An MKV made from an AVI, with H.264 video.** MKVToolNix can work out when each frame is shown:
+
+```bash
+mkvmerge -o Fixed.mkv Film.mkv
+```
+
+**An MKV made from an AVI, with packed B-frames.** The first command unpacks them, which changes the video but not the picture, and the second puts it back beside everything else:
+
+```bash
+ffmpeg -i Film.mkv -map 0:v -c copy -bsf:v mpeg4_unpack_bframes step.avi
+mkvmerge -o Fixed.mkv step.avi -D Film.mkv
+```
+
+## An MP4 that stutters
+
+Earlier versions could make an MP4 whose frames are timed in the wrong order from an MKV with Xvid or DivX video that MKVToolNix had made from an AVI. The picture and the sound are all there. In the container, in the film's folder, this makes one that is timed right:
+
+```bash
+ffmpeg -i Film.mp4 -map 0:v:0 -c copy -bsf:v mpeg4_unpack_bframes step.avi
+ffmpeg -fflags +genpts -i step.avi -i Film.mp4 -map 0:v -map 1:a -map '1:v:1?' -map_metadata 1 -map_chapters 1 -c copy -movflags +faststart Fixed.mp4
+```
+
+Check that `Fixed.mp4` plays, then put it in the place of the old one.

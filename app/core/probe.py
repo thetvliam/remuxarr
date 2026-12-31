@@ -1031,8 +1031,9 @@ def has_reordered_frames(path: str, ffprobe_bin: str | None = None) -> bool | No
     Whether the file's first video stream stores frames in another order
     than they are shown in, as video with B-frames does.
 
-    Read for an AVI whose codec is in UNTIMED_IN_AVI, and a WMV whose codec
-    is in UNTIMED_IN_WMV. Such a file is not converted to MP4
+    Read for an AVI whose codec is in UNTIMED_IN_AVI, or a Matroska that
+    stores such video as an AVI does (mkvtoolnix.stored_as_in_avi), and a WMV
+    whose codec is in UNTIMED_IN_WMV. Such a file is not converted to MP4
     (decision.analyze_file): on six seconds of x264's default output, 69 of
     150 frames from an AVI went back in time in the MP4, with -fflags +genpts
     or without, and 68 of 150 from a WMV, with two more never shown.

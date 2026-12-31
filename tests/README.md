@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4720 tests across 185 test files, plus 1249 frontend tests under
+4768 tests across 186 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -80,6 +80,12 @@ either, and without them it is converted with the times it was stored with. A
 job used to put the first kind's frames out of order and start the second's
 picture a frame late. It covers a WMV the same way, where FFmpeg cannot tell
 when a frame is shown whatever the codec.
+`test_matroska_stored_as_avi.py` covers a film that mkvmerge put from an AVI
+into a Matroska, which stores it as the AVI did. An MP4 made of one had its
+frames in the wrong order, and whatever wrote a Matroska of one failed. Films
+made with mkvmerge go through a job, its revert, AC3 Forge and its undo, and
+each picture comes out at the time a player gives it in the original. One that
+FFmpeg cannot time, with packed B-frames or H.264, is left as it is.
 `test_avi_spoiled_audio.py` covers an AVI with AAC, DTS, FLAC or Vorbis sound,
 which FFmpeg cannot copy into another AVI at the right times: a job leaves one
 that would stay AVI alone, and AC3 Forge offers none. Both used to report

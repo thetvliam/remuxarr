@@ -37,9 +37,10 @@ from app.core.timeutil import utcnow
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
+from app.core.decision import untimed_video
 from app.core.ffmpeg import (
-    KEEP_STREAM_FLAGS, WRITABLE_CODECS, CoverArt, cover_attach_args, dolby_vision_args,
-    find_matroska_covers, unwritable_tracks,
+    GENERATE_TIMES, KEEP_STREAM_FLAGS, WRITABLE_CODECS, CoverArt, cover_attach_args,
+    dolby_vision_args, find_matroska_covers, times_to_generate, unwritable_tracks,
 )
 from app.core.hard_links import forge_refusal
 from app.core.itunes_tags import room_for, to_put_back
@@ -242,6 +243,7 @@ def build_add_ac3_command(
     tag_room:          Mapping[str, str] | None = None,
     dolby_vision:      Sequence[DolbyVision | None] = (),
     clear_tags:        Sequence[str] = (),
+    generate_times:    bool = False,
 ) -> list[str]:
     """
     Copy all existing streams unchanged, then append a new AC3 5.1 track
@@ -258,6 +260,9 @@ def build_add_ac3_command(
     clear_tags are the AAC's tags the AC3 must not inherit
     (inherited_statistics), each set empty on the AC3, which FFmpeg takes
     as leaving it out.
+
+    generate_times says FFmpeg has to be asked when the film's frames are
+    shown (ffmpeg.times_to_generate).
 
     rebuilt_tracks are the file's chapter and timecode tracks, left out of
     the copy: the muxer writes them itself (probe.rebuilt_track_indices).
@@ -294,6 +299,7 @@ def build_add_ac3_command(
 
     cmd = [
         app_settings.FFMPEG_PATH,
+        *(GENERATE_TIMES if generate_times else ()),
         "-i", input_path,
         "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         # ── Keep every existing stream unchanged ───────────────────────────
@@ -366,11 +372,12 @@ def build_undo_command(
     creation_time:         str | None = None,
     tag_room:              Mapping[str, str] | None = None,
     dolby_vision:          Sequence[DolbyVision | None] = (),
+    generate_times:        bool = False,
 ) -> list[str]:
     """
     Copy all streams EXCEPT the AC3 track added by the forge.
-    rebuilt_tracks, creation_time, tag_room and dolby_vision as for
-    build_add_ac3_command.
+    rebuilt_tracks, creation_time, tag_room, dolby_vision and
+    generate_times as for build_add_ac3_command.
     Uses FFmpeg's negative map syntax: -map -0:a:N removes output audio
     stream N from the selection. covers are left out and attached again,
     as for build_add_ac3_command; a copy alone does not trip the muxer over
@@ -398,6 +405,7 @@ def build_undo_command(
 
     cmd = [
         app_settings.FFMPEG_PATH,
+        *(GENERATE_TIMES if generate_times else ()),
         "-i", input_path,
         "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
         "-map", "0",
@@ -711,14 +719,21 @@ def add_refusal(db: Session, media) -> str | None:
     when the file is queued and again when its turn comes. An undo does not
     ask.
     """
+    from app.core.scanner import untimed_bframes_for
     from app.database.models import Track
 
     why = _NO_ADD.get(media.container)
     if not why:
-        tracks = db.query(Track.track_type, Track.codec).filter(Track.file_id == media.id)
-        unwritable = unwritable_tracks(media.container, [(kind, codec) for kind, codec in tracks])
+        tracks = [(kind, codec) for kind, codec in
+                  db.query(Track.track_type, Track.codec).filter(Track.file_id == media.id)
+                  .order_by(Track.stream_index)]
+        unwritable = unwritable_tracks(media.container, tracks)
         if unwritable:
             why = f"FFmpeg cannot write {unwritable}"
+        # Asked of a Matroska alone: a WMV keeps the times it has.
+        elif media.container == "mkv" and untimed_bframes_for(
+                media.path, "mkv", [{"track_type": kind, "codec": codec} for kind, codec in tracks]):
+            why = untimed_video(next(codec for kind, codec in tracks if kind == "video"))
     if why:
         return f"{why}, so AC3 Forge leaves this file as it is. It was not changed."
     if still_being_copied(media.path):
@@ -1272,6 +1287,8 @@ def load_forge_job_data(job_id: int) -> dict | None:
             # stream's place here is its place in the output; only a
             # Matroska's covers are taken out.
             "dolby_vision":       _video_dolby_vision(probe_data),
+            # And whether FFmpeg has to be asked when its frames are shown.
+            "generate_times":     times_to_generate(media.path, probe_data),
             "aac_stream_index":   job.aac_stream_index,
             # From the same probe: what the AC3 an add makes must not take
             # from its AAC.
