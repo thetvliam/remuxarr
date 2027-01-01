@@ -38,6 +38,7 @@ from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
 from app.core.sidecar_names import next_free_name, rename_after_path_change, sidecars_beside
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
+from app.core.profiles import settings_for
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
@@ -2066,8 +2067,9 @@ def _load_job_data(job_id: int):
       • otherwise → PlannedActions refreshed to the FRESH decision's
         actions, with the line that sums them up and the size of the file
         they are for, returns (job_dict, file_dict, tracks, app_cfg, decision)
-        for execution. Everything returned is plain Python — no ORM
-        objects cross the thread boundary.
+        for execution. app_cfg is the settings of the file's library
+        (profiles.settings_for). Everything returned is plain Python — no
+        ORM objects cross the thread boundary.
 
     The first two outcomes were previously unhandled entirely — any
     decision was returned for execution unconditionally. A pending item
@@ -2142,7 +2144,9 @@ def _load_job_data(job_id: int):
                 )
             return None
 
-        app_cfg = get_app_settings(db)
+        # Its library's, for the decision below and for the job: _run_job puts
+        # the subtitles it extracts where Existing Subtitle Files says.
+        app_cfg = settings_for(get_app_settings(db), media.path)
 
         # Excluded since it was queued. The exclude settings are checked
         # when a scan, a webhook or the single-file scan queues a file, and a

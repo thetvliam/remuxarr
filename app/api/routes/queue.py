@@ -15,6 +15,7 @@ from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
 from app.core.hard_links import must_hold
 from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
+from app.core.profiles import settings_for
 from app.core.setting_refs import mark
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
@@ -688,7 +689,8 @@ def preview_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get
         # answered, as an argument. Nothing is written.
         kwargs["subtitle_overrides"] = {
             **kwargs["subtitle_overrides"], **entry.answers}
-        decision = analyze_file(file_info, tracks, app_cfg, **kwargs)
+        decision = analyze_file(file_info, tracks, settings_for(app_cfg, media.path),
+                                **kwargs)
 
         outcomes.append({
             "file_id":           entry.file_id,
@@ -1433,7 +1435,9 @@ def _answer_subtitle_review(db: Session, file_id: int,
     analysis_kwargs["subtitle_overrides"] = _load_subtitle_overrides(media, tracks)
 
     # ── Re-run the decision engine with the updated overrides ───────────────
-    decision = analyze_file(file_info, tracks, get_app_settings(db), **analysis_kwargs)
+    decision = analyze_file(file_info, tracks,
+                            settings_for(get_app_settings(db), media.path),
+                            **analysis_kwargs)
 
     _apply_decision_to_item(db, item, media, decision, links)
     return item, first_seen
@@ -1544,7 +1548,7 @@ def ask_again_changes(db: Session, media: MediaFile) -> bool:
             or any(getattr(media, a) for a in CONFIRMATION_COLUMNS)):
         return False
     file_info, tracks, kwargs = _build_analysis_inputs(db, media)
-    settings = get_app_settings(db)
+    settings = settings_for(get_app_settings(db), media.path)
     try:
         stored = analyze_file(file_info, tracks, settings, **kwargs)
         forgotten = analyze_file(

@@ -31,6 +31,7 @@ import urllib.request
 from app.core import arr_webhook
 from app.core.langcodes import (keep_entry, keep_list_choices, language_choices,
                                 regional)
+from app.core.profiles import PROFILE_SETTINGS
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any, Literal
@@ -1683,12 +1684,13 @@ SETTINGS_SCHEMA = [
 # changed at a time, both planned the same for every file of the test library
 # they were tried on.
 #
-# These are the settings analyze_file reads, less existing_srt_handling:
-# that one only names the subtitles a job extracts, so changing it can make
-# no unchanged file need work, and a rescan would apply nothing.
-# test_settings_schema.py derives the list from decision.py and fails when
-# they disagree. Each also carries "rescan": True, which is how the Settings
-# page knows a save of it should offer to re-check files already scanned.
+# These are the settings analyze_file reads (PROFILE_SETTINGS), less
+# existing_srt_handling: that one only names the subtitles a job extracts,
+# so changing it can make no unchanged file need work, and a rescan would
+# apply nothing. test_settings_schema.py derives the list from decision.py
+# and fails when they disagree. Each also carries "rescan": True, which is
+# how the Settings page knows a save of it should offer to re-check files
+# already scanned.
 RESCAN_NOTE = (
     " A change reaches files waiting in the queue and any scanned from now "
     "on. Files scanned before, including ones held in Review, keep their "
@@ -1708,28 +1710,13 @@ _DEFAULT_KINDS = {
     if key not in _SCHEMA_BY_KEY
 }
 
-APPLIES_ON_RESCAN = {
-    "prefer_mp4_container",
-    "convert_dolby_vision_to_mp4",
-    "mp4_lost_tag_handling",
-    "remove_cover_art",
-    "add_faststart_to_mp4",
-    "fix_undefined_language",
-    "fix_undefined_language_audio",
-    "undefined_language_value",
-    "keep_audio_languages",
-    "keep_default_audio",
-    "original_language_audio",
-    "remove_undefined_audio",
-    "keep_subtitle_languages",
-    "keep_forced_subtitles",
-    "remove_undefined_subtitles",
-    "extract_text_subtitles_to_srt",
-    "image_subtitle_handling",
-    "font_attachment_handling",
-}
+APPLIES_ON_RESCAN = PROFILE_SETTINGS - {"existing_srt_handling"}
 
+# And the ones a setting profile can change, for a page that edits profiles to
+# know them by. There is none yet.
 for _entry in SETTINGS_SCHEMA:
     if _entry["key"] in APPLIES_ON_RESCAN:
         _entry["description"] += RESCAN_NOTE
         _entry["rescan"] = True
+    if _entry["key"] in PROFILE_SETTINGS:
+        _entry["profile"] = True

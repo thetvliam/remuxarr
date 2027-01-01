@@ -79,6 +79,11 @@ that is no switch named as one, Plex Analyze Backlog on another page than
 Plex's switch, one of the paths that stay misnamed, Radarr's not kept, and
 webhooks.py reading another of Sonarr's settings. All six survived the
 4363-test suite before the two tests that kill them.
+
+What a re-check applies is taken from profiles.PROFILE_SETTINGS since there are
+setting profiles. The four mutants of that list, its note and its flag were
+aimed anew there and run again, all killed. What a profile can change is
+recorded in test_setting_profiles.py.
 """
 import inspect
 import re
@@ -453,6 +458,18 @@ def test_the_settings_page_is_told_which_saves_to_offer_a_recheck_for():
     from app.api.routes.settings import APPLIES_ON_RESCAN
 
     assert {entry["key"] for entry in SETTINGS_SCHEMA if entry.get("rescan")} == APPLIES_ON_RESCAN
+
+
+def test_a_profile_can_change_every_setting_the_decision_engine_reads():
+    """
+    And no other. One missing from the list would be the main setting in every
+    library, whatever a profile says (profiles.settings_for). The mark is for a
+    page that edits profiles to know them by.
+    """
+    from app.core.profiles import PROFILE_SETTINGS
+
+    assert PROFILE_SETTINGS == _settings_the_decision_engine_reads()
+    assert {entry["key"] for entry in SETTINGS_SCHEMA if entry.get("profile")} == PROFILE_SETTINGS
 
 
 def test_the_language_settings_carry_their_choices():

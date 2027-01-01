@@ -48,6 +48,7 @@ from app.core.mkvtoolnix import bcp47_languages, is_statistics_tag, with_bcp47
 from app.core.probe import (ENCRYPTED, DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
                             rebuilt_track_indices, probe_file, recording_signs)
 from app.core.probe import creation_time as source_creation_time
+from app.core.profiles import settings_for
 from app.database.session import SessionLocal, get_app_settings
 from app.core.subprocess_runner import (
     STAGING_ACTION,
@@ -1274,7 +1275,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
         # job_timeout_minutes read here (rather than a separate fetch in
         # worker.py) since this function already has the DB session open —
         # mirrors _load_job_data's own pattern in worker.py exactly.
-        app_cfg = get_app_settings(db)
+        app_cfg = settings_for(get_app_settings(db), media.path)
         # From the same probe. Empty for a Matroska file, whose chapters
         # and timecode are no track.
         rebuilt_tracks = rebuilt_track_indices(probe_data)

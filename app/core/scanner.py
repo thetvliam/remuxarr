@@ -50,6 +50,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
+from app.core.profiles import settings_for
 from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
@@ -1366,6 +1367,10 @@ def _process_file(
     """
     Probe (when needed), decide and queue one file.
 
+    app_cfg is the main settings, whichever library the file is in. What its
+    profile changes is laid over them here, for every caller
+    (profiles.settings_for).
+
     original_language, when given, is stored on the record. None leaves what
     is stored alone: most callers have no source for it, and a retry or a
     scan must not wipe what a webhook brought.
@@ -1394,6 +1399,8 @@ def _process_file(
     about is there (_upsert_language_flags). The decision itself is made after
     that first write, from the user's answers as they are by then.
     """
+    app_cfg = settings_for(app_cfg, path)
+
     # ── Stat the file ──────────────────────────────────────────────────────
     try:
         st = os.stat(path)

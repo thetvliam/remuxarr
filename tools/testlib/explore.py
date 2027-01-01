@@ -188,6 +188,7 @@ Usage (from the repository root, with the FFmpeg the app uses first on PATH):
     tools/testlib/make_test_library.sh /tmp/testlib
     python tools/testlib/explore.py /tmp/testlib
     python tools/testlib/explore.py /tmp/testlib --profile default -j 2
+    python tools/testlib/explore.py /tmp/testlib --via-profile --out /tmp/via
     python tools/testlib/explore.py --list-profiles
 
 Exit status: 0 when every check passed, 1 when anything was found, 2 when a
@@ -401,6 +402,36 @@ def all_profiles() -> dict[str, dict]:
         profiles[f"p{i:02d}"] = row
     profiles.update(FIXED_PROFILES)
     return profiles
+
+
+# With --via-profile, what the main settings say where VARIED has no value to
+# take. Korean is in no file of the library, so a place that goes by them picks
+# other tracks than the run's own settings do.
+_MAIN_INSTEAD = {
+    "keep_audio_languages": "kor", "keep_subtitle_languages": "kor",
+    "undefined_language_value": "kor", "original_language_audio": "original_only",
+}
+
+
+def _through_a_profile(settings: dict, lib: Path) -> dict:
+    """
+    The same run with its settings in a setting profile for the library
+    (app/core/profiles.py), and every one of them something else in the main
+    settings. Each place that decides about a file has to go by the profile, so
+    the run has to come out as it does without this, file by file.
+    """
+    from app.core.profiles import PROFILE_SETTINGS
+    from app.database.session import DEFAULT_APP_SETTINGS
+    own = {key: settings.get(key, DEFAULT_APP_SETTINGS[key]) for key in PROFILE_SETTINGS}
+    main = {}
+    for key, value in own.items():
+        if key in _MAIN_INSTEAD:
+            other = _MAIN_INSTEAD[key]
+            main[key] = [other] if isinstance(value, list) else other
+        else:
+            main[key] = next(v for v in VARIED[key] if v != value)
+    return {**settings, **main, "profiles": [
+        {"id": "p1", "name": "All of them", "paths": [str(lib)], "settings": own}]}
 
 
 def _check_profile_against_app(settings: dict) -> None:
@@ -1585,6 +1616,8 @@ def run_child(spec_path: str) -> None:
     choices = {k: spec["settings"].get(k, v[0]) for k, v in RUNNER_CHOICES.items()}
     settings = {**FORCED, **app_settings, "scan_paths": [str(lib)]}
     _check_profile_against_app(app_settings)
+    if spec["via_profile"]:
+        settings = _through_a_profile(settings, lib)
 
     before = inventory(lib)
     probes_before = {rel: probe(str(lib / rel)) for rel in before}
@@ -1687,6 +1720,8 @@ def run_child(spec_path: str) -> None:
     allowed_changes: set[str] = set()
     with S.SessionLocal() as db:
         cfg = S.get_app_settings(db)
+        if spec["via_profile"]:     # what the library goes by, for the checks
+            cfg.update(settings["profiles"][0]["settings"])
         for media in db.query(MediaFile).order_by(MediaFile.id):
             source = source_of.get(media.id, media.path)
             jobs = db.query(QueueItem).filter(QueueItem.file_id == media.id) \
@@ -3198,6 +3233,7 @@ def run_profile(name, settings, args) -> dict:
     scratch.mkdir(parents=True)
     spec = {"name": name, "settings": settings, "library": str(Path(args.library).resolve()),
             "app": str(Path(args.app).resolve()), "scratch": str(scratch),
+            "via_profile": args.via_profile,
             "result": str(scratch / "result.json")}
     (scratch / "spec.json").write_text(json.dumps(spec, indent=1))
     t = time.monotonic()
@@ -3236,6 +3272,9 @@ def main() -> int:
     ap.add_argument("--list-profiles", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=1, help="profiles run at once")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per profile")
+    ap.add_argument("--via-profile", action="store_true",
+                    help="hand each run its settings in a setting profile for the library, "
+                         "with the main settings on something else")
     ap.add_argument("--keep", action="store_true",
                     help="keep every profile's processed copy, not only those with findings")
     args = ap.parse_args()

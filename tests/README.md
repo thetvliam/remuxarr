@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4895 tests across 189 test files, plus 1249 frontend tests under
+4926 tests across 190 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -147,7 +147,7 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_scan_maintenance_routes.py`, `test_settings_persistence.py`,
 `test_settings_schema.py`, `test_setting_values.py`, `test_settings_export.py`,
 `test_change_log.py`, `test_settings_saved_together.py`,
-`test_backup_restore.py`,
+`test_setting_profiles.py`, `test_backup_restore.py`,
 `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
 `test_replaced_file_answers.py`. Real
@@ -183,6 +183,11 @@ of a setting that should not be posted in public.
 `test_settings_saved_together.py` covers several settings in one save or one
 import: whatever reads them meanwhile finds all of the new values or none, and
 a save the database turns down part-way changes nothing and logs nothing.
+`test_setting_profiles.py` covers a library with settings of its own: which
+profile a file goes by, and that each of the eight places that decide about a
+file follows it. The same film lies in two libraries, of which one has a
+profile, with the main settings on something else. One test reads the source
+for a place that does not ask for the library's.
 `test_recheck_scan.py` covers the re-check scan, which decides files a
 routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan

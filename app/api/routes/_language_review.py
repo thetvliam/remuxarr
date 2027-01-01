@@ -51,6 +51,7 @@ from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS, ScanStats,
 from app.core.langcodes import canonical
 from app.core.hard_links import job_is_held
 from app.core.plex import refresh_in_background
+from app.core.profiles import settings_for
 from app.core import revert_lock
 from app.database.models import MediaFile, QueueItem, Track
 from app.database.session import get_app_settings, get_db
@@ -463,17 +464,19 @@ def apply_answers(db: Session, answers: list[Answer]) -> dict:
             # (answered_subtitles).
             #
             # An extracted subtitle answered in a language the settings
-            # do not keep is removed rather than renamed, as the track
-            # would have been dropped had it been answered before its
-            # job (_remove_if_not_kept). One that cannot be removed
-            # keeps its question, as one that cannot be renamed does.
+            # of its library do not keep is removed rather than renamed,
+            # as the track would have been dropped had it been answered
+            # before its job (_remove_if_not_kept). One that cannot be
+            # removed keeps its question, as one that cannot be renamed
+            # does.
             # Only subtitle flags have sidecars, so audio never gets
             # this far.
             not_renamed, not_removed = {}, []
-            srt_mode = app_cfg.get("existing_srt_handling", "keep_both")
+            library_cfg = settings_for(app_cfg, media.path)
+            srt_mode = library_cfg.get("existing_srt_handling", "keep_both")
             for _, flag, lang in asked:
                 if flag in extracted:
-                    outcome = _remove_if_not_kept(flag, lang, app_cfg, db)
+                    outcome = _remove_if_not_kept(flag, lang, library_cfg, db)
                     if outcome == "removed":
                         results["removed"].append(flag.extracted_path)
                         continue

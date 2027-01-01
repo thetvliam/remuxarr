@@ -4,7 +4,7 @@ has extracted.
 
 The track has left the video, so no later job can act on the answer. The
 subtitle's own file is all that can: its name is given the language, or it is
-removed where the language is not one the settings keep.
+removed where the language is not one that the settings of its library keep.
 
 Two callers. An answer given once the job is over does so at once
 (_language_review.apply_answers). One given while the job runs cannot: the job
@@ -23,6 +23,7 @@ import os
 
 from app.core.decision import subtitle_language_kept
 from app.core.langcodes import two_letter
+from app.core.profiles import settings_for
 from app.core.revert_capture import created_file_changed, repoint_created_file
 from app.core.scanner import (_load_track_answers, _track_to_dict,
                               resolve_track_answers)
@@ -328,14 +329,15 @@ def settle_answered(db, job_id: int, answered: dict[int, str]) -> None:
             return
         logger.info("Job %d: a language was given while it ran to %d of the "
                     "subtitles it extracted", job_id, len(answered))
-        mode = cfg.get("existing_srt_handling", "keep_both")
         for flag_id, lang in answered.items():
             flag = db.get(SubtitleLanguageFlag, flag_id)
             if flag is None:
                 continue   # its file had gone by the end of the job
-            outcome = _remove_if_not_kept(flag, lang, cfg, db)
+            video_path = db.get(MediaFile, flag.file_id).path
+            library_cfg = settings_for(cfg, video_path)
+            outcome = _remove_if_not_kept(flag, lang, library_cfg, db)
             if outcome == "rename":
-                video_path = db.get(MediaFile, flag.file_id).path
+                mode = library_cfg.get("existing_srt_handling", "keep_both")
                 if _rename_extracted_subtitle(flag, lang, video_path, db, mode):
                     outcome = "renamed"
             if outcome in ("removed", "renamed"):
