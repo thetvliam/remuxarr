@@ -439,6 +439,24 @@ def dolby_vision_args(out_fmt: str | None,
 # out when it is shown. It goes before that input's -i.
 GENERATE_TIMES = ("-fflags", "+genpts")
 
+# And, where a job reads such a Matroska, to leave its times where they are.
+# FFmpeg moves a file's times back by where the file starts, and works that
+# out before the times above. The first pictures say none, so a film whose
+# sound starts after them starts, for FFmpeg, with its sound. An MP4 of one
+# with 5 s of silence had its first 5 s ahead of 0, where its edit list hides
+# them, and the chapters and an extracted subtitle came 5 s early in an MP4
+# and in a Matroska. The option is documented for seeking; what it does here is
+# take no start time off (ifile_open, fftools/ffmpeg_demux.c, FFmpeg 8.1.3). A
+# film whose every track starts late keeps that as well, as the Matroska has it.
+#
+# AC3 Forge does without. It keeps the container and every track in it, and
+# FFmpeg's Matroska muxer moves a film that would start before 0 up to 0
+# again; the chapters, which it leaves, are put back
+# (mkvtoolnix.put_back_after_forge). So does a revert, which gives offsets of
+# its own (_input_args). Subtitles read out beside a film mkvmerge writes have
+# it always (_sidecar_command).
+KEEP_START = ("-seek_timestamp", "1")
+
 # The video that needs it in a Matroska that stores it as an AVI does. Not
 # H.264 or HEVC, which FFmpeg cannot time (probe.UNTIMED_IN_AVI). Other video
 # has no B-frames, or FFmpeg writes it back as it was stored, by the time each
@@ -555,9 +573,12 @@ def build_ffmpeg_command(
     # late against its sound. Only one without B-frames is converted
     # (decision.analyze_file), and its frames are stored in the order they
     # are shown, so the time each is stored with is the right one.
-    genpts = GENERATE_TIMES if generate_times or (
-        decision.source_container == "avi"
-        and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)) else ()
+    genpts: tuple[str, ...] = ()
+    if generate_times:
+        genpts = GENERATE_TIMES + KEEP_START
+    elif (decision.source_container == "avi"
+            and not any(t["codec"] in UNTIMED_IN_AVI for t in all_tracks)):
+        genpts = GENERATE_TIMES
 
     cmd = [
         app_settings.FFMPEG_PATH,
@@ -2616,8 +2637,13 @@ def _sidecar_command(input_path: str, subtitle_extractions: list[tuple[int, str]
     rather than one per subtitle, as a combined run exists to read a file on
     an array once. Each output is written as a combined run writes it
     (execute_ffmpeg_combined).
+
+    But for its times, whatever the film (KEEP_START). mkvmerge leaves a
+    film's where they are, and FFmpeg takes off where it starts: the subtitles
+    of an H.264 film whose every track started at 3 s came 3 s before their
+    lines. In a combined run FFmpeg moves the film with them.
     """
-    cmd = [app_settings.FFMPEG_PATH, "-i", input_path, "-y", "-v", "error", "-nostats",
+    cmd = [app_settings.FFMPEG_PATH, *KEEP_START, "-i", input_path, "-y", "-v", "error", "-nostats",
            "-progress", "pipe:1"]
     for stream_idx, temp in subtitle_extractions:
         cmd += ["-map", f"0:{stream_idx}", "-c:s", "srt", "-f", "srt", temp]

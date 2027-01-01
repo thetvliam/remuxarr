@@ -50,6 +50,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
+from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
 
@@ -90,6 +91,7 @@ class Probed(NamedTuple):
     faststart: bool | None = None
     untimed_bframes: bool | None = None
     ordered_chapters: bool | None = None
+    unlabelled: str = ""
     links: int | None = None
 
 
@@ -128,6 +130,7 @@ def probe_ahead(path: str) -> Probed | None:
                   is_faststart_mp4(path) if container == "mp4" else None,
                   untimed_bframes_for(path, container, extract_tracks(result)),
                   ordered_chapters_for(path, container),
+                  unlabelled_tracks_for(path, container),
                   hard_links.link_count(path))
 
 
@@ -1555,8 +1558,8 @@ def _process_file(
     # ── What the decision needs from the disk ──────────────────────────────
     # Before anything is written: the folder's names, whether an MP4 has fast
     # start, an AVI's first video packet, through FFmpeg with a 60 s limit, a
-    # Matroska's chapters and the hard links. The first write takes SQLite's
-    # write lock, held to this file's commit. While these were read under it,
+    # Matroska's chapters, a TS's tables and the hard links. The first write
+    # takes SQLite's write lock, held to this file's commit. While these were read under it,
     # an AVI on a disk that took 35 s to answer kept a settings save waiting
     # for the engine's 30 s busy timeout, and the save failed.
     folder_entries = probed.folder_entries if ahead else _folder_entries(path)
@@ -1571,6 +1574,8 @@ def _process_file(
                else untimed_bframes_for(path, fmt_container, track_list))
     ordered = (probed.ordered_chapters if ahead
                else ordered_chapters_for(path, fmt_container))
+    unlabelled = (probed.unlabelled if ahead
+                  else unlabelled_tracks_for(path, fmt_container))
     # Only the count: the setting it is weighed against is read under the lock
     # (see must_hold).
     links = probed.links if ahead else hard_links.link_count(path)
@@ -1661,6 +1666,7 @@ def _process_file(
         has_faststart=faststart,
         has_untimed_bframes=untimed,
         has_ordered_chapters=ordered,
+        unlabelled_tracks=unlabelled,
         forged_ac3_audio_index=forged_ac3_audio_index,
     )
 
@@ -2411,6 +2417,18 @@ def ordered_chapters_for(path: str, container: str | None) -> bool | None:
     return has_ordered_chapters(path)
 
 
+def unlabelled_tracks_for(path: str, container: str | None, to_the_end: bool = False) -> str:
+    """
+    What a TS holds of a Blu-ray without saying so, for analyze_file's
+    unlabelled_tracks (unlabelled_tracks.unlabelled_bluray_tracks, which says
+    what to_the_end costs and when). Read from the file wherever a decision is
+    made, as untimed_bframes_for is. "" for any other container.
+    """
+    if (container or "").lower() != "ts":
+        return ""
+    return unlabelled_bluray_tracks(path, to_the_end)
+
+
 def _file_info_for(media_file: MediaFile, folder_entries: list[str] | None = None) -> dict:
     """
     The file-level input to analyze_file(), from the stored row.
@@ -2581,7 +2599,8 @@ def _get_forged_ac3_audio_index(db: Session, file_id: int) -> int | None:
     return job.audio_track_count if job else None
 
 
-def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False):
+def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False,
+                           to_the_end: bool = False):
     """
     Build (file_info, tracks, analyze_file-kwargs) for deciding a stored
     MediaFile again from its Track rows. The worker decides a job from
@@ -2614,6 +2633,10 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
     as reading the stored ones again would undo it. The other callers do
     without: the preview and the Ask again check only read, and must not wait
     for a writer or keep one waiting.
+
+    With `to_the_end` a TS with a track that does not say what it is is read
+    whole where a sample does not tell (unlabelled_tracks_for). The worker asks
+    for that, as nothing decides after it, and nobody waits for a page then.
     """
     # In stream order, as the scanner's probe gives them: analyze_file reads
     # position (the last audio track is the forge copy), and a job's FFmpeg
@@ -2630,6 +2653,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
     )
     untimed = untimed_bframes_for(media.path, media.container, tracks)
     ordered = ordered_chapters_for(media.path, media.container)
+    unlabelled = unlabelled_tracks_for(media.path, media.container, to_the_end)
     if lock and _lock_if_unchanged(db, media):
         db.refresh(media, ANSWER_COLUMNS + CONFIRMATION_COLUMNS)
     file_info = _file_info_for(media, folder_entries)
@@ -2640,6 +2664,7 @@ def _build_analysis_inputs(db: Session, media: MediaFile, *, lock: bool = False)
         has_faststart=faststart,
         has_untimed_bframes=untimed,
         has_ordered_chapters=ordered,
+        unlabelled_tracks=unlabelled,
         forged_ac3_audio_index=_get_forged_ac3_audio_index(db, media.id),
     )
     return file_info, tracks, kwargs

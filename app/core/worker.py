@@ -2064,7 +2064,8 @@ def _load_job_data(job_id: int):
       because the file has been excluded since it was queued. A skipped
       job for a newly found file tells Plex (_tell_plex_skipped_at_pickup).
       • otherwise → PlannedActions refreshed to the FRESH decision's
-        actions, returns (job_dict, file_dict, tracks, app_cfg, decision)
+        actions, with the line that sums them up and the size of the file
+        they are for, returns (job_dict, file_dict, tracks, app_cfg, decision)
         for execution. Everything returned is plain Python — no ORM
         objects cross the thread boundary.
 
@@ -2304,7 +2305,8 @@ def _load_job_data(job_id: int):
 
         # Locked from here to the commit of whichever outcome follows, so the
         # answers it is decided from are the ones there are when it is saved.
-        file_info, tracks, analysis_kwargs = _build_analysis_inputs(db, media, lock=True)
+        file_info, tracks, analysis_kwargs = _build_analysis_inputs(
+            db, media, lock=True, to_the_end=True)
         decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
 
         if decision.is_manual_review:
@@ -2342,6 +2344,21 @@ def _load_job_data(job_id: int):
         # actions were executed while the stale scan-time rows stayed in
         # the DB, so the UI could show a plan that no longer matched what
         # the job was really doing.
+        #
+        # And the line that sums it up. It stands above those actions in the
+        # details window, and is all History says of a preview: one queued
+        # before Keep Audio Languages and Prefer MP4 were changed said it
+        # would remove two tracks and make an MP4, where the job removed one
+        # and kept the MKV.
+        job.reason = decision.reason
+        # And the size History works the saving out from: this file's, from
+        # the reading _run_job holds it to until the swap. The one stored was
+        # taken when the job was queued. Where AC3 Forge had run on the film
+        # since, or an upgrade had landed at its name, a job that made a file
+        # smaller was shown as having made it larger. Left as stored when the
+        # file was gone at that reading.
+        if source_print is not None:
+            job.original_size = source_print[0]
         db.query(PlannedAction).filter(PlannedAction.queue_item_id == job.id).delete()
         db.flush()
         for i, action in enumerate(decision.actions):

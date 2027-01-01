@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4768 tests across 186 test files, plus 1249 frontend tests under
+4887 tests across 188 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -84,8 +84,10 @@ when a frame is shown whatever the codec.
 into a Matroska, which stores it as the AVI did. An MP4 made of one had its
 frames in the wrong order, and whatever wrote a Matroska of one failed. Films
 made with mkvmerge go through a job, its revert, AC3 Forge and its undo, and
-each picture comes out at the time a player gives it in the original. One that
-FFmpeg cannot time, with packed B-frames or H.264, is left as it is.
+each picture comes out at the time a player gives it in the original, also
+where the sound starts later than the picture: a job used to hide what came
+before the sound. One that FFmpeg cannot time, with packed B-frames or H.264, is
+left as it is.
 `test_avi_spoiled_audio.py` covers an AVI with AAC, DTS, FLAC or Vorbis sound,
 which FFmpeg cannot copy into another AVI at the right times: a job leaves one
 that would stay AVI alone, and AC3 Forge offers none. Both used to report
@@ -103,6 +105,14 @@ offers no such file.
 subtitles and LPCM sound are the usual case. There FFmpeg did not fail, and each
 job lost them as a success. It holds the table of what FFmpeg can write against
 FFmpeg itself, codec by codec.
+`test_unlabelled_tracks.py` covers a TS that an earlier version wrote such
+tracks into, where they still are with nothing to say so. It is left as it is,
+as the next job took them out. They are told by what their packets hold, in
+films FFmpeg wrote and in ones put together packet by packet.
+`test_encrypted_files.py` covers a file with an encrypted track, which FFmpeg
+copies without what its key needs to open it. A job ruined one as a success, and
+AC3 Forge did where only the picture was encrypted; both leave it as it is now. It
+pins FFmpeg in that, and that an MP4 says so where ffprobe does not.
 `test_lost_tracks.py` covers the count behind both: a finished file that lacks a
 track it was made to keep replaces nothing, whatever lost it. A script in
 FFmpeg's place takes the track out.

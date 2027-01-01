@@ -70,6 +70,13 @@ point's line in the log saying that nothing was replaced.
 
 Rejected: comparing the bytes of every track. mkvmerge wrote about 2,400 more of
 HEVC than FFmpeg reads, and 1,440 fewer of one H.264, with nothing lost.
+
+The subtitles written beside mkvmerge's file came too early by where the film
+starts, until their pass took nothing off (ffmpeg.KEEP_START). 3 applied, 3
+killed. The option left out or turned off survived the 4832 tests of the suite
+as it stood, and is killed by the film that starts at 3 s and by one of
+test_matroska_stored_as_avi.py's. Put after the file it is an error, which three
+tests here caught already.
 """
 import asyncio
 import json
@@ -156,11 +163,15 @@ def _regional(path):
          "--edit", "track:5", "--set", "language-ietf=es-ES")
 
 
-def _source(tmp_path, *, latin1=False, date=True, english="eng", without=None):
+def _source(tmp_path, *, latin1=False, date=True, english="eng", without=None, starts=0):
     """A Matroska that gains through mkvmerge: regional languages and two
     chapter editions. With latin1, written so mkvmerge never rewrites the
-    English subtitle's bytes before the job does."""
+    English subtitle's bytes before the job does. Every track starts at
+    `starts` seconds."""
     base = _streams(tmp_path, latin1, english, without)
+    if starts:
+        at_0 = base.rename(tmp_path / "at_0.mkv")
+        _run("ffmpeg", "-v", "error", "-itsoffset", starts, "-i", at_0, "-map", "0", "-c", "copy", base)
     (tmp_path / "chapters.xml").write_text(CHAPTERS)
     source = tmp_path / "film.mkv"
     if latin1 or english != "eng":
@@ -291,6 +302,41 @@ def test_an_extracting_job_writes_its_sidecars_with_ffmpeg_and_its_file_with_mkv
         f"Job 7302: subtitle extracted → {srt}"]
     assert seen and max(seen) == ff.subprocess_percent(100.0)
     assert seen == sorted(seen)
+
+
+def _first_line_at(path):
+    """When a kept subtitle's first line comes, in seconds."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "s:0", "-show_entries",
+                          "packet=pts_time", "-of", "csv=p=0", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    return float(out.split()[0].strip(","))
+
+
+@pytest.mark.parametrize("starts, latin1, writer, at", [
+    (0, False, "mkvmerge", 0.5), (3, False, "mkvmerge", 3.5), (3, True, "Lavf", 0.5),
+], ids=["at 0", "at 3 s", "at 3 s, and FFmpeg takes over"])
+def test_an_extracted_subtitle_comes_when_its_film_has_it(tmp_path, starts, latin1, writer, at):
+    """
+    Each subtitle of the source has its line at the same moment, so the one
+    extracted has to agree with the ones kept, wherever the film starts:
+    mkvmerge leaves it there, and FFmpeg, which does the whole job when
+    mkvmerge's is thrown away, moves all of it to 0.
+    """
+    source = _source(tmp_path, latin1=latin1, starts=starts)
+    assert _first_line_at(source) == pytest.approx(starts + 0.5, abs=0.03), "fixture"
+    srt = tmp_path / "film.es.srt"
+    extract = Action(action_type="extract_subtitle", description="extract", track_type="subtitle",
+                     stream_index=3, external_path=str(srt))
+
+    result, _ = asyncio.run(ff.execute_ffmpeg_combined(
+        str(source), str(source), _decision(extract), TRACKS, [(3, str(srt))], 7320,
+        before_staging=Hook()))
+
+    assert result.success, result.error
+    assert _writer(source).startswith(writer)
+    assert _first_line_at(source) == pytest.approx(at, abs=0.03)
+    minutes, seconds = srt.read_text().split("\n")[1].split(" --> ")[0].replace(",", ".").split(":")[1:]
+    assert float(minutes) * 60 + float(seconds) == pytest.approx(_first_line_at(source), abs=0.002)
 
 
 # ── The ways back to FFmpeg ──────────────────────────────────────────────────

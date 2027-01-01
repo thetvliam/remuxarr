@@ -119,6 +119,7 @@ It is not offered for:
 - an AVI, as FFmpeg cannot copy AAC sound from one AVI into another at the right times;
 - an FLV, as Remuxarr cannot write one;
 - an MP4 or TS with a track FFmpeg cannot write into one, such as closed captions (CEA-608) or a Blu-ray's PGS subtitles;
+- an encrypted file;
 - a phone's or a camera's own recording.
 
 An MKV made from an AVI, whose B-frames FFmpeg cannot time, is refused when you pick it, with the reason.
@@ -278,6 +279,7 @@ Setting: **Media Library Paths**, in **Settings → Library & Processing → Lib
 Files are processed as they are queued, one at a time unless you allow more.
 
 - A waiting file can be moved to the top of the queue.
+- A waiting file shows the plan it was queued with. When its turn comes, the plan is made again, with your settings as they are then, and the job says what it really does.
 - The queue can be paused, and a running job aborted, which pauses the queue as well.
 - A failed job can be tried again from History.
 - A job still running after two hours is stopped, in case it hangs. You can change that limit.

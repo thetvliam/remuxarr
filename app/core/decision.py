@@ -16,7 +16,9 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.sidecar_names import numbered_form
-from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI, UNTIMED_IN_WMV
+from app.core.probe import (
+    _FORCED_RE, _SDH_RE, _DUB_RE, ENCRYPTED, UNTIMED_IN_AVI, UNTIMED_IN_WMV,
+)
 from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
@@ -93,6 +95,11 @@ class Action:
     # The value is the ISO 639-2/B code to write (e.g. "eng").
     # ffmpeg.py reads this to emit -metadata:s:a:N / :s:s:N flags.
     target_language: str | None = None
+
+
+# Why a file with an encrypted track is left alone, here and by AC3 Forge.
+ENCRYPTED_FILE = ("This file is encrypted, in whole or in part, and writing it again would lose "
+                  "what it takes to decrypt it")
 
 
 @dataclass
@@ -597,6 +604,7 @@ def analyze_file(
     forged_ac3_audio_index: int | None = None,
     has_untimed_bframes: bool | None = None,
     has_ordered_chapters: bool | None = None,
+    unlabelled_tracks: str = "",
 ) -> ProcessingDecision:
     """
     Analyse a media file and return a ProcessingDecision.
@@ -650,6 +658,10 @@ def analyze_file(
         (scanner.ordered_chapters_for, read from the file likewise). True
         keeps the file out of MP4; None means not read, as for any other
         container.
+    unlabelled_tracks : str
+        What a TS holds of a Blu-ray without saying so, in words for the user
+        (scanner.unlabelled_tracks_for, read from the file likewise). A file
+        with any is left as it is. "" for none, and for any other container.
     forged_ac3_audio_index : int | None
         Set when a completed (or undo-in-progress/undo-failed)
         Ac3ForgeJob exists for this file — i.e.
@@ -726,6 +738,15 @@ def analyze_file(
         "(path=%s)",
         file_info.get("container"), current_container, file_info.get("path"),
     )
+
+    # ── A file that is encrypted ───────────────────────────────────────────
+    # Left as it is before anything else is worked out (encrypted.py). No
+    # setting and no answer could make a job of it, so nothing is asked, and
+    # one with nothing to do says this too: it plays nowhere without its key,
+    # which is worth more than that it meets every setting.
+    if any(t.get("codec") == ENCRYPTED for t in tracks):
+        return ProcessingDecision(
+            should_process=False, reason=f"{ENCRYPTED_FILE}, so this one is left as it is.")
 
     # A Matroska whose video FFmpeg can write into no file at the right times.
     # It is left as it is, below, so nothing about it is asked either.
@@ -1118,7 +1139,7 @@ def analyze_file(
                 review_tracks.extend((t, "styled") for t in styled)
 
     # ── The subtitle review, if either gate found anything ───────────────────
-    if review_tracks and not untimed_matroska:
+    if review_tracks and not untimed_matroska and not unlabelled_tracks:
         # File order, so a review lists tracks the way a player does rather
         # than grouped by the gate that found them.
         review_tracks.sort(key=lambda pair: pair[0]["stream_index"])
@@ -2106,11 +2127,11 @@ def analyze_file(
         has_language_fix = True
 
     # A container Remuxarr has no muxer for, one that would lose the file's
-    # Dolby Vision, a phone's or camera's own recording, or a Matroska whose
-    # video FFmpeg cannot time: see where each is left alone, below. Their
-    # Language Review questions are not raised, here or there: an answer
-    # could only come back to that same decision. Nor are they for a
-    # container that keeps no tag (above).
+    # Dolby Vision, a phone's or camera's own recording, a Matroska whose
+    # video FFmpeg cannot time, or a TS with tracks it does not name: see
+    # where each is left alone, below. Their Language Review questions are
+    # not raised, here or there: an answer could only come back to that same
+    # decision. Nor are they for a container that keeps no tag (above).
     cannot_write = output_muxer(target_container) is None
     loses_dv = bool(dolby_vision) and not cannot_write and not keeps_dolby_vision(target_container)
     recording = file_info.get("recording_signs")
@@ -2135,7 +2156,7 @@ def analyze_file(
     stays_unwritable = unwritable_tracks(
         target_container, [track for si, track in kept.items() if si not in asked])
     if (cannot_write or loses_dv or recording or tags_left or stays_unwritable
-            or untimed_matroska or not writes_language):
+            or untimed_matroska or unlabelled_tracks or not writes_language):
         audio_language_mismatch = None
         undefined_audio_flags = []
         subtitle_language_mismatches = []
@@ -2252,6 +2273,23 @@ def analyze_file(
             subtitle_language_mismatches=[
                 {**asked_about, "extracted_path": None}
                 for asked_about in subtitle_language_mismatches],
+            mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
+            faststart_enabled=add_faststart,
+        )
+
+    # ── A TS with a Blu-ray's tracks that nothing in it names ─────────────
+    # An earlier version wrote them back so, tracks its user had chosen to
+    # keep, and the film's next job took them out for good, whatever it was
+    # for (unlabelled_tracks.py). They are in no list of tracks, so no setting
+    # and no answer is about them. Left as it is instead, which AC3 Forge need
+    # not do: it copies every track, and these come out as they were.
+    if unlabelled_tracks:
+        return ProcessingDecision(
+            should_process=False,
+            reason=(f"This file holds {unlabelled_tracks} without a label, as an earlier version "
+                    "of Remuxarr could leave them. A job would remove them for good, so this one "
+                    "is left as it is."),
+            actions=[],
             mp4_blocked_beyond_subtitles=mp4_blocked_beyond_subtitles,
             faststart_enabled=add_faststart,
         )

@@ -19,9 +19,11 @@ Two tools for finding behaviour nobody planned, outside the test suite:
   comment, one whose title and comment are in English, one whose German AC3
   is like the track AC3 Forge makes of the English one, an MP4 tagged like an
   iTunes series episode, with two genres and episode 300, a Matroska FFmpeg
-  made of an MP4, with that file's brands as tags, three films mkvmerge took
-  from an AVI and stored as the AVI did (Xvid with B-frames, with packed ones,
-  and H.264), an audio-only file and a zero-byte one.
+  made of an MP4, with that file's brands as tags, four films mkvmerge took
+  from an AVI and stored as the AVI did (Xvid with B-frames, the same with its
+  sound late, with packed ones, and H.264), a Blu-ray's TS whose PGS and LPCM an
+  earlier version left without a label, an encrypted MP4, an audio-only file and
+  a zero-byte one.
   Some files are put together with mkvmerge or edited with mkvpropedit, as
   FFmpeg cannot write what they hold, so building the library needs MKVToolNix
   as well. A
@@ -329,6 +331,14 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
     are the covers and the name of the program that wrote the file. The
     same goes after each revert of an MP4, and after each AC3 Forge add and
     its undo. File 57 is one FFmpeg cannot write back.
+43. A Blu-ray's PGS subtitles or LPCM sound that a TS holds without a label
+    are still in the file after any number of jobs. FFmpeg shows them as data
+    of no known kind, which check 3 does not count, as a job keeps no such
+    stream. File 72 is one. Told by the track's first packet, here and not by
+    the app's own reader.
+44. No job writes an encrypted MP4 again, as FFmpeg leaves out what its key
+    needs to open it. File 74 is one. Told by the boxes that say how, looked
+    for in all of its bytes.
 
 Questions are answered through the app's own route functions, called with
 a database session: after the scan, so a file is processed once with its
@@ -408,8 +418,8 @@ restored through the app's own `restore_revert_point`, and:
     stream is accepted: a QuickTime chapter track at the end, where the
     original MP4 held its chapters only as a Nero `chpl` atom (file 49).
     It is set aside and the rest compared in place. So is one changed codec
-    tag: a Matroska's video that was stored as in an AVI (file 69) comes back
-    with a time for each frame, and so without the AVI's fourcc.
+    tag: a Matroska's video that was stored as in an AVI (files 69 and 73)
+    comes back with a time for each frame, and so without the AVI's fourcc.
 12. The restored file probes and decodes cleanly.
 13. The job's other files are back as they were: extracted subtitle files
     gone, everything else byte for byte, and nothing else touched. A

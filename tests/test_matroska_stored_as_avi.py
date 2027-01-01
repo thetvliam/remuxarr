@@ -21,6 +21,14 @@ The real films are put together by mkvmerge, which stores H.264 so only when it
 is told to. A player still shows each of them right: FFmpeg's guess at a
 picture without a time is what the tests hold the results to.
 
+Every one of those films had its sound start with its picture. Where it starts
+later, a job hid the picture before it: 119 of 1439 with 5 s of silence. They
+were in the MP4 all the same, but a revert left them out for good. The first
+pictures say no time, so FFmpeg took the start of the sound for the film's and
+moved everything back by it, the chapters and an extracted subtitle too, and
+those in a film that stayed a Matroska as well. A job now has it take nothing
+off (ffmpeg.KEEP_START).
+
 Verified by mutation, 38 applied, 38 killed. Each ran first against the whole
 suite as it stood (4720 tests), with the change in place, and 32 survived. The
 six it killed already are marked.
@@ -75,6 +83,21 @@ The older mutants whose code this changed ran again, 21 applied, 21 killed: the
 reader of a Matroska's header (test_ordered_chapters.py), which files are read
 and the reasons given (test_packed_divx.py, test_avi_reordered_frames.py), and
 the command (test_avi_timestamps.py).
+
+For the sound that starts late, 8 applied, 8 killed, against the suite as it
+stood then (4821 tests), with the command it pins for a job left out. It caught
+the four marked.
+
+  • the option left out, or turned off      → no picture goes with the silence,
+                                              and the command
+  • every job given it                      → the command
+  • an AVI's job given it (already, in
+    test_avi_timestamps.py)                 → the same, and an AVI is moved
+  • put after the file, or given without
+    the times (both already)                → a job and its revert, and most
+  • AC3 Forge and its undo given it
+    (already)                               → the command
+  • a revert given it                       → the revert's inputs
 """
 import asyncio
 import json
@@ -283,11 +306,12 @@ def test_only_video_ffmpeg_can_time_is_asked_when_it_is_shown(tmp_path, monkeypa
 
 
 ASKED = ["-fflags", "+genpts"]
+KEPT = ["-seek_timestamp", "1"]
 
 
-def _job(**kwargs):
+def _job(source="mkv", **kwargs):
     decision = ProcessingDecision(should_process=True, reason="", target_container="mkv",
-                                  source_container="mkv",
+                                  source_container=source,
                                   actions=[Action(action_type="drop_track", description="",
                                                   stream_index=1)])
     return build_ffmpeg_command("in.mkv", "out", decision, [
@@ -295,14 +319,21 @@ def _job(**kwargs):
         {"stream_index": 1, "track_type": "audio", "codec": "ac3", "language": "ger"}], **kwargs)
 
 
-@pytest.mark.parametrize("command", [
-    _job,
-    lambda **kw: build_add_ac3_command("in.mkv", "out", 1, 1, "mkv", **kw),
-    lambda **kw: build_undo_command("in.mkv", "out", 1, "mkv", **kw),
+@pytest.mark.parametrize("command, more", [
+    (_job, KEPT),
+    (lambda **kw: build_add_ac3_command("in.mkv", "out", 1, 1, "mkv", **kw), []),
+    (lambda **kw: build_undo_command("in.mkv", "out", 1, "mkv", **kw), []),
 ], ids=["a job", "AC3 Forge", "its undo"])
-def test_the_times_are_asked_for_ahead_of_the_file(command):
-    assert command(generate_times=True)[1:5] == [*ASKED, "-i", "in.mkv"]
-    assert "-fflags" not in command()
+def test_the_times_are_asked_for_ahead_of_the_file(command, more):
+    asks = command(generate_times=True)
+    assert asks[1:asks.index("-i") + 2] == [*ASKED, *more, "-i", "in.mkv"]
+    assert not {"-fflags", "-seek_timestamp"} & set(command())
+
+
+def test_an_avi_is_moved_as_it_was():
+    """Its first pictures have a time, that of their place in it."""
+    asks = _job("avi")
+    assert asks[1:asks.index("-i")] == ASKED
 
 
 @pytest.mark.parametrize("start, before", [(None, []), (0.5, ["-copyts"])],
@@ -315,6 +346,7 @@ def test_a_revert_asks_of_the_processed_file_alone(start, before):
 
     assert args[:len(before) + 2] == before + ASKED
     assert args.count("+genpts") == 1 and args.count("-i") == 3
+    assert KEPT[0] not in args
     assert args[args.index("+genpts"):].index("-i") < args[args.index("+genpts"):].index("film.mkv")
     assert "+genpts" not in _input_args(paths, {0: 2}, start)
 
@@ -337,10 +369,11 @@ def _run(*cmd):
     subprocess.run([str(part) for part in cmd], check=True, capture_output=True)
 
 
-def _film(rig, tmp_path, kind, *sound, subtitle=False):
+def _film(rig, tmp_path, kind, *sound, subtitle=False, silence=0, opening=0):
     """Two seconds of video in an AVI, put into a Matroska by mkvmerge with a
     sound track for each (codec, channels, language), and an English subtitle
-    if asked for."""
+    if asked for, which comes with a chapter at each second. The sound starts
+    `silence` ms after the picture, and all of it `opening` ms into the file."""
     avi, film = tmp_path / "film.avi", rig.library / "Film.mkv"
     _run("ffmpeg", "-v", "error", "-y", "-f", "lavfi",
          "-i", f"testsrc=size=64x48:rate={RATE}:duration={FRAMES / RATE}",
@@ -350,11 +383,15 @@ def _film(rig, tmp_path, kind, *sound, subtitle=False):
         _run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
              f"sine=frequency={440 + 110 * n}:duration={FRAMES / RATE}", "-c:a", codec, "-strict", "-2",
              "-ac", channels, tmp_path / f"{n}.mka")
-        parts += ["--language", f"0:{language}", tmp_path / f"{n}.mka"]
+        parts += ["--language", f"0:{language}", "--sync", f"0:{opening + silence}",
+                  tmp_path / f"{n}.mka"]
     if subtitle:
         (tmp_path / "eng.srt").write_text("1\n00:00:00,500 --> 00:00:01,000\nHello\n")
-        parts += ["--language", "0:eng", tmp_path / "eng.srt"]
-    _run("mkvmerge", "-q", *AS_IN_AVI.get(kind, []), "-o", film, avi, *parts)
+        (tmp_path / "chapters.txt").write_text("".join(
+            f"CHAPTER0{n + 1}=00:00:0{n}.000\nCHAPTER0{n + 1}NAME=Part {n}\n" for n in range(2)))
+        parts += ["--language", "0:eng", tmp_path / "eng.srt",
+                  "--chapters", tmp_path / "chapters.txt"]
+    _run("mkvmerge", "-q", *AS_IN_AVI.get(kind, []), "-o", film, "--sync", f"0:{opening}", avi, *parts)
     assert mkv.stored_as_in_avi(str(film)) is True, "fixture"
     return finished(film)
 
@@ -441,6 +478,68 @@ def test_a_job_and_its_revert_show_each_picture_in_its_turn(
     assert _shown(film) == timed
     if kind != "flat":
         assert _streams(film) == streams
+
+
+def _sound_starts(path):
+    """In milliseconds, by its first packet."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                          "packet=pts_time", "-of", "csv=p=0", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    return round(float(out.split()[0].strip(",")) * 1000)
+
+
+@needs_tools
+@pytest.mark.parametrize("prefer_mp4", [True, False], ids=["to MP4", "kept an MKV"])
+@pytest.mark.parametrize("kind, silence, opening", [
+    ("xvid", 400, 0), ("mpeg2", 400, 0), ("xvid", 0, 400), ("xvid", 400, 400), ("xvid", -200, 400),
+], ids=["sound late", "MPEG-2, sound late", "all of it late", "both", "sound first"])
+def test_no_picture_goes_with_the_silence_before_the_sound(
+        rig, tmp_path, kind, silence, opening, prefer_mp4):
+    """Everything stays where the original has it. A revert can move a film up
+    to its start, as it does any that starts late, picture and sound alike."""
+    from app.core.revert_restore import restore_revert_point
+    from app.database.models import RevertPoint
+
+    _settings(rig, prefer_mp4_container=prefer_mp4, extract_text_subtitles_to_srt=True,
+              keep_subtitle_languages=["eng"])
+    film = _film(rig, tmp_path, kind, ENGLISH, GERMAN, subtitle=True, silence=silence, opening=opening)
+    timed = [*_shown(film)[:-1], opening + FRAMES * 40]
+    assert timed == [opening + 40 * (n + 1) for n in range(FRAMES)], "fixture"
+    starts = _sound_starts(film)
+    assert 0 <= opening + silence - starts < 10, "fixture"      # AC3 starts 5 ms early
+
+    _run_job(rig, film)
+
+    result = rig.library / ("Film.mp4" if prefer_mp4 else "Film.mkv")
+    assert _shown(result) == timed
+    assert abs(_sound_starts(result) - starts) <= 1         # an MP4's own clock
+    assert "00:00:00,500 --> 00:00:01,000" in (rig.library / "Film.en.srt").read_text()
+    assert [float(c["start_time"]) for c in probe_file(str(result))["chapters"]] == [0, 1]
+
+    with rig.Session() as db:
+        point_id = db.query(RevertPoint).one().id
+    outcome = asyncio.run(restore_revert_point(point_id))
+    assert outcome.success, outcome.error
+    moved = timed[0] - _shown(film)[0]
+    assert [time + moved for time in _shown(film)] == timed
+    assert abs(_sound_starts(film) + moved - starts) <= 1
+
+
+@needs_tools
+def test_a_subtitle_is_in_time_where_mkvmerge_writes_the_film(rig, tmp_path):
+    """FFmpeg reads the subtitle out of it by itself, and leaves the times where
+    they are, as mkvmerge does. A film of any kind that starts later than 0 is
+    test_mkvmerge_jobs.py's."""
+    _settings(rig, prefer_mp4_container=True, extract_text_subtitles_to_srt=True,
+              keep_subtitle_languages=["eng"])
+    film = _film(rig, tmp_path, "xvid", BRITISH_DTS, GERMAN, subtitle=True, silence=400)
+    timed, starts = _shown(film)[:-1], _sound_starts(film)
+
+    _run_job(rig, film)
+
+    assert mkv.stored_as_in_avi(str(film)), "another writer than was meant"
+    assert (_shown(film)[:-1], _sound_starts(film)) == (timed, starts)
+    assert "00:00:00,500 --> 00:00:01,000" in (rig.library / "Film.en.srt").read_text()
 
 
 @needs_tools

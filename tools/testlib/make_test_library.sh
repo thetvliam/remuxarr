@@ -938,9 +938,9 @@ f68() {  # Blu-ray .m2ts with a PGS subtitle and German LPCM beside the English 
     -f mpegts -mpegts_m2ts_mode 1 "$OUT/68 - bluray pgs and lpcm.m2ts"
 }
 
-# Files 69 to 71 are films mkvmerge took from an AVI and stored as the AVI did,
-# in the order their frames are decoded, with nothing that says when each is
-# shown. H.264 it stores so only when told to. Each has a German track to drop.
+# Files 69 to 71, and 73, are films mkvmerge took from an AVI and stored as the
+# AVI did, in the order their frames are decoded, with nothing that says when
+# each is shown. H.264 it stores so only when told to. Each has a German track to drop.
 as_in_avi() {  # as_in_avi NAME OUTPUT [MKVMERGE_OPTION..]: $A/NAME.avi with the sound in $A/NAME.mka, English then German
   local name="$1" out="$2"; shift 2
   "$MKVMERGE" -q --no-date "$@" -o "$OUT/$out" "$A/$name.avi" --language 0:eng --language 1:ger \
@@ -968,7 +968,33 @@ f71() {  # H.264 with B-frames, as file 59 has it in an AVI -> left as it is, fo
   as_in_avi f71 "71 - h264 from an avi.mkv" --engage allow_avc_in_vfw_mode
 }
 
-for n in $(seq -w 1 71); do
+f72() {  # The same film as an earlier version left it: its English LPCM and PGS copied into a TS by FFmpeg, whole and without a label, beside English and German AC3 -> left as it is, as a job would take both out. No AAC 5.1: a TS keeps no marker on what AC3 Forge adds, which check 21 looks for.
+  local a=(); add a video_in "72 bluray tracks unlabelled"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -i "$A/pgs.sup" -map 0 -map 1 -map 2 -map 1 -map 3 "${H264[@]}" \
+    -c:a ac3 -c:a:2 pcm_bluray -ac 2 -c:s copy \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:a:2 language=eng \
+    -f mpegts -mpegts_m2ts_mode 1 "$A/f72.m2ts"
+  "${FF[@]}" -i "$A/f72.m2ts" -map 0 -c copy -f mpegts "$OUT/72 - bluray tracks unlabelled.ts" 2>/dev/null
+}
+
+f73() {  # File 69's kind of film, with sound that starts 0.7 s after the picture, and a German track to drop -> processed as any film is, with everything where it was. FFmpeg took the sound's start for the film's, so an MP4 hid the picture before it and a revert left it out. The AAC comes from a file of its own, as mkvmerge then notes no encoder delay: with one, the AAC of any film whose sound starts late plays its 23 ms of silence in the MP4, which check 29 counts as an earlier start.
+  local a=(); add a video_in "73 xvid mkv with late sound"
+  "${FF[@]}" "${a[@]}" -c:v mpeg4 -vtag XVID -bf 2 -q:v 5 "$A/f73.avi"
+  a=(); add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -c:a aac -ac 6 "$A/f73.aac" -map 1 -c:a ac3 "$A/f73.ac3"
+  "$MKVMERGE" -q --no-date -o "$OUT/73 - xvid with late sound.mkv" "$A/f73.avi" --language 0:eng --sync 0:700 "$A/f73.aac" \
+    --language 0:ger --default-track-flag 0:0 --sync 0:700 "$A/f73.ac3"
+}
+
+f74() {  # An encrypted MP4, as a streaming download that was never decrypted, with a German track to drop and no fast start -> left as it is, as a job would write it without what its key needs. The key is made up, and nothing here uses it again.
+  local a=(); add a video_in "74 encrypted mp4"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
+    -encryption_scheme cenc-aes-ctr -encryption_key 00112233445566778899aabbccddeeff \
+    -encryption_kid 0f0e0d0c0b0a09080706050403020100 "$OUT/74 - encrypted.mp4"
+}
+
+for n in $(seq -w 1 74); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done
