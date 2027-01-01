@@ -37,7 +37,7 @@ from app.core.timeutil import utcnow
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
-from app.core.decision import untimed_video
+from app.core.decision import ENCRYPTED_FILE, untimed_video
 from app.core.ffmpeg import (
     GENERATE_TIMES, KEEP_STREAM_FLAGS, WRITABLE_CODECS, CoverArt, cover_attach_args,
     dolby_vision_args, find_matroska_covers, times_to_generate, unwritable_tracks,
@@ -45,7 +45,7 @@ from app.core.ffmpeg import (
 from app.core.hard_links import forge_refusal
 from app.core.itunes_tags import room_for, to_put_back
 from app.core.mkvtoolnix import bcp47_languages, is_statistics_tag, with_bcp47
-from app.core.probe import (DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
+from app.core.probe import (ENCRYPTED, DolbyVision, ProbeError, dolby_vision, extract_tracks, is_quicktime,
                             rebuilt_track_indices, probe_file, recording_signs)
 from app.core.probe import creation_time as source_creation_time
 from app.database.session import SessionLocal, get_app_settings
@@ -615,7 +615,7 @@ def get_candidates(
     # is made in (_NO_ADD), for the same reason; one whose row holds no
     # container is listed, as before that rule. Nor an MP4 or a TS with a track
     # FFmpeg cannot write back into one (ffmpeg.WRITABLE_CODECS), as an add
-    # copies every track.
+    # copies every track, nor any file with an encrypted one (encrypted.py).
     has_unwritable = [
         and_(MediaFile.container == container,
              MediaFile.id.in_(db.query(Track.file_id)
@@ -631,6 +631,9 @@ def get_candidates(
             or_(MediaFile.recording_signs.is_(None), MediaFile.recording_signs == ""),
             or_(MediaFile.container.is_(None), MediaFile.container.notin_(_NO_ADD)),
             or_(MediaFile.container.is_(None), ~or_(*has_unwritable)),
+            ~MediaFile.id.in_(db.query(Track.file_id)
+                              .filter(Track.codec == ENCRYPTED)
+                              .scalar_subquery()),
         )
     )
 
@@ -728,7 +731,9 @@ def add_refusal(db: Session, media) -> str | None:
                   db.query(Track.track_type, Track.codec).filter(Track.file_id == media.id)
                   .order_by(Track.stream_index)]
         unwritable = unwritable_tracks(media.container, tracks)
-        if unwritable:
+        if any(codec == ENCRYPTED for _, codec in tracks):
+            why = ENCRYPTED_FILE
+        elif unwritable:
             why = f"FFmpeg cannot write {unwritable}"
         # Asked of a Matroska alone: a WMV keeps the times it has.
         elif media.container == "mkv" and untimed_bframes_for(
@@ -1085,7 +1090,7 @@ def load_forge_job_data(job_id: int) -> dict | None:
     Return everything the worker needs to execute a forge job.
 
     Both kinds re-probe the file first; a probe failure fails the job with
-    the file untouched.
+    the file untouched, and so does an encrypted track.
 
     An ADD resolves the AAC 5.1 track and the audio count from the probe
     via resolve_forge_aac_for_add, and stores them on the job, with the
@@ -1153,6 +1158,15 @@ def load_forge_job_data(job_id: int) -> dict | None:
             what = ("locate the AC3 track for undo" if job.is_undo
                     else "find the AAC 5.1 track to build the AC3 from")
             finish_forge_job(job_id, False, None, f"Could not probe file to {what}: {exc}")
+            return None
+
+        # Asked of the file too: its stored tracks can be those of before such
+        # a track was told apart, or of the file it took the place of. An undo
+        # would cost it the same.
+        if any(track["codec"] == ENCRYPTED for track in fresh_tracks):
+            finish_forge_job(job_id, False, None,
+                             f"{ENCRYPTED_FILE}, so AC3 Forge leaves this file as it is. "
+                             "It was not changed.")
             return None
 
         # A phone's or camera's own recording is left as it is, as the main

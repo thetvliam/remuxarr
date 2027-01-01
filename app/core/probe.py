@@ -44,6 +44,11 @@ _FORCED_RE = re.compile(r"\bForced\b", re.IGNORECASE)
 _DUB_RE = re.compile(r"\b(Dubtitle|Dub)\b", re.IGNORECASE)
 
 
+# The codec of a track that is encrypted, in place of the one it would have once
+# decrypted, which is what ffprobe gives (encrypted.py).
+ENCRYPTED = "encrypted"
+
+
 class ProbeError(Exception):
     pass
 
@@ -63,7 +68,12 @@ def probe_file(path: str, ffprobe_bin: str | None = None) -> dict:
     Chapters are asked for so an MP4's chapter track can be told apart
     (chapter_track_indices). Before that, nothing asked, so every revert
     manifest recorded 0 chapters whatever the file had.
+
+    A stream that is encrypted has "encrypted" set, which ffprobe does not
+    say of an MP4's (encrypted.mark_encrypted).
     """
+    from app.core.encrypted import mark_encrypted
+
     if ffprobe_bin is None:
         ffprobe_bin = app_settings.FFPROBE_PATH
     cmd = [
@@ -89,9 +99,11 @@ def probe_file(path: str, ffprobe_bin: str | None = None) -> dict:
         raise ProbeError(f"ffprobe failed for {path}: {result.stderr.strip()}")
 
     try:
-        return json.loads(result.stdout)
+        probe_data = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         raise ProbeError(f"Cannot parse ffprobe output for {path}: {exc}") from exc
+    mark_encrypted(probe_data, path)
+    return probe_data
 
 
 def extract_tracks(probe_data: dict) -> list[dict]:
@@ -162,7 +174,8 @@ def extract_tracks(probe_data: dict) -> list[dict]:
         tracks.append({
             "stream_index":   stream.get("index", 0),
             "track_type":     codec_type,
-            "codec":          stream.get("codec_name", "unknown"),
+            "codec":          (ENCRYPTED if stream.get("encrypted")
+                               else stream.get("codec_name", "unknown")),
             "language":       language,
             "channels":       stream.get("channels"),
             "channel_layout": stream.get("channel_layout", ""),

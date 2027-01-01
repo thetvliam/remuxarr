@@ -986,7 +986,15 @@ f73() {  # File 69's kind of film, with sound that starts 0.7 s after the pictur
     --language 0:ger --default-track-flag 0:0 --sync 0:700 "$A/f73.ac3"
 }
 
-for n in $(seq -w 1 73); do
+f74() {  # An encrypted MP4, as a streaming download that was never decrypted, with a German track to drop and no fast start -> left as it is, as a job would write it without what its key needs. The key is made up, and nothing here uses it again.
+  local a=(); add a video_in "74 encrypted mp4"; add a tone_in 440; add a tone_in 550
+  "${FF[@]}" "${a[@]}" -map 0 -map 1 -map 2 "${H264[@]}" -c:a aac -ac:a:0 6 \
+    -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
+    -encryption_scheme cenc-aes-ctr -encryption_key 00112233445566778899aabbccddeeff \
+    -encryption_kid 0f0e0d0c0b0a09080706050403020100 "$OUT/74 - encrypted.mp4"
+}
+
+for n in $(seq -w 1 74); do
   log "Building file $n"
   "f$n" || die "file $n failed"
 done

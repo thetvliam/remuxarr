@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4843 tests across 187 test files, plus 1249 frontend tests under
+4887 tests across 188 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -109,6 +109,10 @@ FFmpeg itself, codec by codec.
 tracks into, where they still are with nothing to say so. It is left as it is,
 as the next job took them out. They are told by what their packets hold, in
 films FFmpeg wrote and in ones put together packet by packet.
+`test_encrypted_files.py` covers a file with an encrypted track, which FFmpeg
+copies without what its key needs to open it. A job ruined one as a success, and
+AC3 Forge did where only the picture was encrypted; both leave it as it is now. It
+pins FFmpeg in that, and that an MP4 says so where ffprobe does not.
 `test_lost_tracks.py` covers the count behind both: a finished file that lacks a
 track it was made to keep replaces nothing, whatever lost it. A script in
 FFmpeg's place takes the track out.

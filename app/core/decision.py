@@ -16,7 +16,9 @@ from typing import Literal
 
 from app.core.langcodes import canonical, regional, srt_name_code
 from app.core.sidecar_names import numbered_form
-from app.core.probe import _FORCED_RE, _SDH_RE, _DUB_RE, UNTIMED_IN_AVI, UNTIMED_IN_WMV
+from app.core.probe import (
+    _FORCED_RE, _SDH_RE, _DUB_RE, ENCRYPTED, UNTIMED_IN_AVI, UNTIMED_IN_WMV,
+)
 from app.core.setting_refs import mark
 
 logger = logging.getLogger(__name__)
@@ -93,6 +95,11 @@ class Action:
     # The value is the ISO 639-2/B code to write (e.g. "eng").
     # ffmpeg.py reads this to emit -metadata:s:a:N / :s:s:N flags.
     target_language: str | None = None
+
+
+# Why a file with an encrypted track is left alone, here and by AC3 Forge.
+ENCRYPTED_FILE = ("This file is encrypted, in whole or in part, and writing it again would lose "
+                  "what it takes to decrypt it")
 
 
 @dataclass
@@ -731,6 +738,15 @@ def analyze_file(
         "(path=%s)",
         file_info.get("container"), current_container, file_info.get("path"),
     )
+
+    # ── A file that is encrypted ───────────────────────────────────────────
+    # Left as it is before anything else is worked out (encrypted.py). No
+    # setting and no answer could make a job of it, so nothing is asked, and
+    # one with nothing to do says this too: it plays nowhere without its key,
+    # which is worth more than that it meets every setting.
+    if any(t.get("codec") == ENCRYPTED for t in tracks):
+        return ProcessingDecision(
+            should_process=False, reason=f"{ENCRYPTED_FILE}, so this one is left as it is.")
 
     # A Matroska whose video FFmpeg can write into no file at the right times.
     # It is left as it is, below, so nothing about it is asked either.

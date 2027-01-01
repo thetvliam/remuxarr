@@ -537,6 +537,13 @@ def unlabelled_bluray(path: str, info: dict | None) -> Counter:
     return found
 
 
+def encrypted(path: str) -> bool:
+    """Whether an MP4 says of a track how it is encrypted (check 44). Looked for
+    in all of its bytes, not taken from app/core/encrypted.py, which the check is of."""
+    data = Path(path).read_bytes()
+    return data[4:8] == b"ftyp" and b"sinf" in data and b"schm" in data
+
+
 def decoded_hash(path: str, index: int) -> str | None:
     """A checksum of one video or audio stream's decoded frames."""
     r = subprocess.run(
@@ -2907,6 +2914,9 @@ def _check_processed(find, known, lib, source, output, actions, info_before,
         if gone:
             find(43, source, f"{' and '.join(sorted(gone))} without a label went, which no action "
                              "was planned for")
+    # 44. No job writes an encrypted file again.
+    if kept_copy is not None and encrypted(str(kept_copy)):
+        find(44, source, "a job wrote it again, though it is encrypted")
     if several:
         return
 

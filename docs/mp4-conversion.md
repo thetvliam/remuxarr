@@ -60,6 +60,7 @@ Nothing at all is done to these, as a job would spoil them or lose part of them.
 - **A TS or M2TS that would stay one, with Dolby Vision video, or with PGS subtitles or LPCM sound from a Blu-ray.** FFmpeg can't write any of them into a TS.
 - **A TS or M2TS that holds a Blu-ray's PGS subtitles or LPCM sound without a label.** Versions up to v2.2.6 could leave them so when a job wrote the file. They are still inside, but nothing says what they are, so a job would remove them for good. Remuxarr finds them by their contents, and can't label them again.
 - **An MP4 with a track FFmpeg can't write into one,** such as the closed captions (CEA-608) some films from iTunes have as a track of their own.
+- **An encrypted file,** such as a streaming download that was never decrypted, or a film with iTunes' copy protection. FFmpeg would copy its picture and sound as they are and leave out what its key needs to open them, so it would play nowhere. One encrypted track is enough. Decrypt the file first if you have the key. Not found is a WMV with Microsoft's protection, or an MKV that does not say which key it needs.
 - **An FLV that can't become an MP4.** Remuxarr can't write an FLV.
 
 In a TS or an MP4, such a track counts only if you keep it. One in a language you don't keep is removed, and the rest of the file is processed.

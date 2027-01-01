@@ -119,6 +119,7 @@ It is not offered for:
 - an AVI, as FFmpeg cannot copy AAC sound from one AVI into another at the right times;
 - an FLV, as Remuxarr cannot write one;
 - an MP4 or TS with a track FFmpeg cannot write into one, such as closed captions (CEA-608) or a Blu-ray's PGS subtitles;
+- an encrypted file;
 - a phone's or a camera's own recording.
 
 An MKV made from an AVI, whose B-frames FFmpeg cannot time, is refused when you pick it, with the reason.
