@@ -1216,15 +1216,29 @@ def _canonical_setting(key: str, value: Any) -> Any:
     return value
 
 
-def update_app_setting(db: Session, key: str, value: Any) -> AppSetting:
-    """Upsert a single setting value. Language codes are saved canonical."""
-    value = _canonical_setting(key, value)
-    setting = db.get(AppSetting, key)
-    if setting:
-        setting.value = json.dumps(value)
-    else:
-        setting = AppSetting(key=key, value=json.dumps(value))
-        db.add(setting)
+def update_app_settings(db: Session, values: dict[str, Any]) -> dict[str, Any]:
+    """
+    Upsert several settings in one transaction, and return them as stored.
+    Language codes are saved canonical.
+
+    One commit for them all, so that whatever reads the settings meanwhile
+    finds every new value or none, and a save that fails leaves none. Each had
+    a commit of its own: with a library path and the exclude pattern for a
+    folder in it saved together, something that kept asking read one without
+    the other in nearly every save.
+    """
+    stored = {key: _canonical_setting(key, value) for key, value in values.items()}
+    for key, value in stored.items():
+        setting = db.get(AppSetting, key)
+        if setting:
+            setting.value = json.dumps(value)
+        else:
+            db.add(AppSetting(key=key, value=json.dumps(value)))
     db.commit()
-    db.refresh(setting)
-    return setting
+    return stored
+
+
+def update_app_setting(db: Session, key: str, value: Any) -> None:
+    """Upsert a single setting value, as update_app_settings does several. Nothing
+    in the app calls it; the tests and tools/testlib do."""
+    update_app_settings(db, {key: value})

@@ -3,9 +3,9 @@ session.py — the settings read/write path.
 
 WHY THIS FILE EXISTS
 --------------------
-get_app_settings and update_app_setting are the read and write halves of every
+get_app_settings and update_app_settings are the read and write halves of every
 setting in the app: the decision engine's whole configuration arrives through
-get_app_settings, and every Settings-page save lands in update_app_setting.
+get_app_settings, and every Settings-page save lands in update_app_settings.
 Between them they had no direct tests — mutation testing found the write path
 completely unprotected (always-insert-never-update, and storing values raw
 instead of JSON-encoded both survived the full suite).
@@ -190,7 +190,7 @@ def test_a_stored_boolean_is_not_a_string(db):
 ])
 def test_overwriting_an_existing_setting_preserves_the_type_too(db, key, first, second):
     """
-    update_app_setting has two branches — insert and update — and they encode
+    update_app_settings has two branches — insert and update — and they encode
     the value independently. Writing each key once only ever exercises the
     insert branch, so the update branch can silently stop JSON-encoding
     without any single-write test noticing.
@@ -220,7 +220,7 @@ def test_seeding_writes_every_default(db):
 
 def test_seeded_values_are_json_encoded(db):
     """
-    Same contract as update_app_setting's, and a separate code path that
+    Same contract as update_app_settings', and a separate code path that
     encodes independently — a list seeded via str() reads back as the string
     "['eng']" and is then iterated character by character downstream.
     """

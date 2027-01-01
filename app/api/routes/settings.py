@@ -39,12 +39,11 @@ from fastapi import APIRouter, Body, Depends, File, HTTPException, Response, Upl
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.database.models import AppSetting
 from app.database.session import (
     DEFAULT_APP_SETTINGS,
     get_app_settings,
     get_db,
-    update_app_setting,
+    update_app_settings,
 )
 
 logger = logging.getLogger(__name__)
@@ -122,7 +121,8 @@ def update_bulk(
     Update multiple settings in one request.
 
     All or nothing: every key and value is checked before any is written,
-    so one bad value cannot leave half a save behind.
+    so one bad value cannot leave half a save behind, and they are written
+    together (save_settings).
     """
     for key in updates:
         _validate_key(key)
@@ -130,8 +130,7 @@ def update_bulk(
                 if (p := setting_problem(key, value))]
     if problems:
         raise HTTPException(400, "Nothing was saved. " + "; ".join(problems) + ".")
-    for key, value in updates.items():
-        save_setting(db, key, value)
+    save_settings(db, updates)
     return updates
 
 
@@ -201,7 +200,8 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
     A value of the wrong type (setting_problem) is skipped the same way, and
     reported apart from the unknown keys, with what is wrong with each:
     the rest of the file still applies, as a key this version does not
-    know does not stop the others.
+    know does not stop the others. What applies is written together, as a
+    save of several settings is (save_settings).
     """
     try:
         raw = await file.read()
@@ -220,7 +220,7 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
     if not isinstance(settings_in, dict):
         raise HTTPException(400, "Malformed export — missing 'settings' object.")
 
-    applied: list[str] = []
+    applied: dict[str, Any] = {}
     skipped: list[str] = []
     invalid: dict[str, str] = {}
     for key, value in settings_in.items():
@@ -229,8 +229,8 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
         elif problem := setting_problem(key, value):
             invalid[key] = problem
         else:
-            save_setting(db, key, value)
-            applied.append(key)
+            applied[key] = value
+    save_settings(db, applied)
 
     return {
         "applied":      len(applied),
@@ -314,8 +314,8 @@ def update_one(key: str, body: SettingValue, db: Session = Depends(get_db)):
     problem = setting_problem(key, body.value)
     if problem:
         raise HTTPException(400, f"Not saved: {problem}.")
-    setting = save_setting(db, key, body.value)
-    return {"key": setting.key, "value": body.value}
+    save_settings(db, {key: body.value})
+    return {"key": key, "value": body.value}
 
 
 @router.post("/clear-database")
@@ -638,10 +638,10 @@ def _for_log(key: str, value: Any) -> str:
     return str(value) or "(empty)"
 
 
-def save_setting(db: Session, key: str, value: Any) -> AppSetting:
+def save_settings(db: Session, values: dict[str, Any]) -> None:
     """
-    Save one setting a person changed, and say so in the log when that changed
-    it: a line for each, with the old value and the new one where the log may
+    Save the settings a person changed, and say so in the log for each that
+    this changed: a line with the old value and the new one where the log may
     show them (_TEXT_SHOWN_IN_LOG).
 
     What a scan or a job does follows from the settings of that moment, and a
@@ -649,21 +649,23 @@ def save_setting(db: Session, key: str, value: Any) -> AppSetting:
     that saves one comes through here: the Settings page, the header's
     switches, an import, and the abort that turns Auto-Start Processing off.
 
+    All in one write (update_app_settings), and the lines after it: a save
+    that fails changes nothing and says nothing.
+
     Compared as stored, so typing en where eng was saved is no change.
     """
-    before = get_app_settings(db).get(key)
-    setting = update_app_setting(db, key, value)
-    after = json.loads(setting.value)
-    if after != before:
+    before = get_app_settings(db)
+    for key, value in update_app_settings(db, values).items():
+        if value == before.get(key):
+            continue
         entry = _SCHEMA_BY_KEY.get(key)
         label = entry["label"] if entry else _PAGE_LABELS.get(key, key)
         kind = entry["type"] if entry else _DEFAULT_KINDS.get(key)
         if kind in ("boolean", "integer", "select") or key in _TEXT_SHOWN_IN_LOG:
             logger.info("Setting changed: %s, %s → %s", label,
-                        _for_log(key, before), _for_log(key, after))
+                        _for_log(key, before.get(key)), _for_log(key, value))
         else:
             logger.info("Setting changed: %s", label)
-    return setting
 
 
 # ── Schema (consumed by the config UI) ────────────────────────────────────────

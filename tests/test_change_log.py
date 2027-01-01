@@ -1,6 +1,6 @@
 """
 What a person changes, in the log: a setting, Clear Database, and the two
-buttons that empty the queue (settings.save_setting, settings.clear_database,
+buttons that empty the queue (settings.save_settings, settings.clear_database,
 queue.clear_pending, queue.clear_dry_run).
 
 A user's log had the same 32 files scanned as known and, eleven minutes
@@ -31,6 +31,10 @@ line. Killed here:
                   Database, Clear Queue or clearing the dry runs silent (one
                   mutant each)
   the counts      Clear Database counting tracks as files
+
+Eight of them, those of the save itself, were aimed anew and killed again when
+settings sent together came to be one write, which
+test_settings_saved_together.py covers.
 """
 import json
 import logging
@@ -167,9 +171,9 @@ def test_the_credentials_and_addresses_are_among_the_hidden():
 def test_a_save_that_fails_says_nothing(db, said, monkeypatch):
     def fail(*_):
         raise RuntimeError("database is locked")
-    monkeypatch.setattr(settings_routes, "update_app_setting", fail)
+    monkeypatch.setattr(settings_routes, "update_app_settings", fail)
     with pytest.raises(RuntimeError):
-        settings_routes.save_setting(db, "dry_run_mode", False)
+        settings_routes.save_settings(db, {"dry_run_mode": False})
     assert said() == []
 
 
