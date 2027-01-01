@@ -2,7 +2,7 @@
 
 Which files become an MP4, what it keeps and loses, and which files are left as they are. The short version is in the [README](../README.md#what-a-conversion-to-mp4-keeps-and-loses).
 
-**On this page:** [What is converted](#what-is-converted) · [What the MP4 keeps](#what-the-mp4-keeps) · [What it loses](#what-it-loses) · [Files that keep their container](#files-that-keep-their-container) · [Files left as they are](#files-left-as-they-are) · [An MP4 that stutters](#an-mp4-that-stutters)
+**On this page:** [What is converted](#what-is-converted) · [What the MP4 keeps](#what-the-mp4-keeps) · [What it loses](#what-it-loses) · [Files that keep their container](#files-that-keep-their-container) · [Files left as they are](#files-left-as-they-are) · [An MP4 that stutters](#an-mp4-that-stutters) · [An MP4 that has lost its start](#an-mp4-that-has-lost-its-start)
 
 ## What is converted
 
@@ -58,12 +58,12 @@ Nothing at all is done to these, as a job would spoil them or lose part of them.
 - **An AVI that would stay an AVI, with AAC, DTS, FLAC or Vorbis sound.** FFmpeg can't copy these from one AVI into another at the right times.
 - **An MKV made from an AVI, whose B-frames FFmpeg can't time.** MKVToolNix can store a film the way the AVI did, without recording when each frame is shown. FFmpeg works that out for most Xvid and DivX, but not for packed B-frames, nor for H.264 or HEVC.
 - **A TS or M2TS that would stay one, with Dolby Vision video, or with PGS subtitles or LPCM sound from a Blu-ray.** FFmpeg can't write any of them into a TS.
-- **A TS or M2TS that holds a Blu-ray's PGS subtitles or LPCM sound without a label.** Versions up to v2.2.6 could leave them so when a job wrote the file. They are still inside, but nothing says what they are, so a job would remove them for good. Remuxarr finds them by their contents, and can't label them again.
+- **A TS or M2TS that holds a Blu-ray's PGS subtitles or LPCM sound without a label.** Versions up to v2.2.6 could leave them so when a job wrote the file. They are still inside, but nothing says what they are, so a job would remove them for good. Remuxarr finds them by their contents, and can't label them again. A film that has already lost them is not found.
 - **An MP4 with a track FFmpeg can't write into one,** such as the closed captions (CEA-608) some films from iTunes have as a track of their own.
-- **An encrypted file,** such as a streaming download that was never decrypted, or a film with iTunes' copy protection. FFmpeg would copy its picture and sound as they are and leave out what its key needs to open them, so it would play nowhere. One encrypted track is enough. Decrypt the file first if you have the key. Not found is a WMV with Microsoft's protection, or an MKV that does not say which key it needs.
+- **An encrypted file,** such as a streaming download that was never decrypted, or a film with iTunes' copy protection. FFmpeg would copy its picture and sound as they are and leave out what its key needs to open them, so it would play nowhere. One encrypted track is enough. Not found is a WMV with Microsoft's protection, or an MKV that does not say which key it needs.
 - **An FLV that can't become an MP4.** Remuxarr can't write an FLV.
 
-In a TS or an MP4, such a track counts only if you keep it. One in a language you don't keep is removed, and the rest of the file is processed.
+In a TS or an MP4, a track FFmpeg can't write counts only if you keep it. One in a language you don't keep is removed, and the rest of the file is processed. An encrypted track always counts, and so does a Blu-ray's track without a label: the whole file is left as it is, whatever languages you keep.
 
 Other files are left alone on purpose, such as a phone's own recordings: see [What is left alone](features.md#what-is-left-alone).
 
@@ -99,6 +99,8 @@ ffmpeg -i Film.mkv -map 0:v -c copy -bsf:v mpeg4_unpack_bframes step.avi
 mkvmerge -o Fixed.mkv step.avi -D Film.mkv
 ```
 
+**An encrypted file.** Decrypt it with its key, and the next scan picks it up. One that an earlier version has already processed cannot be repaired, and a revert does not help.
+
 ## An MP4 that stutters
 
 Earlier versions could make an MP4 whose frames are timed in the wrong order from an MKV with Xvid or DivX video that MKVToolNix had made from an AVI. The picture and the sound are all there. In the container, in the film's folder, this makes one that is timed right:
@@ -109,3 +111,11 @@ ffmpeg -fflags +genpts -i step.avi -i Film.mp4 -map 0:v -map 1:a -map '1:v:1?' -
 ```
 
 Check that `Fixed.mp4` plays, then put it in the place of the old one.
+
+## An MP4 that has lost its start
+
+Earlier versions could cut the start off an Xvid, DivX or MPEG-2 film that MKVToolNix had put from an AVI into an MKV, when a job made it an MP4. It could happen where the sound began later than the picture: the MP4 then starts with the first sound, and what came before is not shown. The rest is as it should be.
+
+Remuxarr does not find such an MP4, and a revert brings back only part of what is missing. To have it all, put a new copy of the film in its place: it now keeps its start.
+
+Where such a film stayed an MKV, all of it is there, but its chapters and SRT files can be too early. So can SRT files from other MKVs that start later than 0:00, where MKVToolNix wrote the film. A new copy gets these right too. One case is left: an MKV that starts late and has no sound track can still get its SRT files too early.

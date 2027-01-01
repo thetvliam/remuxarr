@@ -279,6 +279,7 @@ Setting: **Media Library Paths**, in **Settings → Library & Processing → Lib
 Files are processed as they are queued, one at a time unless you allow more.
 
 - A waiting file can be moved to the top of the queue.
+- A waiting file shows the plan it was queued with. When its turn comes, the plan is made again, with your settings as they are then, and the job says what it really does.
 - The queue can be paused, and a running job aborted, which pauses the queue as well.
 - A failed job can be tried again from History.
 - A job still running after two hours is stopped, in case it hangs. You can change that limit.
