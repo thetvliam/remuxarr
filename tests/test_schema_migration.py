@@ -1790,3 +1790,28 @@ def test_queue_items_gain_the_held_mark_unset(tmp_path, monkeypatch):
     _start(path, monkeypatch)
 
     assert _query(path, "SELECT status, held_for_links FROM queue_items") == [("pending", 0)]
+
+
+# ── The setting profile a plan was made with ─────────────────────────────────
+
+def test_queue_items_gain_the_profile_name_empty(tmp_path, monkeypatch):
+    """A plan from before the update was made without profiles, so its entry says
+    nothing of them, and not that it went by the main settings. Recorded in
+    test_setting_profiles.py."""
+    from app.database.models import Base
+
+    path = tmp_path / "remuxarr.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE queue_items DROP COLUMN profile_name")
+    conn.execute("INSERT INTO media_files (id, path, filename, directory, size, mtime, status) "
+                 "VALUES (1, '/m/F.mkv', 'F.mkv', '/m', 1, 1.0, 'queued')")
+    conn.execute("INSERT INTO queue_items (file_id, status) VALUES (1, 'pending')")
+    conn.commit()
+    conn.close()
+
+    _start(path, monkeypatch)
+
+    assert _query(path, "SELECT status, profile_name FROM queue_items") == [("pending", None)]

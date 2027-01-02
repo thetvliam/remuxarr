@@ -50,7 +50,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
-from app.core.profiles import check_profiles, settings_for
+from app.core.profiles import check_profiles, profile_name, settings_for
 from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
@@ -1769,6 +1769,9 @@ def _process_file(
         db.commit()
         return
 
+    # Goes with the decision's reason, on whichever row takes that below.
+    made_with = profile_name(app_cfg, path)
+
     # ── Manual review ──────────────────────────────────────────────────────
     if decision.is_manual_review:
         media_file.status = "manual_review"
@@ -1804,6 +1807,7 @@ def _process_file(
             # longer describe the file — silently operating on the wrong track.
             # The stale reason text is merely confusing; this is incorrect.
             already.reason           = decision.reason
+            already.profile_name     = made_with
             already.review_subtitles = review_subs
             # Which gate fired changes for the same reasons, and the bulk
             # resolvers are scoped by it: a stale value hands the row to the
@@ -1822,6 +1826,7 @@ def _process_file(
                 status     = "manual_review",
                 is_dry_run = dry_run,
                 reason     = decision.reason,
+                profile_name = made_with,
                 original_size = current_size,
                 review_subtitles = review_subs,
                 # Previously omitted, so every review this branch raised was
@@ -1881,6 +1886,7 @@ def _process_file(
         )
         if existing_skip:
             existing_skip.reason       = decision.reason
+            existing_skip.profile_name = made_with
             existing_skip.completed_at = utcnow()
             # Refreshed for the same reason the manual_review branch above
             # refreshes it: this row is only being revisited because the
@@ -1901,6 +1907,7 @@ def _process_file(
                 status        = "skipped",
                 is_dry_run    = False,
                 reason        = decision.reason,
+                profile_name  = made_with,
                 original_size = current_size,
                 completed_at  = utcnow(),
                 # Kept on a skip as well. A skipped row can be the only
@@ -1975,6 +1982,7 @@ def _process_file(
         status           = "pending",
         is_dry_run       = dry_run,
         reason           = decision.reason,
+        profile_name     = made_with,
         original_size    = current_size,
         priority         = 5,
         sonarr_series_id = sonarr_series_id,

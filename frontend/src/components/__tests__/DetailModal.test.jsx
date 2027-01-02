@@ -16,6 +16,11 @@
  * action, is shown as a chip through SettingText. Each of the two shown as
  * it is survived the unchanged 817-test suite, and each is killed by its
  * own test.
+ *
+ * The profile a plan was made with: 5 mutants, 5 killed, each surviving the
+ * tests that rendered the window before. Left out; always there, as Default
+ * where the plan has none; in front of the container; in capitals; and a long
+ * name that cannot break.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +110,34 @@ describe("DetailModal — setting names", () => {
 /* A tooltip explains the badge in the queue, and a phone shows no tooltips, so
  * the window says what the job is waiting for. Mutants recorded in
  * tests/test_hard_linked_files.py. */
+describe("DetailModal — the setting profile a plan was made with", () => {
+  /* The labels of the figures, in their order. */
+  const figures = () => [...screen.getByText("SIZE").parentElement.parentElement.children]
+    .map(figure => figure.firstChild.textContent);
+
+  it("follows the container, by the name it was given", () => {
+    show({ item: { ...ITEM, profile_name: "Anime", bytes_saved: 1048576, bytes_saved_pct: 40 } });
+
+    expect(figures()).toEqual(["SIZE", "DURATION", "CONTAINER", "PROFILE", "SAVED"]);
+    expect(screen.getByText("PROFILE").nextSibling.textContent).toBe("Anime");
+  });
+
+  it("is left out of a plan made while there were none", () => {
+    show({ item: { ...ITEM, profile_name: null } });
+
+    expect(figures()).toEqual(["SIZE", "DURATION", "CONTAINER"]);
+  });
+
+  it("can break a long name anywhere", () => {
+    /* jsdom has no layout. In Chromium 32 letters without a space ran up to
+     * 167px past the window at 320px wide, in the four themes whose letters
+     * differ in width, and the window scrolled sideways. */
+    show({ item: { ...ITEM, profile_name: "W".repeat(32) } });
+
+    expect(screen.getByText("W".repeat(32)).style.overflowWrap).toBe("anywhere");
+  });
+});
+
 describe("DetailModal — a job held for its file's hard links", () => {
   it("is marked, and says what it waits for", () => {
     show({ item: { ...ITEM, status: "pending", held_for_links: true } });

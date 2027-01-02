@@ -1031,6 +1031,9 @@ def _migrate_schema() -> None:
          "ALTER TABLE queue_items ADD COLUMN held_for_links BOOLEAN DEFAULT 0"),
         ("queue_items", "swap_record",
          "ALTER TABLE queue_items ADD COLUMN swap_record TEXT"),
+        # No DEFAULT: an existing row's plan was made without profiles.
+        ("queue_items", "profile_name",
+         "ALTER TABLE queue_items ADD COLUMN profile_name TEXT"),
         ("planned_actions", "target_language",
          "ALTER TABLE planned_actions ADD COLUMN target_language TEXT"),
         ("plex_analyze_backlog", "expected_language",

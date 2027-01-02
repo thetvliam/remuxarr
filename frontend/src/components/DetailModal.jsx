@@ -210,6 +210,15 @@ export const DetailModal = ({ item, onClose, onRetry, retryLabel = "RETRY", onDi
       <Stat label="SIZE"      value={fmtSize(f.size)} />
       <Stat label="DURATION"  value={fmtDur(f.duration)} />
       <Stat label="CONTAINER" value={(f.container || "").toUpperCase() || "—"} />
+      {/* Empty on a plan made while there were no setting profiles. A name is
+        as it was typed: 32 letters without a space ran past the window on a
+        phone. */}
+      {item.profile_name && (
+        <Stat
+        label="PROFILE"
+        value={<span style={{ overflowWrap: "anywhere" }}>{item.profile_name}</span>}
+        />
+      )}
       {bs?.isPositive && (
         <Stat
         label="SAVED"

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4970 tests across 191 test files, plus 1249 frontend tests under
+4985 tests across 191 test files, plus 1252 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -187,7 +187,8 @@ a save the database turns down part-way changes nothing and logs nothing.
 profile a file goes by, and that each of the eight places that decide about a
 file follows it. The same film lies in two libraries, of which one has a
 profile, with the main settings on something else. One test reads the source
-for a place that does not ask for the library's.
+for a place that does not ask for the library's. It also covers the name each
+job carries of the profile its plan was made with.
 `test_unreadable_profiles.py` covers stored profiles that a hand edit or a
 damaged backup has spoiled. Jobs and imports wait rather than go by the main
 settings, whatever else would decide a file is refused with the reason, and it

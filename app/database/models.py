@@ -264,6 +264,14 @@ class QueueItem(Base):
     # "Remove 2 audio tracks; Convert MKV → MP4". No language name ever
     # appears here — the reason counts tracks, it does not name them.
     reason         = Column(Text)
+    # The setting profile that plan was made with (app/core/profiles.py), by
+    # its name, or "Default" for the main settings. Null while there are no
+    # profiles, and on a row from before this column. Text and not a link to
+    # the profile, so it stays true after that is renamed or deleted.
+    #
+    # Written with the reason wherever that comes from a decision, so a waiting
+    # job names the one it was queued with until it starts.
+    profile_name   = Column(String)
     error_message  = Column(Text)
     # What a running job is about to swap into place, written just before
     # the swap (worker._write_swap_record): each output's path with the size

@@ -16,7 +16,7 @@ from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
 from app.core.hard_links import must_hold
 from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
-from app.core.profiles import ProfilesUnreadable, settings_for
+from app.core.profiles import ProfilesUnreadable, profile_name, settings_for
 from app.core.setting_refs import mark
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
@@ -1436,10 +1436,11 @@ def _answer_subtitle_review(db: Session, file_id: int,
     analysis_kwargs["subtitle_overrides"] = _load_subtitle_overrides(media, tracks)
 
     # ── Re-run the decision engine with the updated overrides ───────────────
-    decision = analyze_file(file_info, tracks,
-                            settings_for(get_app_settings(db), media.path),
-                            **analysis_kwargs)
+    app_cfg = settings_for(get_app_settings(db), media.path)
+    decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
 
+    # For all three outcomes, as each takes this decision's reason.
+    item.profile_name = profile_name(app_cfg, media.path)
     _apply_decision_to_item(db, item, media, decision, links)
     return item, first_seen
 
@@ -1679,6 +1680,7 @@ def _serialize(item: QueueItem, include_actions: bool = False) -> dict:
         "status":         item.status,
         "is_dry_run":     item.is_dry_run,
         "reason":         item.reason,
+        "profile_name":   item.profile_name,
         "progress":       item.progress,
         "current_action": item.current_action,
         "priority":       item.priority,

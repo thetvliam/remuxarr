@@ -38,7 +38,7 @@ from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
 from app.core.sidecar_names import next_free_name, rename_after_path_change, sidecars_beside
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
-from app.core.profiles import ProfilesUnreadable, profiles_problem, settings_for
+from app.core.profiles import ProfilesUnreadable, profile_name, profiles_problem, settings_for
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
@@ -2338,6 +2338,8 @@ def _load_job_data(job_id: int):
         file_info, tracks, analysis_kwargs = _build_analysis_inputs(
             db, media, lock=True, to_the_end=True)
         decision = analyze_file(file_info, tracks, app_cfg, **analysis_kwargs)
+        # For all three outcomes, as each takes this decision's reason.
+        job.profile_name = profile_name(app_cfg, media.path)
 
         if decision.is_manual_review:
             _clear_leftover_rows(db, media.id)

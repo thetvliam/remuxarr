@@ -173,6 +173,21 @@ def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
     return libraries[folder]
 
 
+def profile_name(cfg: dict[str, Any], path: str) -> str | None:
+    """
+    What a job says of the settings its plan was made with
+    (QueueItem.profile_name): the name of the file's profile, "Default" where
+    it goes by the main settings, or None while there are no profiles at all,
+    as it would say nothing then.
+
+    cfg can be the main settings or what settings_for made of them.
+    """
+    if not cfg.get("profiles"):
+        return None
+    profile = profile_for(cfg, path)
+    return profile["name"] if profile else "Default"
+
+
 def settings_for(cfg: dict[str, Any], path: str) -> dict[str, Any]:
     """The settings the file at path is decided by: the main ones, as
     get_app_settings gives them, with what its profile changes laid over."""

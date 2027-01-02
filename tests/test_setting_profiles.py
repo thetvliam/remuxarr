@@ -58,13 +58,37 @@ What it changes:
 
 And a ninth place, which hands the engine the main settings or reads one by its
 name (two), by the test that reads the source.
+
+The name of the profile on each job came after that, with
+QueueItem.profile_name. Verified by mutation, 21 applied, 21 killed. No test read
+the name before, and ten of these together passed the suite as it stood:
+
+  • left out in one of a scan's five          → a new entry, or one renewed
+    places (five)
+  • a job that keeps the one it was queued    → the profile it starts with
+    with, or only when it runs, is skipped
+    or goes to review (four)
+  • an answered review that keeps the one it  → an answered review
+    was raised with, or only when it ends in
+    a job, a skip or another review (four)
+  • Default while there are no profiles       → what was made without any
+  • nothing for the main settings beside      → most of them
+    profiles, or an id for the name (two)
+  • the first profile's name for every file   → a waiting job
+    that has one
+  • left out of the reply, or given as the    → an entry keeps its name
+    file's profile is called now (two)
+  • not added by an update, or added as       → test_schema_migration.py
+    Default (two)
 """
 import ast
 import asyncio
 import copy
 import json
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -423,6 +447,179 @@ def test_ac3_forge_goes_by_the_library(lib):
         assert asyncio.run(lib.worker._process_next_forge(_WS())) is True
     assert _each(lib, lambda db, media, item:
                  is_faststart_mp4(media.path)) == {"Anime": False, "TV": True}
+
+
+# ── The name on each job ─────────────────────────────────────────────────────
+#
+# A job says which profile its plan was made with, and a file's details show it.
+# Eleven places write a plan's reason, and the name goes with it: five in a scan,
+# and three each as a job starts and as a review is answered. Anime's profile
+# changes nothing here that these films have, so both libraries get the same plan
+# and differ in the name alone.
+
+def _stream(index, kind, codec, language, **more):
+    return {"index": index, "codec_type": kind, "codec_name": codec,
+            "tags": {"language": language}, **more}
+
+
+VIDEO, ENGLISH = (_stream(0, "video", "h264", "und"),
+                  _stream(1, "audio", "aac", "eng", channels=2))
+FONT = {"index": 3, "codec_type": "attachment", "codec_name": "ttf",
+        "tags": {"mimetype": "application/x-truetype-font"}}
+MADE_UP = {
+    "a job": [VIDEO, ENGLISH, _stream(2, "audio", "aac", "jpn", channels=2)],
+    "a skip": [VIDEO, ENGLISH],
+    "a review": [VIDEO, ENGLISH, _stream(2, "subtitle", "ass", "eng"), FONT],
+    "two reviews": [VIDEO, ENGLISH, _stream(2, "subtitle", "ass", "eng"), FONT,
+                    _stream(4, "subtitle", "hdmv_pgs_subtitle", "eng")],
+}
+BY_LIBRARY = {"Anime": "Anime", "TV": "Default"}
+
+
+@pytest.fixture
+def made_up(lib, monkeypatch):
+    """made_up(kind) puts a film of that kind in both libraries, and no profile
+    is saved yet. Only what a probe says of it is made up."""
+    import app.core.scanner as scanner
+
+    def film(kind):
+        probed = {"format": {"format_name": "matroska,webm", "duration": "60"},
+                  "streams": MADE_UP[kind]}
+        for module in (scanner, lib.worker):
+            monkeypatch.setattr(module, "probe_file", lambda *_args, **_kwargs: probed)
+        for library in (lib.anime, lib.tv):
+            (library / "Film.mkv").write_bytes(b"film" * 64)
+            # An hour old, or the worker waits for the rest of it.
+            os.utime(library / "Film.mkv", (time.time() - 3600,) * 2)
+    _set(lib, keep_audio_languages=["eng"], font_attachment_handling="always_ask",
+         image_subtitle_handling="always_keep")
+    return film
+
+
+def _save_profile(lib, name="Anime", library=None):
+    """One that changes what none of these films has."""
+    _set(lib, profiles=[{"id": "p1", "name": name, "paths": [str(library or lib.anime)],
+                         "settings": {"remove_cover_art": False}}])
+
+
+def _named(lib):
+    """({library: the state of its newest entry}, {library: the name on it})"""
+    both = _each(lib, lambda db, media, item: (item.status, item.profile_name))
+    return {k: v[0] for k, v in both.items()}, {k: v[1] for k, v in both.items()}
+
+
+def _both(state):
+    return {"Anime": state, "TV": state}
+
+
+@pytest.mark.parametrize("film,state", [("a job", "pending"), ("a skip", "skipped"),
+                                        ("a review", "manual_review")])
+def test_a_scan_writes_the_profile_on_a_new_entry(made_up, lib, film, state):
+    made_up(film)
+    _save_profile(lib)
+    _scan(lib)
+    assert _named(lib) == (_both(state), BY_LIBRARY)
+
+
+@pytest.mark.parametrize("film,state,now", [
+    ("a skip", "skipped", BY_LIBRARY), ("a review", "manual_review", BY_LIBRARY),
+    ("a job", "pending", _both(None))])
+def test_a_recheck_writes_it_on_the_entry_it_renews(made_up, lib, film, state, now):
+    """A job that waits is left as it is, its reason too, until it starts."""
+    made_up(film)
+    _scan(lib)
+    assert _named(lib) == (_both(state), _both(None))
+    _save_profile(lib)
+    _scan(lib, recheck=True)
+    assert _named(lib) == (_both(state), now)
+
+
+@pytest.mark.parametrize("film,before,after,state", [
+    ("a job", {}, {}, "processing"),
+    ("a job", {}, {"keep_audio_languages": ["eng", "jpn"]}, "skipped"),
+    ("a review", {"font_attachment_handling": "always_remove"},
+     {"font_attachment_handling": "always_ask"}, "manual_review")],
+    ids=["runs", "has nothing to do by now", "has a question by now"])
+def test_a_job_takes_the_profile_it_starts_with(made_up, lib, film, before, after, state):
+    """Queued without one, and decided again as it starts."""
+    made_up(film)
+    _set(lib, **before)
+    _scan(lib)
+    assert _named(lib) == (_both("pending"), _both(None))
+    _save_profile(lib)
+    _set(lib, **after)
+    while (job_id := lib.worker._claim_next()) is not None:
+        lib.worker._load_job_data(job_id)
+    assert _named(lib) == (_both(state), BY_LIBRARY)
+
+
+@pytest.mark.parametrize("film,answer,after,state", [
+    ("a review", "keep", {}, "skipped"),
+    ("a review", "remove", {}, "pending"),
+    ("two reviews", "keep", {"image_subtitle_handling": "always_ask"}, "manual_review")],
+    ids=["nothing to do", "a job", "asked about another track by now"])
+def test_an_answered_review_takes_the_profile_it_is_decided_by(
+        made_up, lib, film, answer, after, state):
+    """Raised without one."""
+    from app.api.routes.queue import ReviewApplyRequest, apply_review_decisions
+
+    made_up(film)
+    _scan(lib)
+    assert _named(lib) == (_both("manual_review"), _both(None))
+    _save_profile(lib)
+    _set(lib, **after)
+    files = _each(lib, lambda db, media, item: {"file_id": media.id, "answers": {2: answer}})
+    with lib.Session() as db:
+        assert apply_review_decisions(
+            ReviewApplyRequest(files=list(files.values()), skips=[]), db)["errors"] == []
+    assert _named(lib) == (_both(state), BY_LIBRARY)
+
+
+def _shown(lib):
+    """What the page is sent of each library's newest entry, by both its details
+    and the list it is in."""
+    from app.api.routes.history import get_history_item, list_history
+    from app.api.routes.queue import get_queue_item
+
+    def of(db, media, item):
+        listed = [row["profile_name"] for row in list_history(
+            status="all", search="", limit=50, offset=0, db=db)["items"]
+            if row["id"] == item.id]
+        (name,) = {get_queue_item(item.id, db)["profile_name"],
+                   get_history_item(item.id, db)["profile_name"], *listed}
+        return name
+    return _each(lib, of)
+
+
+def test_an_entry_keeps_the_name_it_was_made_with(made_up, lib):
+    """Through a rename, a library given to another profile, and the last profile
+    deleted. What is decided after that says nothing of profiles again."""
+    made_up("a skip")
+    _save_profile(lib)
+    _scan(lib)
+    assert _shown(lib) == BY_LIBRARY
+    for change in (lambda: _save_profile(lib, name="Cartoons"),
+                   lambda: _save_profile(lib, name="Kids", library=lib.tv),
+                   lambda: _set(lib, profiles=[])):
+        change()
+        assert _shown(lib) == BY_LIBRARY
+    _scan(lib, recheck=True)
+    assert _shown(lib) == _both(None)
+
+
+def test_a_waiting_job_says_what_it_was_queued_with_until_it_starts(made_up, lib):
+    """Its library is given to another profile meanwhile, and TV, that had none,
+    gets the first one."""
+    made_up("a job")
+    _save_profile(lib)
+    _scan(lib)
+    _set(lib, profiles=[
+        {"id": "p1", "name": "Anime", "paths": [str(lib.tv)], "settings": {}},
+        {"id": "p2", "name": "Kids", "paths": [str(lib.anime)], "settings": {}}])
+    assert _named(lib) == (_both("pending"), BY_LIBRARY)
+    while (job_id := lib.worker._claim_next()) is not None:
+        lib.worker._load_job_data(job_id)
+    assert _named(lib) == (_both("processing"), {"Anime": "Kids", "TV": "Anime"})
 
 
 # ── A ninth place ────────────────────────────────────────────────────────────
