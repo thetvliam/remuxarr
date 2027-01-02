@@ -108,6 +108,10 @@ UNRENDERED_KEYS = {
     "scheduled_scan_times",
 }
 
+# No page shows the profiles yet. They are saved through the API, or come with
+# an import (test_saving_profiles.py).
+WITHOUT_A_PAGE = {"profiles"}
+
 SCHEMA_KEYS = {field["key"] for field in SETTINGS_SCHEMA}
 
 
@@ -166,7 +170,7 @@ def test_every_setting_is_either_in_the_schema_or_deliberately_not():
     invisible unless something renders it specially, and the exemption
     list is where that claim gets made explicitly.
     """
-    missing = set(DEFAULT_APP_SETTINGS) - SCHEMA_KEYS - UNRENDERED_KEYS
+    missing = set(DEFAULT_APP_SETTINGS) - SCHEMA_KEYS - UNRENDERED_KEYS - WITHOUT_A_PAGE
 
     assert not missing, (
         f"settings with no schema entry and no bespoke UI: {sorted(missing)} "
@@ -200,6 +204,13 @@ def test_the_exemption_list_is_not_stale():
     """
     stale = UNRENDERED_KEYS & SCHEMA_KEYS
     assert not stale, f"exempted keys that now have schema entries: {sorted(stale)}"
+
+
+def test_what_is_without_a_page_has_none():
+    """So that the exemption goes once a page shows it."""
+    pages = (FRONTEND / "components" / "settings").glob("*.jsx")
+    shown = {key for page in pages for key in WITHOUT_A_PAGE if key in page.read_text()}
+    assert not shown, f"a page names them now: {sorted(shown)}"
 
 
 # ── Sections the page hides while they are switched off ──────────────────────

@@ -65,6 +65,10 @@ Who goes on meanwhile:
     running (409), or no reason (two)
   • a file's details, which do not open,   → the details
     or offer Ask Again (two)
+
+What counts as damaged was aimed anew and killed again when a save came to ask
+the same (test_saving_profiles.py), and with it a setting passed over without a
+word in the log.
 """
 import ast
 import asyncio

@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4985 tests across 191 test files, plus 1252 frontend tests under
+5092 tests across 192 test files, plus 1253 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -148,6 +148,7 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_settings_schema.py`, `test_setting_values.py`, `test_settings_export.py`,
 `test_change_log.py`, `test_settings_saved_together.py`,
 `test_setting_profiles.py`, `test_unreadable_profiles.py`,
+`test_saving_profiles.py`,
 `test_backup_restore.py`, `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
 `test_replaced_file_answers.py`. Real
@@ -194,6 +195,10 @@ damaged backup has spoiled. Jobs and imports wait rather than go by the main
 settings, whatever else would decide a file is refused with the reason, and it
 all goes on after a repair. One test reads the source for a route that decides a
 file and is not refused.
+`test_saving_profiles.py` covers the ways profiles are saved, two routes and an
+import of settings: what is refused, and that it then changes nothing, the form
+they are kept in, a setting of a later version in one, the way back through an
+export, and the line in the log for each change, with none where nothing changed.
 `test_recheck_scan.py` covers the re-check scan, which decides files a
 routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan

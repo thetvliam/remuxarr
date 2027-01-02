@@ -50,7 +50,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
-from app.core.profiles import check_profiles, profile_name, settings_for
+from app.core.profiles import check_profiles, libraries_named, profile_name, settings_for
 from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
@@ -273,7 +273,8 @@ def scan_library(
     if force_probe or recheck:
         original_language_for = original_languages(app_cfg)
 
-    logger.info("Starting %s scan of %d path(s)", scan_label, len(paths))
+    logger.info("Starting %s scan of %d path(s)%s", scan_label, len(paths),
+                libraries_named(app_cfg, paths))
 
     # Pre-count total media files across all paths so the progress callback
     # can report X/Y.  This is a fast directory listing pass (no I/O per file).

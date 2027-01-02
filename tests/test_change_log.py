@@ -34,7 +34,8 @@ line. Killed here:
 
 Eight of them, those of the save itself, were aimed anew and killed again when
 settings sent together came to be one write, which
-test_settings_saved_together.py covers.
+test_settings_saved_together.py covers. So were twelve when a change in a
+setting profile got lines of its own, which test_saving_profiles.py covers.
 """
 import json
 import logging
@@ -61,8 +62,10 @@ SHOWN = {
     "sonarr_path_prefix_remote", "sonarr_path_prefix_local",
     "radarr_path_prefix_remote", "radarr_path_prefix_local", "scheduled_scan_times",
 }
+# Less the profiles, which have a line for each change in one of them
+# (test_saving_profiles.py).
 TEXT = sorted(key for key, default in DEFAULT_APP_SETTINGS.items()
-              if isinstance(default, (str, list))
+              if isinstance(default, (str, list)) and key != "profiles"
               and settings_routes._SCHEMA_BY_KEY.get(key, {}).get("type") != "select")
 
 
@@ -178,12 +181,13 @@ def test_a_save_that_fails_says_nothing(db, said, monkeypatch):
 
 
 def test_every_setting_has_the_name_the_page_gives_it():
-    """The four with no schema entry are named by MaintenanceSection.jsx."""
+    """The four with no schema entry are named by MaintenanceSection.jsx. The
+    profiles have no name in the log but their own."""
     from pathlib import Path
 
     page = (Path(__file__).parents[1]
             / "frontend/src/components/settings/MaintenanceSection.jsx").read_text(encoding="utf-8")
-    unlabelled = settings_routes.KNOWN_KEYS - set(settings_routes._SCHEMA_BY_KEY)
+    unlabelled = settings_routes.KNOWN_KEYS - set(settings_routes._SCHEMA_BY_KEY) - {"profiles"}
     assert unlabelled == set(settings_routes._PAGE_LABELS)
     for label in settings_routes._PAGE_LABELS.values():
         assert f'label="{label}"' in page or f"\n    {label}\n" in page, label

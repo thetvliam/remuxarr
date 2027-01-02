@@ -179,14 +179,14 @@ def lib(tmp_path, monkeypatch):
 
 def _set(lib, anime=None, **main):
     """Saves main settings and, with `anime`, what that library's profile
-    changes. By hand, as no route saves a profile yet."""
-    from app.database.session import update_app_settings
+    changes, in one save and by the route the page uses."""
+    from app.api.routes.settings import update_bulk
 
     if anime is not None:
         main["profiles"] = [{"id": "p1", "name": "Anime", "paths": [str(lib.anime)],
                              "settings": anime}]
     with lib.Session() as db:
-        update_app_settings(db, main)
+        update_bulk(main, db)
 
 
 def _ffmpeg(*args):

@@ -127,14 +127,14 @@ job at a time; and the Plex, Sonarr, Radarr and email paths.
 ## Through a setting profile
 
 `--via-profile` hands each run the same settings another way: in a setting
-profile for the library (`app/core/profiles.py`), with each of them on
-something else in the main settings, which there keep no language that any
-file has. So a place in the app that decides about a file by the main settings
-comes out differently. Run it into a folder of its own (`--out`) and compare
-`summary.json` with that of a run without it: every figure, and each file's
-`status`, `output` and `actions`, have to be the same. Here "profile" has both
-meanings at once: a run's set of settings, as everywhere in this file, and the
-app's own for a library.
+profile for the library (`app/core/profiles.py`), saved as a person saves one,
+with each of them on something else in the main settings, which there keep no
+language that any file has. So a place in the app that decides about a file by
+the main settings comes out differently. Run it into a folder of its own
+(`--out`) and compare `summary.json` with that of a run without it: every
+figure, and each file's `status`, `output` and `actions`, have to be the same.
+Here "profile" has both meanings at once: a run's set of settings, as everywhere
+in this file, and the app's own for a library.
 
 With one of the eight places at a time left on the main settings, `p04`, `p08`
 and `p12` showed five: a scan, a job, an answered review, its preview and AC3

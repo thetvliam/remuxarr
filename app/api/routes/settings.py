@@ -22,16 +22,19 @@ literal GETs above GET /{key} too. POST /clear-database is the exception: it is
 declared below the {key} routes and is safe only because no POST /{key}
 exists — adding one would shadow it.
 
-Values are arbitrary JSON (string, list, bool, int).
+Values are arbitrary JSON (string, list, bool, int). One of them, profiles, is a
+list of objects, in the form app/core/profiles.py gives.
 """
 import json
 import logging
+import os
 import urllib.error
 import urllib.request
 from app.core import arr_webhook
 from app.core.langcodes import (keep_entry, keep_list_choices, language_choices,
                                 regional)
-from app.core.profiles import PROFILE_SETTINGS
+from app.core.profiles import (NO_PROFILE, PROFILE_SETTINGS, profiles_problem,
+                               save_problem, without_unknown)
 from app.core.setting_refs import mark
 from app.core.timeutil import utcnow_iso_z
 from typing import Any, Literal
@@ -127,8 +130,9 @@ def update_bulk(
     """
     for key in updates:
         _validate_key(key)
+    saved = get_app_settings(db)
     problems = [p for key, value in updates.items()
-                if (p := setting_problem(key, value))]
+                if (p := setting_problem(key, value, saved.get(key)))]
     if problems:
         raise HTTPException(400, "Nothing was saved. " + "; ".join(problems) + ".")
     save_settings(db, updates)
@@ -196,13 +200,20 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
     whole import — deliberately more forgiving than _validate_key's
     hard-reject used elsewhere, since schema drift between versions is a
     realistic, expected scenario for this specific endpoint. Skipped
-    keys are reported back in the response so nothing is lost silently.
+    keys are reported back in the response so nothing is lost silently. So is
+    a setting in a profile that no profile can change here, and the profile is
+    taken without it (profiles.without_unknown).
 
     A value of the wrong type (setting_problem) is skipped the same way, and
     reported apart from the unknown keys, with what is wrong with each:
     the rest of the file still applies, as a key this version does not
     know does not stop the others. What applies is written together, as a
     save of several settings is (save_settings).
+
+    Not so the profiles. They are one setting, like any list, and those of the
+    file replace the ones here. Where one of them can't be taken, nothing of the
+    file is: the rest without them had a library processed by the main settings,
+    which took the very tracks that its profile keeps.
     """
     try:
         raw = await file.read()
@@ -225,9 +236,14 @@ async def import_settings(file: UploadFile = File(...), db: Session = Depends(ge
     skipped: list[str] = []
     invalid: dict[str, str] = {}
     for key, value in settings_in.items():
+        if key == "profiles":
+            value, unknown = without_unknown(value)
+            skipped += unknown
         if key not in KNOWN_KEYS:
             skipped.append(key)
         elif problem := setting_problem(key, value):
+            if key == "profiles":
+                raise HTTPException(400, f"Nothing was imported. {problem}.")
             invalid[key] = problem
         else:
             applied[key] = value
@@ -312,7 +328,7 @@ def get_one(key: str, db: Session = Depends(get_db)):
 def update_one(key: str, body: SettingValue, db: Session = Depends(get_db)):
     """Update a single setting."""
     _validate_key(key)
-    problem = setting_problem(key, body.value)
+    problem = setting_problem(key, body.value, get_app_settings(db).get(key))
     if problem:
         raise HTTPException(400, f"Not saved: {problem}.")
     save_settings(db, {key: body.value})
@@ -454,6 +470,7 @@ KNOWN_KEYS = {
     "remove_cover_art",
     "dry_run_mode",
     "scan_paths",
+    "profiles",
     "skip_extras",
     "exclude_patterns",
     "include_patterns",
@@ -513,9 +530,10 @@ def _validate_key(key: str) -> None:
                                  f"Valid keys: {sorted(KNOWN_KEYS)}")
 
 
-def setting_problem(key: str, value: Any) -> str | None:
+def setting_problem(key: str, value: Any, saved: Any = None) -> str | None:
     """
     What is wrong with `value` for the setting `key`, or None if nothing is.
+    Only profiles are judged by what is saved now as well (profiles.save_problem).
 
     Values arrive as arbitrary JSON, and nothing checked them. The engine
     takes a list setting as a set, so keep_subtitle_languages saved as
@@ -531,6 +549,9 @@ def setting_problem(key: str, value: Any) -> str | None:
     is coerced: "eng" could be meant as ["eng"], but "eng,ger" cannot be
     split safely, so a wrong type is reported rather than guessed at.
     """
+    if key == "profiles":
+        wrong = save_problem(value, saved)
+        return f"profiles: {wrong}" if wrong else None
     entry = _SCHEMA_BY_KEY.get(key)
     kind = entry["type"] if entry else _DEFAULT_KINDS.get(key)
     if kind is None:
@@ -628,11 +649,14 @@ _TEXT_SHOWN_IN_LOG = frozenset({
 
 
 def _for_log(key: str, value: Any) -> str:
-    """A setting's value as its log line shows it, as the page words it."""
+    """A setting's value as its log line shows it, as the page words it. None is
+    what a profile has for a setting that it leaves to the main ones."""
+    if value is None:
+        return NO_PROFILE
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, list):
-        return f"[{', '.join(value)}]"
+        return f"[{', '.join(map(str, value))}]"
     for option in _SCHEMA_BY_KEY.get(key, {}).get("options", []):
         if option["value"] == value:
             return option["label"]
@@ -659,14 +683,60 @@ def save_settings(db: Session, values: dict[str, Any]) -> None:
     for key, value in update_app_settings(db, values).items():
         if value == before.get(key):
             continue
-        entry = _SCHEMA_BY_KEY.get(key)
-        label = entry["label"] if entry else _PAGE_LABELS.get(key, key)
-        kind = entry["type"] if entry else _DEFAULT_KINDS.get(key)
-        if kind in ("boolean", "integer", "select") or key in _TEXT_SHOWN_IN_LOG:
-            logger.info("Setting changed: %s, %s → %s", label,
-                        _for_log(key, before.get(key)), _for_log(key, value))
+        if key == "profiles":
+            _log_profiles(before[key], value)
         else:
-            logger.info("Setting changed: %s", label)
+            logger.info("Setting changed: %s", _change(key, before.get(key), value))
+
+
+def _change(key: str, before: Any, after: Any) -> str:
+    """A setting by the name its page gives it, with both values where the log
+    may show them."""
+    entry = _SCHEMA_BY_KEY.get(key)
+    label = entry["label"] if entry else _PAGE_LABELS.get(key, key)
+    kind = entry["type"] if entry else _DEFAULT_KINDS.get(key)
+    if kind in ("boolean", "integer", "select") or key in _TEXT_SHOWN_IN_LOG:
+        return f"{label}, {_for_log(key, before)} → {_for_log(key, after)}"
+    return label
+
+
+def _log_profiles(before: Any, after: list[dict]) -> None:
+    """
+    A line for each profile deleted, added or renamed, for each change of its
+    libraries and for each of its settings that changed, with the name of the
+    profile in every one.
+
+    Which profile is which goes by the id, so that a new name is no new profile.
+    The libraries are compared as a file's are looked up (profiles.profile_for):
+    in another order, or with a slash at the end, they are the same. After
+    profiles that could not be read, every one is new.
+    """
+    if profiles_problem({"profiles": before}):
+        logger.info("The saved profiles, which could not be read, were %s",
+                    "replaced" if after else "deleted")
+        before = []
+    left = {profile["id"] for profile in after}
+    for profile in before:
+        if profile["id"] not in left:
+            logger.info("Profile deleted: %s, libraries %s", profile["name"],
+                        _for_log("scan_paths", profile["paths"]))
+    had = {profile["id"]: profile for profile in before}
+    for profile in after:
+        name, was = profile["name"], had.get(profile["id"])
+        if was is None:
+            logger.info("Profile added: %s, libraries %s", name,
+                        _for_log("scan_paths", profile["paths"]))
+            was = {**profile, "settings": {}}
+        elif was["name"] != name:
+            logger.info("Profile renamed: %s → %s", was["name"], name)
+        if set(map(os.path.normpath, was["paths"])) != set(map(os.path.normpath, profile["paths"])):
+            logger.info("Profile changed: %s, libraries %s → %s", name,
+                        _for_log("scan_paths", was["paths"]),
+                        _for_log("scan_paths", profile["paths"]))
+        for key in {**was["settings"], **profile["settings"]}:
+            old, new = was["settings"].get(key), profile["settings"].get(key)
+            if old != new:
+                logger.info("Profile changed: %s, %s", name, _change(key, old, new))
 
 
 # ── Schema (consumed by the config UI) ────────────────────────────────────────

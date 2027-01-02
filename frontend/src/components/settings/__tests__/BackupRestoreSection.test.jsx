@@ -180,14 +180,21 @@ describe("BackupRestoreSection — import confirmation", () => {
  * were skipped and turns to a warning, since a setting the file meant to
  * change has not. Verified by mutation, 2 applied 2 killed, each surviving
  * the 773-test suite first: the invalid values left out of the toast, and the
- * toast staying a success. */
+ * toast staying a success.
+ *
+ * A file whose setting profiles can't be taken is refused whole, and the reason
+ * is in the reply alone. The toast gives it, as for a file that is no export at
+ * all. Verified by mutation, 3 applied 3 killed, each surviving the 1252-test
+ * suite first: the reason left out, the toast called a success, and the reply
+ * taken for an import. */
 describe("BackupRestoreSection — the import's summary", () => {
-  const importReplying = async (reply) => {
+  const importReplying = async (reply, status = 200) => {
     vi.stubGlobal("fetch", vi.fn(async () => (
-      { ok: true, status: 200, json: async () => reply })));
-    const { toast } = setup();
+      { ok: status === 200, status, json: async () => reply })));
+    const { toast, onImported } = setup();
     pickFile();
     await act(async () => { fireEvent.click(importBtn()); });
+    expect(onImported).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
     return toast;
   };
 
@@ -211,6 +218,14 @@ describe("BackupRestoreSection — the import's summary", () => {
     const toast = await importReplying({ applied: 3, skipped: 0, invalid: 0, invalid_keys: {} });
 
     expect(toast).toHaveBeenCalledWith("Imported 3 settings", "success");
+  });
+
+  it("says why when nothing was imported", async () => {
+    const detail = "Nothing was imported. profiles: two are called Anime.";
+    const toast = await importReplying({ detail }, 400);
+
+    expect(toast).toHaveBeenCalledWith(detail, "error");
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 });
 

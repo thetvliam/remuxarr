@@ -69,6 +69,9 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "dry_run_mode": True,
     # Directories to scan (populated via UI or env)
     "scan_paths": [],
+    # Settings of their own for some of them (app/core/profiles.py). None, so
+    # every library goes by the settings here.
+    "profiles": [],
     # Files to leave alone (app/core/exclude.py). skip_extras is on by
     # default, and an upgrading install gets it on too, since _seed_defaults
     # adds a missing key with its default.
@@ -400,6 +403,11 @@ def init_db() -> None:
 # Settings that no longer exist. Their stored values were left behind with
 # nothing reading them, and the export carries every stored row, so a backup
 # kept handing them on (the import skips keys it does not know).
+#
+# A profile can hold one as well (app/core/profiles.py). It is passed over
+# there. A value that its setting no longer takes is not: nothing is processed
+# while a profile holds one, so where a value is renamed or taken away, the
+# stored profiles have to be converted too.
 RETIRED_SETTINGS = (
     # Untagged subtitles are kept now (decision._sub_is_kept), and
     # remove_undefined_subtitles is what removes them.
@@ -1125,11 +1133,11 @@ def get_app_settings(db: Session) -> dict[str, Any]:
     """
     Load all app settings from DB into a plain dict.
 
-    deepcopy, not dict(). Six of the defaults are mutable — keep_audio_languages
-    and keep_subtitle_languages default to ["eng"], and scan_paths,
-    plex_path_mappings, email_recipients and scheduled_scan_times to [] — so a
-    shallow copy hands every caller the SAME list object that lives in the
-    module-level DEFAULT_APP_SETTINGS.
+    deepcopy, not dict(). Ten of the defaults are mutable — keep_audio_languages
+    and keep_subtitle_languages default to ["eng"], and scan_paths, profiles,
+    plex_path_mappings and five more to [] — so a shallow copy hands every
+    caller the SAME list object that lives in the module-level
+    DEFAULT_APP_SETTINGS.
 
     Any caller doing cfg["keep_audio_languages"].append(...) would therefore
     mutate the default itself, for the lifetime of the process, for every
@@ -1183,6 +1191,12 @@ def _stored_value_fits(key: str, value: Any) -> bool:
     values are written (settings.setting_problem), from the schema this
     module does not import.
     """
+    if key == "profiles":
+        # Left as it is, whatever it is. profiles.profiles_problem says what is
+        # wrong with it, and nothing is processed until that is put right. Read
+        # as the default it would be no profiles at all, and every library would
+        # go by the main settings.
+        return True
     default = DEFAULT_APP_SETTINGS[key]
     if isinstance(default, bool):
         return isinstance(value, bool)
@@ -1205,7 +1219,7 @@ _LANGUAGE_LIST_SETTINGS = {"keep_audio_languages", "keep_subtitle_languages"}
 _LANGUAGE_SETTINGS = {"undefined_language_value"}
 
 
-def _canonical_setting(key: str, value: Any) -> Any:
+def _canonical_codes(key: str, value: Any) -> Any:
     if key in _LANGUAGE_LIST_SETTINGS and isinstance(value, list):
         out = []
         for code in value:
@@ -1217,6 +1231,16 @@ def _canonical_setting(key: str, value: Any) -> Any:
     if key in _LANGUAGE_SETTINGS and isinstance(value, str):
         return canonical(value)
     return value
+
+
+def _canonical_setting(key: str, value: Any) -> Any:
+    """The form a value is saved in. The codes in a profile have the same one, and
+    its name goes without the spaces around it."""
+    if key == "profiles":
+        return [{**profile, "name": profile["name"].strip(),
+                 "settings": {k: _canonical_codes(k, v) for k, v in profile["settings"].items()}}
+                for profile in value]
+    return _canonical_codes(key, value)
 
 
 def update_app_settings(db: Session, values: dict[str, Any]) -> dict[str, Any]:

@@ -12,8 +12,8 @@ They are stored as the setting "profiles", a list of
      "settings": {"keep_audio_languages": ["eng", "jpn"],
                   "extract_text_subtitles_to_srt": false}}
 
-Nothing can save one yet. The settings routes do not know the key, so they
-refuse a save of it, and an import passes over it.
+No page shows them yet. They are saved through the settings routes or come with
+an import of settings, and save_problem() says what either refuses.
 
 Every place that decides something about a file by these settings asks
 settings_for() for them first. One that went by the main settings would
@@ -21,6 +21,7 @@ disagree with the others about the same file: a scan that planned to keep its
 Japanese audio, and a job that removed it. tests/test_setting_profiles.py has a
 test for each of them, and one that finds a place that does not ask.
 """
+import json
 import logging
 import os
 from typing import Any
@@ -53,6 +54,11 @@ PROFILE_SETTINGS = frozenset({
     "image_subtitle_handling",
     "font_attachment_handling",
 })
+
+# What a job says where its file has no profile (profile_name), so that none can
+# be called that.
+NO_PROFILE = "Default"
+LONGEST_NAME = 32
 
 
 class ProfilesUnreadable(Exception):
@@ -88,7 +94,14 @@ def profiles_problem(cfg: dict[str, Any]) -> str | None:
     """
     if "profiles" not in cfg:
         return None
-    wrong = _wrong_with(cfg["profiles"])
+    unknown: list[tuple[dict, str]] = []
+    wrong = _misshapen(cfg["profiles"]) or _wrong_inside(cfg["profiles"], unknown)
+    for profile, key in unknown:
+        if (profile["name"], key) not in _ignored_settings:
+            _ignored_settings.add((profile["name"], key))
+            logger.warning("The profile %s holds %r, which is not a setting a profile "
+                           "can change in this version, so that is ignored",
+                           profile["name"], key)
     if wrong is None:
         return None
     return f"Your saved profiles can't be read, so nothing is processed: {wrong}."
@@ -101,18 +114,92 @@ def check_profiles(cfg: dict[str, Any]) -> None:
         raise ProfilesUnreadable(problem)
 
 
-def _wrong_with(profiles: Any) -> str | None:
+def save_problem(profiles: Any, saved: Any = None) -> str | None:
+    """
+    Why these profiles can't be saved, or None when they can be. `saved` is what
+    is saved now.
+
+    Whatever could not be read again is refused, and also:
+
+      • a name that is blank, too long, or another's in any capitals, and an
+        id that is another's. A person tells profiles apart by the one and the
+        log by the other (settings._log_profiles).
+      • the name Default, which a job has where its file has no profile.
+      • a setting that no profile can change, as an unknown one is in any save.
+        One that the profile holds already stays, though. It is from a later
+        version, and whoever saves here has changed something else and sends the
+        rest as it came.
+      • half an emoji, as a program leaves that cuts a text in the middle of
+        one, and the like. It can be stored but not sent, so the settings would
+        not load any more. In a name it also failed every file of the library,
+        as no job could be written with it.
+    """
+    wrong = _misshapen(profiles)
+    if wrong:
+        return wrong
+    try:
+        json.dumps(profiles, ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
+        return "they hold something that can't be sent to a page, such as half an emoji"
+    ids: set[str] = set()
+    names: set[str] = set()
+    for profile in profiles:
+        name = profile["name"].strip()
+        if not 1 <= len(name) <= LONGEST_NAME:
+            return f"a name must have 1 to {LONGEST_NAME} characters, not {name!r}"
+        if name.lower() == NO_PROFILE.lower():
+            return f"{NO_PROFILE} can't be a name, as it stands for the main settings"
+        if name.lower() in names:
+            return f"two are called {name}"
+        if profile["id"] in ids:
+            return f"two have the id {profile['id']!r}"
+        names.add(name.lower())
+        ids.add(profile["id"])
+
+    unknown: list[tuple[dict, str]] = []
+    wrong = _wrong_inside(profiles, unknown)
+    if wrong:
+        return wrong
+    had = {} if _misshapen(saved) else {profile["id"]: profile["settings"] for profile in saved}
+    for profile, key in unknown:
+        if (key, profile["settings"][key]) not in had.get(profile["id"], {}).items():
+            return f"in {profile['name']}, {key!r} is not a setting a profile can change"
+    return None
+
+
+def without_unknown(profiles: Any) -> tuple[Any, list[str]]:
+    """The profiles of an import without the settings that no profile can change
+    in this version, and the names of those. An import passes over what it does
+    not know and says so, in a profile as anywhere else in the file."""
+    if _misshapen(profiles):
+        return profiles, []
+    return (
+        [{**profile, "settings": {key: value for key, value in profile["settings"].items()
+                                  if key in PROFILE_SETTINGS}} for profile in profiles],
+        [f"{key!r} in the profile {profile['name']!r}" for profile in profiles
+         for key in profile["settings"] if key not in PROFILE_SETTINGS])
+
+
+def _misshapen(profiles: Any) -> str | None:
+    """What is not in the form at the top of this file, or None."""
+    if not isinstance(profiles, list):
+        return "they are not a list"
+    for number, profile in enumerate(profiles, start=1):
+        if not _is_profile(profile):
+            return f"number {number} in the list is not a profile"
+    return None
+
+
+def _wrong_inside(profiles: list[dict], unknown: list[tuple[dict, str]]) -> str | None:
+    """What is wrong in profiles that have the form, or None. Each setting met
+    that no profile can change goes into `unknown`, with its profile."""
     # The rules for a value are kept with the settings' schema. Imported here, as
     # that module imports this one. Core is not to depend on a route
     # (revert_lock.py), but a second copy of the rules would drift from the first.
     from app.api.routes.settings import setting_problem
 
-    if not isinstance(profiles, list):
-        return "they are not a list"
     owner: dict[str, dict] = {}
-    for number, profile in enumerate(profiles, start=1):
-        if not _is_profile(profile):
-            return f"number {number} in the list is not a profile"
+    for profile in profiles:
         for folder in profile["paths"]:
             first = owner.setdefault(os.path.normpath(folder), profile)
             if first is not profile:
@@ -121,11 +208,8 @@ def _wrong_with(profiles: Any) -> str | None:
             if key in PROFILE_SETTINGS:
                 if wrong := setting_problem(key, value):
                     return f"in {profile['name']}, {wrong}"
-            elif (profile["name"], key) not in _ignored_settings:
-                _ignored_settings.add((profile["name"], key))
-                logger.warning("The profile %s holds %r, which is not a setting a profile "
-                               "can change in this version, so that is ignored",
-                               profile["name"], key)
+            else:
+                unknown.append((profile, key))
     return None
 
 
@@ -176,7 +260,7 @@ def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
 def profile_name(cfg: dict[str, Any], path: str) -> str | None:
     """
     What a job says of the settings its plan was made with
-    (QueueItem.profile_name): the name of the file's profile, "Default" where
+    (QueueItem.profile_name): the name of the file's profile, NO_PROFILE where
     it goes by the main settings, or None while there are no profiles at all,
     as it would say nothing then.
 
@@ -185,7 +269,16 @@ def profile_name(cfg: dict[str, Any], path: str) -> str | None:
     if not cfg.get("profiles"):
         return None
     profile = profile_for(cfg, path)
-    return profile["name"] if profile else "Default"
+    return profile["name"] if profile else NO_PROFILE
+
+
+def libraries_named(cfg: dict[str, Any], folders: list[str]) -> str:
+    """For the first line of a scan of these folders: each with the profile that
+    its files go by, or nothing while there are no profiles."""
+    if not cfg.get("profiles"):
+        return ""
+    return ", with their profiles: " + ", ".join(
+        f"{folder} ({profile_name(cfg, os.path.join(folder, 'a file'))})" for folder in folders)
 
 
 def settings_for(cfg: dict[str, Any], path: str) -> dict[str, Any]:

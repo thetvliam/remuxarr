@@ -1656,8 +1656,12 @@ def run_child(spec_path: str) -> None:
     S.init_db()
     timings = {}
     with S.SessionLocal() as db:
-        for key, value in settings.items():
-            S.update_app_setting(db, key, value)
+        if spec["via_profile"]:     # as a person saves one, checks and all
+            from app.api.routes.settings import update_bulk
+            update_bulk(settings, db)
+        else:
+            for key, value in settings.items():
+                S.update_app_setting(db, key, value)
         t = time.monotonic()
         scan = scanner.scan_library(db, [str(lib)], force_probe=True)
         timings["scan"] = round(time.monotonic() - t, 2)
