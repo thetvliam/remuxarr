@@ -21,8 +21,11 @@ disagree with the others about the same file: a scan that planned to keep its
 Japanese audio, and a job that removed it. tests/test_setting_profiles.py has a
 test for each of them, and one that finds a place that does not ask.
 """
+import logging
 import os
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # What a profile can change: the settings that decide what happens to a file's
 # tracks and its container, which are the ones decision.analyze_file reads
@@ -52,9 +55,93 @@ PROFILE_SETTINGS = frozenset({
 })
 
 
+class ProfilesUnreadable(Exception):
+    """The saved profiles cannot be read, so no file can be decided. Its text is
+    profiles_problem's, for a log or a reply."""
+
+
+# (profile, setting) pairs already warned about this run, as the worker asks
+# every second.
+_ignored_settings: set[tuple[str, str]] = set()
+
+
+def profiles_problem(cfg: dict[str, Any]) -> str | None:
+    """
+    What to tell the user while the saved profiles cannot be read, or None when
+    they can be.
+
+    They cannot when they are not in the form above, when a library is in two of
+    them, or when they hold a value that the setting itself would refuse. Then
+    nothing is processed until they are put right. To go on without them would be
+    worse than to stop: a job by the main settings removes the very tracks that a
+    profile is there to keep. Nothing fails either. A waiting job goes on waiting
+    (worker._loop), and so does an import (webhooks._wait_for_profiles). Whatever
+    else would decide a file is refused with this text: to the page
+    (api/profiles_gate.py), and for a scheduled scan in the log (scheduler._tick).
+
+    Only a database edited by hand, a damaged backup, or going back to a version
+    that does not know one of the values should lead here.
+
+    A setting that a profile cannot change does not count. One from a later
+    version is passed over, with a line in the log, as an import passes over a
+    setting it does not know.
+    """
+    if "profiles" not in cfg:
+        return None
+    wrong = _wrong_with(cfg["profiles"])
+    if wrong is None:
+        return None
+    return f"Your saved profiles can't be read, so nothing is processed: {wrong}."
+
+
+def check_profiles(cfg: dict[str, Any]) -> None:
+    """Raises ProfilesUnreadable while profiles_problem has something to say."""
+    problem = profiles_problem(cfg)
+    if problem:
+        raise ProfilesUnreadable(problem)
+
+
+def _wrong_with(profiles: Any) -> str | None:
+    # The rules for a value are kept with the settings' schema. Imported here, as
+    # that module imports this one. Core is not to depend on a route
+    # (revert_lock.py), but a second copy of the rules would drift from the first.
+    from app.api.routes.settings import setting_problem
+
+    if not isinstance(profiles, list):
+        return "they are not a list"
+    owner: dict[str, dict] = {}
+    for number, profile in enumerate(profiles, start=1):
+        if not _is_profile(profile):
+            return f"number {number} in the list is not a profile"
+        for folder in profile["paths"]:
+            first = owner.setdefault(os.path.normpath(folder), profile)
+            if first is not profile:
+                return f"{folder} is in both {first['name']} and {profile['name']}"
+        for key, value in profile["settings"].items():
+            if key in PROFILE_SETTINGS:
+                if wrong := setting_problem(key, value):
+                    return f"in {profile['name']}, {wrong}"
+            elif (profile["name"], key) not in _ignored_settings:
+                _ignored_settings.add((profile["name"], key))
+                logger.warning("The profile %s holds %r, which is not a setting a profile "
+                               "can change in this version, so that is ignored",
+                               profile["name"], key)
+    return None
+
+
+def _is_profile(value: Any) -> bool:
+    return (isinstance(value, dict)
+            and isinstance(value.get("id"), str) and isinstance(value.get("name"), str)
+            and isinstance(value.get("paths"), list)
+            and all(isinstance(folder, str) for folder in value["paths"])
+            and isinstance(value.get("settings"), dict))
+
+
 def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
     """
     The profile a file goes by, or None for one that goes by the main settings.
+    Raises ProfilesUnreadable when the saved ones cannot be read, so that no
+    place can decide a file without them.
 
     The closest folder above the file decides, of the library paths and the
     folders that profiles name. So a library inside another one has its own
@@ -70,6 +157,7 @@ def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
     first, and they go by that one. Following the link here would take a read
     of the disk for every file decided.
     """
+    check_profiles(cfg)
     profiles = cfg.get("profiles")
     if not profiles:
         return None

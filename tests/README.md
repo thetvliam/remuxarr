@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-4926 tests across 190 test files, plus 1249 frontend tests under
+4970 tests across 191 test files, plus 1249 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -147,8 +147,8 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_scan_maintenance_routes.py`, `test_settings_persistence.py`,
 `test_settings_schema.py`, `test_setting_values.py`, `test_settings_export.py`,
 `test_change_log.py`, `test_settings_saved_together.py`,
-`test_setting_profiles.py`, `test_backup_restore.py`,
-`test_exclude_rules.py`, `test_exclude_scan.py`,
+`test_setting_profiles.py`, `test_unreadable_profiles.py`,
+`test_backup_restore.py`, `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
 `test_replaced_file_answers.py`. Real
 SQLite, real temp files. `test_media_file_deletion.py` derives the list of tables
@@ -188,6 +188,11 @@ profile a file goes by, and that each of the eight places that decide about a
 file follows it. The same film lies in two libraries, of which one has a
 profile, with the main settings on something else. One test reads the source
 for a place that does not ask for the library's.
+`test_unreadable_profiles.py` covers stored profiles that a hand edit or a
+damaged backup has spoiled. Jobs and imports wait rather than go by the main
+settings, whatever else would decide a file is refused with the reason, and it
+all goes on after a repair. One test reads the source for a route that decides a
+file and is not refused.
 `test_recheck_scan.py` covers the re-check scan, which decides files a
 routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan

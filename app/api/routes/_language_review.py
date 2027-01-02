@@ -44,6 +44,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.core.answered_subtitles import _remove_if_not_kept, _rename_extracted_subtitle
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS, ScanStats,
                               _load_track_answers, _lock_if_unchanged, _process_file,
@@ -886,7 +887,8 @@ def build_language_review_router(kind: LanguageReviewKind) -> APIRouter:
         return {"total": total, "total_unfiltered": total_unfiltered,
                 "items": items, "languages": languages}
 
-    @router.post("/apply", description=kind.apply_description)
+    @router.post("/apply", description=kind.apply_description,
+                 dependencies=[Depends(needs_readable_profiles)])
     def apply_language(body: ApplyRequest, db: Session = Depends(get_db)):
         lang = checked_language(body.target_language, "target_language")
         # An id with no question is one already answered, or answered by

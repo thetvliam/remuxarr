@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.api.routes import audio_language, subtitle_language
 from app.api.routes._language_review import (
     IgnoreRequest, answer_for, apply_answers, checked_language, row_stamp,
@@ -48,7 +49,7 @@ class AnswersRequest(BaseModel):
     subtitle: ListAnswers = Field(default_factory=ListAnswers)
 
 
-@router.post("/apply")
+@router.post("/apply", dependencies=[Depends(needs_readable_profiles)])
 def apply_both(body: AnswersRequest, db: Session = Depends(get_db)):
     """
     Apply the answers given in Audio and Subtitle Language Review together.

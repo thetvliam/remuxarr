@@ -71,6 +71,8 @@ def queued(monkeypatch):
     # Whether the import is inside the library paths reads settings too, and
     # is test_webhook_intake.py's question. These imports are inside them.
     monkeypatch.setattr(webhooks, "_where_in_library_sync", lambda path: "inside")
+    # And whether it has to wait is test_unreadable_profiles.py's.
+    monkeypatch.setattr(webhooks, "_profiles_problem_sync", lambda: None)
     return calls
 
 

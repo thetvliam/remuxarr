@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case as sa_case, desc, func
 from sqlalchemy.orm import Session
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.api.routes.queue import _retry_with_reprobe, _serialize, with_ask_again
 from app.database.models import MediaFile, QueueItem
 from app.database.session import get_db
@@ -191,7 +192,7 @@ def delete_history_item(item_id: int, db: Session = Depends(get_db)):
     return {"success": True}
 
 
-@router.post("/{item_id}/retry")
+@router.post("/{item_id}/retry", dependencies=[Depends(needs_readable_profiles)])
 def retry_history_item(item_id: int, db: Session = Depends(get_db)):
     """
     Re-evaluate and re-queue a failed/cancelled item from the history view,

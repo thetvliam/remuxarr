@@ -10,12 +10,13 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.core import hard_links
 from app.core.decision import SRT_CONVERTIBLE_SUBS, analyze_file
 from app.core.hard_links import must_hold
 from app.core.langcodes import regional
 from app.core.plex import refresh_in_background
-from app.core.profiles import settings_for
+from app.core.profiles import ProfilesUnreadable, settings_for
 from app.core.setting_refs import mark
 from app.core.scanner import (ANSWER_COLUMNS, CONFIRMATION_COLUMNS,
                               ScanStats, _build_analysis_inputs,
@@ -603,7 +604,7 @@ def _flagged_streams(item: QueueItem) -> set:
 PREVIEW_FILE_LIMIT = 500
 
 
-@router.post("/review/preview")
+@router.post("/review/preview", dependencies=[Depends(needs_readable_profiles)])
 def preview_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_db)):
     """
     What the staged answers would do to each file, without doing any of it.
@@ -707,7 +708,7 @@ def preview_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get
     return {"outcomes": outcomes, "errors": errors}
 
 
-@router.post("/review/apply")
+@router.post("/review/apply", dependencies=[Depends(needs_readable_profiles)])
 def apply_review_decisions(body: ReviewApplyRequest, db: Session = Depends(get_db)):
     """
     Apply a page's worth of subtitle-review decisions in one call: the files
@@ -1142,7 +1143,7 @@ def cancel_item(item_id: int, db: Session = Depends(get_db)):
     return {"success": True}
 
 
-@router.post("/retry-all")
+@router.post("/retry-all", dependencies=[Depends(needs_readable_profiles)])
 def retry_all_failed(db: Session = Depends(get_db)):
     """
     Re-queue every failed item in one call.
@@ -1542,21 +1543,22 @@ def ask_again_changes(db: Session, media: MediaFile) -> bool:
 
     False for a file with nothing stored, without deciding anything, and
     for one the engine cannot decide (ValueError on a missing container),
-    which Ask again would refuse with a 400 anyway.
+    which Ask again would refuse with a 400 anyway, as it would any file
+    while the saved profiles cannot be read.
     """
     if not (any(getattr(media, a) for a in ANSWER_COLUMNS)
             or any(getattr(media, a) for a in CONFIRMATION_COLUMNS)):
         return False
     file_info, tracks, kwargs = _build_analysis_inputs(db, media)
-    settings = settings_for(get_app_settings(db), media.path)
     try:
+        settings = settings_for(get_app_settings(db), media.path)
         stored = analyze_file(file_info, tracks, settings, **kwargs)
         forgotten = analyze_file(
             {**file_info, "und_audio_threshold_acknowledged": False},
             tracks, settings,
             **{**kwargs, **{attr: None for attr in ANSWER_COLUMNS}},
         )
-    except ValueError:
+    except (ValueError, ProfilesUnreadable):
         return False
     return (_outcome(stored, media.audio_language_ignored,
                      media.subtitle_language_ignored)
@@ -1583,7 +1585,7 @@ def with_ask_again(db: Session, item: QueueItem, out: dict) -> dict:
     return out
 
 
-@router.post("/{item_id}/ask-again")
+@router.post("/{item_id}/ask-again", dependencies=[Depends(needs_readable_profiles)])
 def ask_again(item_id: int, db: Session = Depends(get_db)):
     """
     Forget every answer and confirmation stored for this item's file, then

@@ -38,7 +38,7 @@ from app.core.revert_capture import CapturedRevertPoint, _record_created_files
 from app.core.revert_fingerprint import content_digest
 from app.core.sidecar_names import next_free_name, rename_after_path_change, sidecars_beside
 from app.core.plex import notify_plex_new_file, plex_connection, refresh_in_background
-from app.core.profiles import settings_for
+from app.core.profiles import ProfilesUnreadable, profiles_problem, settings_for
 from app.core.radarr import notify_radarr, restore_movie_quality
 from app.core.scanner import ANSWER_COLUMNS, ScanStats, _build_analysis_inputs, _clear_stale_status_records, _delete_media_file_and_related, _process_file, clear_media_answers, job_stream_mapping, newest_arr_ids, _track_shapes, _track_to_dict, _upsert_language_flags, rekey_language_flags, rekey_media_answers, queue_single_file, replace_track_rows
 from app.core.sonarr import notify_sonarr, restore_episode_quality
@@ -546,7 +546,7 @@ async def _loop() -> None:
          pause if auto-start has just been turned off.
       3. While not paused and active < max, claim and launch a new job.
          With auto-start off, pause once nothing is running and nothing
-         is left to claim.
+         is left to claim. Neither while the saved profiles cannot be read.
       4. Sleep briefly before the next iteration.
     """
     from app.api.ws_manager import ws_manager   # avoid circular import
@@ -555,6 +555,7 @@ async def _loop() -> None:
     loop         = asyncio.get_running_loop()
     active_tasks: dict[int, asyncio.Task] = {}  # job_id → Task
     forge_task:   asyncio.Task | None = None
+    unreadable:   str | None = None     # profiles_problem() at the last pass
 
     while _running:
         try:
@@ -600,7 +601,20 @@ async def _loop() -> None:
                 _hold_seen = hold_links
                 await ws_manager.broadcast_json({"event": "queue_changed"})
 
-            if not _paused:
+            # ── Saved profiles that cannot be read ─────────────────────────
+            # Every job waits where it is, in the queue and in AC3 Forge's,
+            # and goes on once they are put right (profiles.profiles_problem).
+            # So does a run begun with Resume: nothing being claimed is not
+            # its end. Said once, as this is asked every second.
+            problem = profiles_problem(cfg)
+            if problem != unreadable:
+                if problem:
+                    logger.error("%s", problem)
+                else:
+                    logger.info("Your saved profiles can be read again")
+                unreadable = problem
+
+            if not _paused and not problem:
                 total_active = len(active_tasks) + (1 if forge_task is not None else 0)
 
                 # ── Forge gets first priority on any available slot ─────────
@@ -2060,6 +2074,8 @@ def _load_job_data(job_id: int):
         returns None — no execution.
       • the file has another hard link and Hold Hard-Linked Files is on →
         item goes back to "pending", held, returns None (hard_links.py).
+      • the saved profiles cannot be read → item goes back to "pending",
+        returns None (profiles.profiles_problem).
       For the first two the file's other skipped and review rows are cleared
       first (_clear_leftover_rows), and so they are for a job skipped
       because the file has been excluded since it was queued. A skipped
@@ -2146,7 +2162,17 @@ def _load_job_data(job_id: int):
 
         # Its library's, for the decision below and for the job: _run_job puts
         # the subtitles it extracts where Existing Subtitle Files says.
-        app_cfg = settings_for(get_app_settings(db), media.path)
+        try:
+            app_cfg = settings_for(get_app_settings(db), media.path)
+        except ProfilesUnreadable:
+            # Damaged since _loop looked and claimed this job. It waits with
+            # the others, and _loop says why.
+            job.status     = "pending"
+            job.started_at = None
+            db.commit()
+            logger.info("Job %d: the saved profiles can't be read — back in the queue",
+                        job_id)
+            return None
 
         # Excluded since it was queued. The exclude settings are checked
         # when a scan, a webhook or the single-file scan queues a file, and a

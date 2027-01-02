@@ -102,6 +102,15 @@ own, and on a stop the row is what the next start needs.
 If the row cannot be written, the timer is armed anyway, which is how
 every webhook behaved before this existed. The webhook is not failed for
 it.
+
+While the saved profiles cannot be read
+---------------------------------------
+Nothing is processed then (profiles.profiles_problem), and an import waits
+as a job does: it asks again every PROFILES_RETRY_SECONDS, and is queued
+once they can be read. Its row stays for as long, so a stop does not lose
+it. Dropped, it would be left to the next scan, if there ever is one, and
+without the IDs it came with, which is the loss the row is there to
+prevent.
 """
 import asyncio
 import logging
@@ -116,6 +125,7 @@ from app.core.exclude import ExcludeRules
 from app.core.langcodes import from_arr_language
 from app.core.hard_links import job_is_held
 from app.core.plex import notify_plex_new_file, plex_connection
+from app.core.profiles import profiles_problem
 from app.core.scanner import move_renamed_file, queue_single_file
 from app.core.pathmap import swap_prefix, translate_path
 from app.core.timeutil import utcnow
@@ -128,6 +138,9 @@ router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 # {translated_path: asyncio.Task}
 _pending: dict[str, asyncio.Task] = {}
 _lock    = asyncio.Lock()
+
+# How often an import that waits looks whether the profiles can be read again.
+PROFILES_RETRY_SECONDS = 60.0
 
 
 def _resolve_translated_path_sync(
@@ -376,6 +389,7 @@ async def _delayed_queue(
     try:
         await asyncio.sleep(settings.WEBHOOK_DEBOUNCE_SECONDS)
         loop    = asyncio.get_running_loop()
+        await _wait_for_profiles(path)
 
         # Checked when the timer fires rather than on arrival, so an import
         # replayed after a restart is checked against the settings as they
@@ -436,6 +450,23 @@ async def _delayed_queue(
             # point of debouncing for that path.
             if _pending.get(path) is asyncio.current_task():
                 _pending.pop(path, None)
+
+
+async def _wait_for_profiles(path: str) -> None:
+    """Hold an import back for as long as the saved profiles cannot be read,
+    with one line in the log. See the section of that name above."""
+    loop = asyncio.get_running_loop()
+    said = False
+    while problem := await loop.run_in_executor(None, _profiles_problem_sync):
+        if not said:
+            logger.warning("The import of %s waits. %s", path, problem)
+            said = True
+        await asyncio.sleep(PROFILES_RETRY_SECONDS)
+
+
+def _profiles_problem_sync() -> str | None:
+    with SessionLocal() as db:
+        return profiles_problem(get_app_settings(db))
 
 
 def _where_in_library_sync(path: str) -> str:

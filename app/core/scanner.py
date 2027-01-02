@@ -50,7 +50,7 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
-from app.core.profiles import settings_for
+from app.core.profiles import check_profiles, settings_for
 from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
@@ -244,9 +244,14 @@ def scan_library(
         Counted into as the walk goes, and returned. The scan route passes
         its own so progress_callback can read the counts so far; otherwise a
         new one.
+
+    Raises ProfilesUnreadable before it walks anything when the saved profiles
+    cannot be read, rather than once for every file. The route and the
+    scheduler ask before they start one.
     """
     stats    = stats if stats is not None else ScanStats()
     app_cfg  = get_app_settings(db)
+    check_profiles(app_cfg)
     dry_run  = app_cfg.get("dry_run_mode", False)
     scan_label = "full" if force_probe else ("re-check" if recheck else "delta")
     rules    = ExcludeRules.from_settings(app_cfg, paths)

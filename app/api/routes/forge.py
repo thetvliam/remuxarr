@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.core.forge import get_candidates, queue_forge_job
 from app.database.models import Ac3ForgeJob
 from app.database.session import get_db
@@ -106,7 +107,7 @@ def list_processed(db: Session = Depends(get_db)):
     return [_serialize(j, include_file=True) for j in jobs]
 
 
-@router.post("/queue/")
+@router.post("/queue/", dependencies=[Depends(needs_readable_profiles)])
 def add_to_queue(body: QueueForgeRequest, db: Session = Depends(get_db)):
     """Queue a media file for AC3 5.1 addition."""
     # Reject if already queued, processed, or has an AC3 track still present
@@ -141,7 +142,7 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)):
     return {"success": True}
 
 
-@router.post("/{job_id}/undo/")
+@router.post("/{job_id}/undo/", dependencies=[Depends(needs_readable_profiles)])
 def undo_job(job_id: int, db: Session = Depends(get_db)):
     """
     Queue removal of the AC3 track that was added by this forge job.

@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.profiles_gate import needs_readable_profiles
 from app.api.ws_manager import ws_manager, broadcast_threadsafe
 from app.core.exclude import ExcludeRules
 from app.core.scanner import ScanStats, scan_library, queue_single_file, cleanup_deleted_files, find_excluded_files, find_orphaned_media_files, remove_orphaned_media_files
@@ -52,7 +53,7 @@ class RemoveOrphanedRequest(BaseModel):
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
 
-@router.post("/trigger")
+@router.post("/trigger", dependencies=[Depends(needs_readable_profiles)])
 async def trigger_scan(
     body: ScanRequest,
     db: Session = Depends(get_db),
@@ -178,7 +179,7 @@ def _excluded_sync(path: str) -> str | None:
         db.close()
 
 
-@router.post("/file")
+@router.post("/file", dependencies=[Depends(needs_readable_profiles)])
 async def scan_file(body: FileScanRequest):
     """
     Re-probe a single file and queue it if needed.

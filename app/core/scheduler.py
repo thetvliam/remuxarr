@@ -25,6 +25,7 @@ import os
 from datetime import datetime, timedelta
 
 from app.core.plex import notify_plex_reprocessed_file, plex_connection
+from app.core.profiles import profiles_problem
 from app.core.recycle import sweep_retention
 from app.database.models import PlexAnalyzeBacklog
 from app.database.session import SessionLocal, get_app_settings
@@ -339,7 +340,13 @@ async def _tick(ws_manager) -> None:
         return
 
     # Time matches — dispatch the scan. The time is used up even if a scan
-    # is already running (below): one running then satisfies it.
+    # is already running (below): one running then satisfies it. And even
+    # while the saved profiles cannot be read: the next one sees what this
+    # one would have.
+    problem = profiles_problem(cfg)
+    if problem:
+        logger.error("Scheduler: no scan at %s. %s", due, problem)
+        return
     logger.info("Scheduler: triggering scheduled scan for %s", due)
 
     # Deferred (in-function) import to avoid circular imports: scan.py

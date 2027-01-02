@@ -122,6 +122,9 @@ def rig(monkeypatch):
         # hold_hard_linked_files, the same way.
         hold=False,
         hold_at={},
+        # The saved setting profiles, the same way.
+        profiles=[],
+        profiles_at={},
         # The passes in which the waiting jobs' links were read, and those
         # in which reading them fails.
         link_reads=[],
@@ -140,6 +143,7 @@ def rig(monkeypatch):
         started=[],
         forge_runs=0,
         forge_checks=[],
+        claim_checks=[],
         ws=FakeWS(),
     )
 
@@ -154,9 +158,11 @@ def rig(monkeypatch):
             return rig.read_settings(db)
         rig.auto_start = rig.auto_start_at.get(rig.iteration, rig.auto_start)
         rig.hold = rig.hold_at.get(rig.iteration, rig.hold)
+        rig.profiles = rig.profiles_at.get(rig.iteration, rig.profiles)
         return {"max_concurrent_jobs": rig.max_jobs,
                 "auto_start_jobs": rig.auto_start,
-                "hold_hard_linked_files": rig.hold}
+                "hold_hard_linked_files": rig.hold,
+                "profiles": rig.profiles}
 
     def fake_refresh_holds():
         rig.link_reads.append((rig.iteration, list(rig.started)))
@@ -164,6 +170,7 @@ def rig(monkeypatch):
             raise RuntimeError("database is locked")
 
     def fake_claim():
+        rig.claim_checks.append(rig.iteration)
         return rig.claims.pop(0) if rig.claims else None
 
     def fake_has_pending_forge():
@@ -646,3 +653,57 @@ def test_a_failed_read_of_the_links_is_tried_again(rig):
 
     assert [iteration for iteration, _ in rig.link_reads] == [1, 2]
     assert len(queue_changed_events(rig)) == 1
+
+
+# ── Saved profiles that cannot be read ───────────────────────────────────────
+#
+# Nothing is processed then, and nothing fails. What counts as that, and the
+# other ways in, are in test_unreadable_profiles.py, where these tests' mutants
+# are recorded.
+
+def test_nothing_is_claimed_until_the_profiles_can_be_read(rig):
+    """Neither a job nor a Forge run. Both go on after the repair by themselves."""
+    rig.iterations = 5
+    rig.max_jobs = 2
+    rig.claims = [5]
+    rig.forge_pending = True
+    rig.profiles_at = {1: "damaged", 4: []}
+
+    run(rig)
+
+    assert (rig.forge_checks[0], rig.claim_checks[0]) == (4, 4)
+    assert (rig.forge_runs, rig.started) == (1, [5])
+
+
+def test_a_manual_run_waits_for_the_profiles_too(rig, monkeypatch):
+    """Nothing running and nothing claimed is how a run begun with Resume ends.
+    Ended here, the second job would wait for another Resume."""
+    monkeypatch.setattr(worker, "_auto_start_seen", False)
+    rig.auto_start = False
+    rig.iterations = 6
+    rig.jobs_finish = True
+    rig.claims = [1, 2]
+    rig.profiles_at = {2: "damaged", 4: []}
+
+    run(rig)
+
+    assert rig.started == [1, 2]
+    assert len(paused_events(rig)) == 1
+
+
+def test_the_log_says_once_why_nothing_is_processed(rig, monkeypatch, caplog):
+    """Not at every pass, and again when something else is wrong. Paused or not:
+    the reason is what someone about to press Resume needs."""
+    monkeypatch.setattr(worker, "_paused", True)
+    caplog.set_level("INFO", logger=worker.logger.name)
+    rig.iterations = 10
+    rig.profiles_at = {2: "damaged", 4: [None], 6: [], 8: "damaged"}
+
+    run(rig)
+
+    refused = "Your saved profiles can't be read, so nothing is processed: "
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("ERROR", refused + "they are not a list."),
+        ("ERROR", refused + "number 1 in the list is not a profile."),
+        ("INFO", "Your saved profiles can be read again"),
+        ("ERROR", refused + "they are not a list.")]

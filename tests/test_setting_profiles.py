@@ -97,9 +97,10 @@ def test_the_closest_library_above_a_file_decides(case):
     assert (profile and profile["name"]) == case["profile"]
 
 
-def test_a_profile_changes_its_own_settings_and_nothing_else():
+def test_a_profile_changes_its_own_settings_and_nothing_else(monkeypatch):
     """Not one that is for the whole app, whatever the profile holds. And the
     main settings stay as they are: a scan hands the same ones to every file."""
+    monkeypatch.setattr("app.core.profiles._ignored_settings", set())
     main = {"scan_paths": ["/media/anime", "/media/tv"], "dry_run_mode": True,
             "keep_audio_languages": ["eng"], "keep_subtitle_languages": ["ger"],
             "profiles": [{"id": "p1", "name": "Anime", "paths": ["/media/anime"],
