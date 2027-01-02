@@ -1,6 +1,6 @@
 # Remuxarr test suite
 
-5092 tests across 192 test files, plus 1253 frontend tests under
+5162 tests across 194 test files, plus 1253 frontend tests under
 `frontend/src/**/__tests__/`. Line coverage is not the measure used here — see
 How these tests are written below.
 
@@ -151,6 +151,7 @@ hold: the file used to be queued for MP4, and its job failed every time.
 `test_saving_profiles.py`,
 `test_backup_restore.py`, `test_exclude_rules.py`, `test_exclude_scan.py`,
 `test_cleanup_keeps_unmounted_shares.py`, `test_recheck_scan.py`,
+`test_recheck_some_libraries.py`, `test_scan_passes_over.py`,
 `test_replaced_file_answers.py`. Real
 SQLite, real temp files. `test_media_file_deletion.py` derives the list of tables
 referencing `media_files` from the model metadata at runtime rather than
@@ -204,6 +205,13 @@ routine scan would skip again from their stored tracks, so a settings change
 reaches them without running ffprobe on every file as a Force Full Rescan
 does. It also pins that both scans notice a file rewritten at the same size,
 from its mtime.
+`test_recheck_some_libraries.py` covers a re-check of one library or a few. It
+goes through the files on record and not through the folders, so a new file waits
+for the next scan, and a file that a symlink in another library also leads to is
+neither recorded twice nor decided by the wrong library's settings.
+`test_scan_passes_over.py` covers what the log says of a folder that two names
+lead to: nothing of a library inside another, and a warning where a library's
+files go by other settings than its own, with what to do about it.
 `test_track_regions.py` covers each track's region, which ffprobe does not
 report: read with mkvmerge and stored by a scan, a job, a revert and AC3 Forge.
 `test_setting_refs.py` checks that every setting named as a chip in a reason, a

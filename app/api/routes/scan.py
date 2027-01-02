@@ -41,6 +41,7 @@ class ScanRequest(BaseModel):
     paths:       list[str] | None = None   # None → use configured scan_paths
     force_probe: bool = False              # True → full probe (ignores delta)
     recheck:     bool = False              # True → also re-decide unchanged files from their stored tracks
+                                           # (given paths, only files on record: see scan_library)
 
 
 class FileScanRequest(BaseModel):
@@ -105,7 +106,10 @@ async def trigger_scan(
         # is completely outside the pool and never competes with route handlers.
         t = threading.Thread(
             target  = _run_scan,
-            args    = (paths, body.force_probe, loop, body.recheck),
+            # A re-check of some libraries decides only files on record. A full
+            # rescan of them does not, and it wins when both are set.
+            args    = (paths, body.force_probe, loop, body.recheck,
+                       bool(body.paths) and body.recheck and not body.force_probe),
             name    = "remuxarr-scanner",
             daemon  = True,   # exits automatically if the container shuts down
         )
@@ -400,6 +404,7 @@ def _run_scan(
     force_probe: bool,
     loop:        asyncio.AbstractEventLoop,
     recheck:     bool = False,
+    recorded_only: bool = False,
 ) -> None:
     """
     Executed on a dedicated daemon thread (threading.Thread), NOT via
@@ -484,7 +489,8 @@ def _run_scan(
         stats = scan_library(db, paths, force_probe=force_probe,
                              progress_callback=_on_progress,
                              cancel_check=_check_cancel,
-                             recheck=recheck, stats=counted)
+                             recheck=recheck, stats=counted,
+                             recorded_only=recorded_only)
         _broadcast({
             "event":         "scan_completed",
             "queued":        stats.queued,

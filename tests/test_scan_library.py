@@ -146,6 +146,11 @@ own, which it reads while the walk goes to tell the dashboard when the
 Queue has changed. Verified by mutation, 1 applied, 1 killed, surviving
 first the 39 test files that reach that line: a new ScanStats made whatever
 was given, killed by test_the_counts_go_into_a_scanstats_it_is_given.
+
+And one with scanner._folder_id, which took in what the walk tells folders
+apart by. The disk left out of that, and only the folder's number kept, passed
+the suite as it stood. Killed by test_two_folders_with_one_number_on_two_disks_
+are_both_walked.
 """
 import os
 
@@ -502,6 +507,30 @@ def test_a_folder_a_symlink_brings_into_another_library_is_walked_once(
     scan_library(db, [str(a), str(b)])
 
     assert [c["path"] for c in calls] == [str(a / "Show" / "Ep.mkv")]
+
+
+def test_two_folders_with_one_number_on_two_disks_are_both_walked(db, tmp_path, monkeypatch):
+    """
+    Closes: a folder told apart by its number without its disk. Each disk
+    numbers its own folders, so libraries on two disks can have the same one.
+    The second would be taken for the first, and none of its files scanned.
+    """
+    calls = _record_processed(monkeypatch)
+    libraries = [_library(tmp_path, "tv", "A.mkv"), _library(tmp_path, "films", "B.mkv")]
+    stat = os.stat
+
+    def numbered(path, *args, **kwargs):
+        found = stat(path, *args, **kwargs)
+        if path not in libraries:
+            return found
+        mode, _number, _disk, *rest = found
+        return os.stat_result((mode, 7, libraries.index(path), *rest))
+
+    monkeypatch.setattr(os, "stat", numbered)
+
+    scan_library(db, libraries)
+
+    assert sorted(os.path.basename(c["path"]) for c in calls) == ["A.mkv", "B.mkv"]
 
 
 # ── Per file ──────────────────────────────────────────────────────────────────

@@ -238,16 +238,14 @@ def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
 
     The path is taken as it was recorded. Where a symlink leads from one
     library into another, a scan records the files under the one it walked
-    first, and they go by that one. Following the link here would take a read
-    of the disk for every file decided.
+    first, and they go by that one, which its log says (settings_missed).
+    Following the link here would take a read of the disk for every file
+    decided.
     """
     check_profiles(cfg)
-    profiles = cfg.get("profiles")
-    if not profiles:
+    if not cfg.get("profiles"):
         return None
-    libraries = {os.path.normpath(folder): None for folder in cfg.get("scan_paths") or []}
-    for profile in profiles:
-        libraries.update((os.path.normpath(folder), profile) for folder in profile["paths"])
+    libraries = _libraries(cfg)
     folder = os.path.dirname(os.path.normpath(path))
     while folder not in libraries:
         above = os.path.dirname(folder)
@@ -255,6 +253,15 @@ def profile_for(cfg: dict[str, Any], path: str) -> dict[str, Any] | None:
             return None
         folder = above
     return libraries[folder]
+
+
+def _libraries(cfg: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    """Each folder that decides for the files below it, with its profile if it
+    has one: the library paths, and the folders that profiles name."""
+    libraries = {os.path.normpath(folder): None for folder in cfg.get("scan_paths") or []}
+    for profile in cfg["profiles"]:
+        libraries.update((os.path.normpath(folder), profile) for folder in profile["paths"])
+    return libraries
 
 
 def profile_name(cfg: dict[str, Any], path: str) -> str | None:
@@ -274,11 +281,55 @@ def profile_name(cfg: dict[str, Any], path: str) -> str | None:
 
 def libraries_named(cfg: dict[str, Any], folders: list[str]) -> str:
     """For the first line of a scan of these folders: each with the profile that
-    its files go by, or nothing while there are no profiles."""
+    its files go by, and so each library inside one of them, as the scan goes
+    through that too. Nothing while there are no profiles."""
     if not cfg.get("profiles"):
         return ""
+    named = {os.path.normpath(folder): folder for folder in folders}
+    for library in _libraries(cfg):
+        if any(at_or_below(library, folder) for folder in folders):
+            named.setdefault(library, library)
     return ", with their profiles: " + ", ".join(
-        f"{folder} ({profile_name(cfg, os.path.join(folder, 'a file'))})" for folder in folders)
+        f"{folder} ({profile_name(cfg, _a_file_in(folder))})" for folder in named.values())
+
+
+def settings_missed(cfg: dict[str, Any], folder: str, walked_as: str) -> str | None:
+    """
+    What the log says of a folder that a scan passes over, because it walks it
+    under another name, when its files go by other settings for that. None when
+    they do not.
+
+    None, too, when the folder is not a library, and is a symlink or is walked
+    as a library of its own. Then the name passed over is only another way to
+    files that are on record where they should be.
+    """
+    if not cfg.get("profiles"):
+        return None
+    libraries = _libraries(cfg)
+    if os.path.normpath(folder) not in libraries and (
+            os.path.islink(folder) or os.path.normpath(walked_as) in libraries):
+        return None
+    now, own = (profile_for(cfg, _a_file_in(name)) for name in (walked_as, folder))
+    if now is own:
+        return None
+    now_by, own_by = (f"the profile {profile['name']}" if profile else "the main settings"
+                      for profile in (now, own))
+    return (f"Files in {folder} follow {now_by}, not {own_by}, because a scan comes to them "
+            f"first as {walked_as} and records them there. To change that, make {walked_as} "
+            f"a library path too, with {'the same' if own else 'no'} profile.")
+
+
+def at_or_below(path: str, folder: str) -> bool:
+    """Whether a path is a folder or something in it, by whole names: /media/tv2
+    is not in /media/tv."""
+    path, folder = os.path.normpath(path), os.path.normpath(folder)
+    return path == folder or path.startswith(os.path.join(folder, ""))
+
+
+def _a_file_in(folder: str) -> str:
+    """For asking of a folder what is asked of a file: profile_for and
+    profile_name look at the folders above what they are given."""
+    return os.path.join(folder, "a file")
 
 
 def settings_for(cfg: dict[str, Any], path: str) -> dict[str, Any]:

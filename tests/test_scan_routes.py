@@ -66,6 +66,14 @@ other six survived them and are killed by test_the_progress_broadcast_
 counts_what_the_scan_did_to_the_queue. scan_library's side, filling the
 ScanStats it is given, is in test_scan_library.py.
 
+The limit of a re-check of some libraries to files on record came after
+those. Verified by mutation, 5 applied, 5 killed, each of them in
+test_only_a_recheck_of_some_libraries_is_limited_to_files_on_record or in
+test_a_scheduled_scan_is_not_limited. Applied to a re-check of everything, to a
+routine scan or to a full rescan of some libraries, or not handed on: these
+four passed the suite as it stood. A scheduled scan limited was killed already,
+by test_exclude_scan.py.
+
 The thread is never started here. trigger_scan is asserted on what it hands
 to Thread(), and _run_scan is called directly, because starting a real
 thread and waiting for it turns every assertion into a race and the two
@@ -259,6 +267,36 @@ def test_the_scan_thread_hands_recheck_to_the_scanner(thread_rig):
     scan_routes._run_scan(["/media"], False, object(), True)
 
     assert thread_rig["scan_kwargs"]["recheck"] is True
+
+
+@pytest.mark.parametrize("request_body, limited", [
+    ({"recheck": True, "paths": ["/media/tv"]}, True),
+    ({"recheck": True}, False),
+    ({"recheck": True, "paths": []}, False),
+    ({"paths": ["/media/tv"]}, False),
+    ({"recheck": True, "paths": ["/media/tv"], "force_probe": True}, False),
+], ids=["a re-check of some libraries", "a re-check of all", "a re-check of none named",
+        "a routine scan of some", "a full rescan of some"])
+def test_only_a_recheck_of_some_libraries_is_limited_to_files_on_record(
+        monkeypatch, thread, thread_rig, request_body, limited):
+    """
+    From the request to what the scanner is given. Force Full Rescan wins over
+    a re-check when both are set, and takes new files in as it always has.
+    What the limit does is in test_recheck_some_libraries.py.
+    """
+    _settings(monkeypatch, scan_paths=["/media/tv", "/media/films"])
+
+    _trigger(**request_body)
+    thread["target"](*thread["args"])
+
+    assert thread_rig["scan_kwargs"]["recorded_only"] is limited
+
+
+def test_a_scheduled_scan_is_not_limited(thread_rig):
+    """The scheduler starts one without a word about it (scheduler._scheduled_scan)."""
+    scan_routes._run_scan(["/media"], False, object())
+
+    assert thread_rig["scan_kwargs"]["recorded_only"] is False
 
 
 # ── Cancelling ────────────────────────────────────────────────────────────────

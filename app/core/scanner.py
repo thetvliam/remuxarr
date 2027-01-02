@@ -21,6 +21,9 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from functools import partial
+from itertools import takewhile
+from pathlib import Path
 from typing import NamedTuple
 from app.core.arr_lookup import original_languages
 from app.core.timeutil import utcnow
@@ -50,7 +53,8 @@ from app.core.probe import (
     mp4_lost_tags,
     probe_file,
 )
-from app.core.profiles import check_profiles, libraries_named, profile_name, settings_for
+from app.core.profiles import (at_or_below, check_profiles, libraries_named, profile_name,
+                               settings_for, settings_missed)
 from app.core.unlabelled_tracks import unlabelled_bluray_tracks
 from app.database.models import Ac3ForgeJob, AudioLanguageFlag, MediaFile, PlannedAction, PlexAnalyzeBacklog, QueueItem, RenamedSidecar, RevertPoint, SubtitleLanguageFlag, Track
 from app.database.session import get_app_settings
@@ -142,7 +146,7 @@ def _as_json(tags: list[str] | None) -> str | None:
 
 # ── Public API ─────────────────────────────────────────────────────────────────
 
-def _walk_media_dirs(scan_path: str, seen: set | None = None):
+def _walk_media_dirs(scan_path: str, seen: dict | None = None):
     """
     os.walk with followlinks=True, plus a cycle guard.
 
@@ -159,28 +163,26 @@ def _walk_media_dirs(scan_path: str, seen: set | None = None):
     cycle at all: two symlinks resolving to the same directory made every file
     beneath it counted twice in the progress total and processed twice.
 
-    `seen` carries that set from one library path to the next. Pass one set
-    for every path in a walk and a folder is walked once however many paths
-    reach it: a library path inside another, or a symlink from one library
-    into another. With a set per path, a scan probed and counted those files
-    twice, and a file reached through two paths was recorded and queued under
-    both. Omitted, the guard covers the one path only.
+    `seen` carries those from one library path to the next, each with the path
+    it was walked as and then every other that led to it. Pass one dict for
+    every path in a walk and a folder is walked once however many paths reach
+    it: a library path inside another, or a symlink from one library into
+    another. With one per path, a scan probed and counted those files twice,
+    and a file reached through two paths was recorded and queued under both.
+    Omitted, the guard covers the one path only.
 
     Hidden-directory pruning lives here too, so both walk sites share one
     definition instead of repeating the filter.
     """
     if seen is None:
-        seen = set()
-    try:
-        st = os.stat(scan_path)
-    except OSError:
+        seen = {}
+    key = _folder_id(scan_path)
+    if key is None:
         return
-    if (st.st_dev, st.st_ino) in seen:
-        logger.warning(
-            "Skipping library path %s: this scan has already walked it, as "
-            "part of another library path or through a symlink.", scan_path)
+    if key in seen:
+        seen[key].append(scan_path)
         return
-    seen.add((st.st_dev, st.st_ino))
+    seen[key] = [scan_path]
 
     for root, dirs, files in os.walk(scan_path, followlinks=True):
         keep = []
@@ -188,24 +190,82 @@ def _walk_media_dirs(scan_path: str, seen: set | None = None):
             if d.startswith("."):
                 continue
             child = os.path.join(root, d)
-            try:
-                st = os.stat(child)
-            except OSError:
+            key = _folder_id(child)
+            if key is None:
                 continue                      # broken symlink, or vanished mid-scan
-            key = (st.st_dev, st.st_ino)
             if key in seen:
                 # A symlink back to an ancestor would make this walk never
                 # finish; a folder another library path has already covered
                 # would be scanned twice. Both arrive here.
-                logger.warning(
-                    "Skipping %s: this scan has already walked it, through a "
-                    "symlink or another library path.", child,
-                )
+                seen[key].append(child)
                 continue
-            seen.add(key)
+            seen[key] = [child]
             keep.append(d)
         dirs[:] = keep
         yield root, dirs, files
+
+
+def _folder_id(path) -> tuple[int, int] | None:
+    """What a folder keeps under every name it has, be it by a symlink or a
+    second mount. None if it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _say_passed_over(cfg: dict, seen: dict) -> None:
+    """
+    Log each folder that a walk came to again under another name, from the
+    `seen` it leaves. A scan walks as its count does, so this can come before
+    any file is processed.
+
+    Nothing for a folder it came to again under the same name. That is a
+    library inside another, and its files are on record in it whichever comes
+    first. A warning only when files go by other settings for their name.
+    """
+    for walked_as, *again in seen.values():
+        for folder in sorted({os.path.normpath(path) for path in again}
+                             - {os.path.normpath(walked_as)}):
+            missed = settings_missed(cfg, folder, walked_as)
+            if missed:
+                logger.warning("%s", missed)
+            else:
+                logger.info("Skipping %s: this scan walks it as %s", folder, walked_as)
+
+
+def _recorded_dirs(db: Session, libraries: list[str], scan_path: str, seen: dict):
+    """
+    Like _walk_media_dirs, but only the folders under scan_path with files on
+    record, and those files. For a re-check of some libraries.
+
+    A folder is left out when it is on record under a second name, and is really
+    in a library that comes earlier in the list. A scan passes over the second
+    name, and has the files on record in their own library. What is on record
+    under the other came with an import, or from before that library was listed
+    first. Deciding it again queued the files of one library by the settings of
+    another, and removed the Japanese audio that its profile keeps.
+    """
+    listed = {library: _folder_id(library) for library in libraries}
+    folders: dict[str, list[str]] = {}
+    for path, in db.query(MediaFile.path):
+        if at_or_below(path, scan_path):
+            folders.setdefault(os.path.dirname(path), []).append(os.path.basename(path))
+    for folder, names in folders.items():
+        if folder in seen or _is_in_an_earlier_library(folder, listed):
+            continue
+        seen[folder] = [folder]
+        yield folder, [], [name for name in names if os.path.exists(os.path.join(folder, name))]
+
+
+def _is_in_an_earlier_library(folder: str, listed: dict) -> bool:
+    """Whether a folder is really in a library that comes before the one its path
+    is in. `listed` has each library path, in order, with its _folder_id."""
+    earlier = {listed[library] for library in
+               takewhile(lambda library: not at_or_below(folder, library), listed)}
+    real = Path(folder).resolve()
+    return any(_folder_id(above) in earlier for above in (real, *real.parents))
 
 
 def scan_library(
@@ -216,6 +276,7 @@ def scan_library(
     cancel_check=None,        # optional: callable() -> bool, checked per-file; True = stop
     recheck:     bool = False,
     stats:       ScanStats | None = None,
+    recorded_only: bool = False,
 ) -> ScanStats:
     """
     Walk every path and process each media file.
@@ -245,6 +306,14 @@ def scan_library(
         its own so progress_callback can read the counts so far; otherwise a
         new one.
 
+    recorded_only : bool
+        True → go through the files on record under `paths`, and not through
+        the folders. For a re-check of some libraries (the scan route). A new
+        file is left to the next scan, because only a walk of every library
+        shows that a file is new: another library can lead to it through a
+        symlink, and have it on record under that name. A re-check that walked
+        one library recorded such a file again, and queued a second job for it.
+
     Raises ProfilesUnreadable before it walks anything when the saved profiles
     cannot be read, rather than once for every file. The route and the
     scheduler ask before they start one.
@@ -273,25 +342,31 @@ def scan_library(
     if force_probe or recheck:
         original_language_for = original_languages(app_cfg)
 
-    logger.info("Starting %s scan of %d path(s)%s", scan_label, len(paths),
+    logger.info("Starting %s scan of %d path(s)%s%s", scan_label, len(paths),
+                ", files on record only" if recorded_only else "",
                 libraries_named(app_cfg, paths))
 
+    walk = (partial(_recorded_dirs, db, app_cfg.get("scan_paths") or []) if recorded_only
+            else _walk_media_dirs)
+
     # Pre-count total media files across all paths so the progress callback
-    # can report X/Y.  This is a fast directory listing pass (no I/O per file).
+    # can report X/Y.  This is a fast directory listing pass (no I/O per file),
+    # or with recorded_only one look at each file on record.
     total_files = 0
-    counted: set[tuple[int, int]] = set()
+    counted: dict = {}
     for scan_path in paths:
         if not os.path.isdir(scan_path):
             continue
-        for _root, _dirs, files in _walk_media_dirs(scan_path, counted):
+        for _root, _dirs, files in walk(scan_path, counted):
             total_files += sum(
                 1 for f in files
                 if is_media_file(f) and not rules.excludes(os.path.join(_root, f))
             )
+    _say_passed_over(app_cfg, counted)
 
     scanned   = 0
     cancelled = False
-    walked: set[tuple[int, int]] = set()
+    walked: dict = {}
     for scan_path in paths:
         if cancelled:
             break
@@ -299,7 +374,7 @@ def scan_library(
             logger.warning("Scan path not found or not a directory: %s", scan_path)
             continue
 
-        for root, _dirs, files in _walk_media_dirs(scan_path, walked):
+        for root, _dirs, files in walk(scan_path, walked):
             if cancelled:
                 break
 
@@ -971,7 +1046,7 @@ def find_excluded_files(scan_paths: list[str], rules: ExcludeRules) -> list[tupl
     many library paths reach it.
     """
     found: list[tuple[str, str]] = []
-    walked: set[tuple[int, int]] = set()
+    walked: dict = {}
     for scan_path in scan_paths:
         for root, _dirs, files in _walk_media_dirs(scan_path, walked):
             for filename in files:
